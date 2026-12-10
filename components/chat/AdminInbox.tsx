@@ -17,6 +17,8 @@ export function AdminInbox() {
   const [items, setItems] = useState<Conversation[]>([]), [selected, setSelected] = useState<Conversation | null>(null);
   const [cursor, setCursor] = useState<string | null>(null), [loading, setLoading] = useState(true), [moreBusy, setMoreBusy] = useState(false), [error, setError] = useState('');
   const epoch = useRef(0), moreLock = useRef(false), selectedRef = useRef(selected); selectedRef.current = selected;
+  const searchInput = useRef<HTMLInputElement>(null);
+  const openedFrom = useRef<HTMLButtonElement | null>(null);
   const target = params.get('conversation');
   useEffect(() => { const timer = setTimeout(() => setSearch(query), 250); return () => clearTimeout(timer); }, [query]);
   const load = useCallback(async () => {
@@ -62,15 +64,15 @@ export function AdminInbox() {
     <div className={`${styles.inbox} ${selected ? styles.hasSelection : ''}`} {...borderProps('users')}>
       <aside className={styles.list} aria-label="Cuộc trò chuyện" {...borderProps('users')}>
         <div className={styles.listTools}><div className={styles.listHeading}><h2>Cuộc trò chuyện</h2><span className={styles.inboxCount} aria-label={`${items.length} cuộc trò chuyện đã tải`}>{loading ? '…' : items.length}</span></div>
-          <div className={styles.search}><Search size={21} aria-hidden="true" /><input type="search" aria-label="Tìm cuộc trò chuyện" placeholder="Tìm tên, email, MSSV..." value={query} onChange={event => setQuery(event.target.value)} /></div>
+          <div className={styles.search}><Search size={21} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="Tìm cuộc trò chuyện" placeholder="Tìm tên, email, MSSV..." value={query} onChange={event => setQuery(event.target.value)} /></div>
           <div className={styles.statusTabs} role="group" aria-label="Trạng thái cuộc trò chuyện">{filters.filter(([value]) => value === 'all' || value === 'closed').map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
           <div className={styles.filters} role="group" aria-label="Lọc cuộc trò chuyện">{filters.filter(([value]) => value !== 'all' && value !== 'closed').map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
         </div>
         {error && <div className={styles.error} role="alert">{error} <button type="button" onClick={() => void load()}>Thử lại</button></div>}
-        <div className={styles.listScroll}>
+        <div className={styles.listContent}>
           {loading && <p className={styles.empty} role="status">Đang tải hộp thư...</p>}
           {!loading && !error && !items.length && <div className={styles.empty}><span className={styles.emptyIcon}><Inbox size={39} strokeWidth={1.7} aria-hidden="true" /></span><strong>{search || filter !== 'all' ? 'Không có cuộc trò chuyện phù hợp.' : 'Chưa có yêu cầu hỗ trợ.'}</strong><p>{search || filter !== 'all' ? 'Thử thay đổi từ khóa hoặc bộ lọc để tìm cuộc trò chuyện.' : 'Khi sinh viên hoặc giảng viên gửi tin nhắn, cuộc trò chuyện sẽ hiện ở đây.'}</p></div>}
-          {items.map(item => <button key={item.id} type="button" className={`${styles.listItem} ${selected?.id === item.id ? styles.activeItem : ''}`} onClick={() => setSelected(item)} aria-current={selected?.id === item.id ? 'true' : undefined}>
+          {items.map(item => <button key={item.id} type="button" className={`${styles.listItem} ${selected?.id === item.id ? styles.activeItem : ''}`} onClick={event => { openedFrom.current = event.currentTarget; setSelected(item); }} aria-current={selected?.id === item.id ? 'true' : undefined}>
             <span className={styles.avatar} aria-hidden="true">{item.owner.full_name.split(/\s+/).filter(Boolean).slice(-2).map(word => word[0]).join('').toUpperCase()}</span>
             <span className={styles.itemContent}><span className={styles.itemTitle}><strong>{item.owner.full_name}</strong>{item.unread_count > 0 && <span className={styles.count} aria-label={`${item.unread_count} chưa đọc`}>{item.unread_count}</span>}</span>
               <small>{supportRole(item.owner)}</small><strong className={styles.preview}>{item.support_case?.summary.category}</strong>
@@ -83,7 +85,14 @@ export function AdminInbox() {
           {cursor && <button type="button" className={styles.older} disabled={moreBusy} onClick={() => void more()}>{moreBusy ? 'Đang tải...' : 'Tải thêm cuộc trò chuyện'}</button>}
         </div>
       </aside>
-      <div className={styles.detail}>{selected ? <SupportConversation key={`${user.id}:${selected.id}`} conversation={selected} onBack={() => setSelected(null)} />
+      <div className={styles.detail}>{selected ? <SupportConversation key={`${user.id}:${selected.id}`} conversation={selected} pageScroll onBack={() => {
+        setSelected(null);
+        requestAnimationFrame(() => {
+          const control = openedFrom.current?.isConnected ? openedFrom.current : searchInput.current;
+          control?.focus({ preventScroll: true });
+          control?.scrollIntoView({ block: 'nearest' });
+        });
+      }} />
         : <div className={styles.placeholder}><span className={styles.placeholderIcon}><MessagesSquare size={53} strokeWidth={1.7} aria-hidden="true" /></span><h2>Chọn một cuộc trò chuyện để bắt đầu</h2><p>Nội dung trao đổi và thông tin người gửi sẽ hiển thị tại đây.</p></div>}</div>
     </div>
   </div>;

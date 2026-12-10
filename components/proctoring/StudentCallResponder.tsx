@@ -21,10 +21,12 @@ export function StudentCallResponder({ attemptId }: { attemptId: string }) {
 
   useEffect(() => {
     let disposed = false;
+    let callGeneration = 0;
     const socket = new WebSocket(callUrl(attemptId));
     socketRef.current = socket;
 
     const cleanupPeer = () => {
+      callGeneration++;
       if (peerRef.current) { peerRef.current.ontrack = null; peerRef.current.onicecandidate = null; peerRef.current.ondatachannel = null; }
       peerRef.current?.close();
       peerRef.current = null;
@@ -47,24 +49,30 @@ export function StudentCallResponder({ attemptId }: { attemptId: string }) {
         return;
       }
       if (message.type === 'ice-candidate' && message.payload) {
-        if (peerRef.current?.remoteDescription) await peerRef.current.addIceCandidate(message.payload as RTCIceCandidateInit);
+        if (peerRef.current?.remoteDescription) await peerRef.current.addIceCandidate(message.payload as RTCIceCandidateInit).catch(() => undefined);
         else pendingCandidates.current.push(message.payload as RTCIceCandidateInit);
         return;
       }
       if (message.type !== 'offer' || !message.payload || disposed) return;
       if (process.env.NODE_ENV === 'development') console.info('[WEBRTC] Teacher call received');
+      const earlyCandidates = peerRef.current ? [] : pendingCandidates.current.splice(0);
+      cleanupPeer();
+      pendingCandidates.current = earlyCandidates;
+      const generation = callGeneration;
       try {
         const iceServers = await getWebRtcIceServers();
-        if (disposed) return;
-        if (peerRef.current) cleanupPeer();
+        if (disposed || generation !== callGeneration) return;
         setPassiveMonitor(message.purpose === 'monitor');
         const sourceVideo = document.querySelector('.proctor-stream-hidden') as HTMLVideoElement | null;
         const sourceStream = sourceVideo?.srcObject instanceof MediaStream ? sourceVideo.srcObject : null;
         if (!sourceStream) throw new Error('Shared proctoring MediaStream is not ready');
-        const peer = new RTCPeerConnection({ iceServers });
-        const callStream = new MediaStream(sourceStream.getTracks().map((track) => track.clone()));
-        peerRef.current = peer;
+        const monitoring = message.purpose === 'monitor';
+        const tracks = monitoring ? sourceStream.getVideoTracks() : sourceStream.getTracks();
+        if (monitoring && !tracks.some(track => track.readyState === 'live')) throw new Error('Student camera is not ready');
+        const callStream = new MediaStream(tracks.map((track) => track.clone()));
         callStreamRef.current = callStream;
+        const peer = new RTCPeerConnection({ iceServers });
+        peerRef.current = peer;
         callStream.getTracks().forEach((track) => peer.addTrack(track, callStream));
         peer.onicecandidate = (candidateEvent) => { if (candidateEvent.candidate && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ice-candidate', payload: candidateEvent.candidate.toJSON() })); };
         peer.ondatachannel = (channelEvent) => { controlChannelRef.current = channelEvent.channel; channelEvent.channel.onopen = () => channelEvent.channel.send(JSON.stringify({ type: 'media-state', audioEnabled: true, videoEnabled: true })); };
@@ -76,10 +84,22 @@ export function StudentCallResponder({ attemptId }: { attemptId: string }) {
         if (disposed || peerRef.current !== peer) return;
         await peer.setLocalDescription(answer);
         if (disposed || peerRef.current !== peer || socket.readyState !== WebSocket.OPEN) return;
+        // Limit the extra monitoring upload without changing the shared AI/recording tracks.
+        if (monitoring) {
+          for (const sender of peer.getSenders().filter(item => item.track?.kind === 'video')) {
+            const parameters = sender.getParameters();
+            if (!parameters.encodings.length) continue;
+            parameters.encodings[0].maxBitrate = 400_000;
+            parameters.encodings[0].maxFramerate = 10;
+            parameters.encodings[0].scaleResolutionDownBy = Math.max(1, (sender.track?.getSettings().width ?? 640) / 640);
+            await sender.setParameters(parameters).catch(() => undefined);
+          }
+        }
+        if (disposed || peerRef.current !== peer || socket.readyState !== WebSocket.OPEN) return;
         socket.send(JSON.stringify({ type: 'answer', payload: answer }));
         setCallActive(true);
       } catch (error) {
-        if (disposed) return;
+        if (disposed || generation !== callGeneration) return;
         console.error('[WEBRTC] Call could not connect', { errorType: error instanceof Error ? error.name : 'UnknownError' });
         cleanupPeer();
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'call-end' }));

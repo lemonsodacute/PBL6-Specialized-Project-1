@@ -20,6 +20,7 @@ const actions: Record<string, string> = {
   student_identity_profile_verified: 'Xác minh hồ sơ sinh viên',
   system_settings_updated: 'Cập nhật cài đặt hệ thống', attempt_started: 'Bắt đầu làm bài',
   attempt_submitted: 'Nộp bài', attempt_auto_submitted: 'Tự động nộp bài', attempt_locked: 'Khóa bài làm do vi phạm',
+  attempt_reopened: 'Mở lại bài thi sau khi xem xét cảnh báo',
   answer_graded: 'Chấm điểm câu trả lời', violation_recorded: 'Ghi nhận vi phạm',
   ai_question_generation_completed: 'AI tạo bản nháp câu hỏi', ai_question_imported: 'Nhập câu hỏi đã review',
   ai_support_escalated: 'Chuyển yêu cầu hỗ trợ đến Admin', support_article_created: 'Tạo bài hướng dẫn Support',

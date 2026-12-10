@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Camera, CameraOff, Mic, MicOff, MonitorUp, Hand, Smile, Users, MessageSquare, MoreHorizontal, PhoneOff, ShieldCheck, LayoutGrid, Presentation, Maximize, Settings, X, LockKeyhole, Signal } from 'lucide-react';
-import { Button, ConfirmDialog, Input, Modal } from '@/components/ui';
+import { Button, ConfirmDialog, Modal } from '@/components/ui';
 import { useDialogFocus } from '@/components/ui/useDialogFocus';
 import { api } from '@/lib/api';
 import { friendlyError } from '@/lib/uiErrors';
@@ -14,13 +14,15 @@ import { useAuth } from '@/components/auth/AuthContext';
 import { useRouter } from 'next/navigation';
 import { ClassRecordingControls, RecordingIndicator } from './ClassRecordingControls';
 import { latestRecordingState } from '@/lib/class-recordings';
+import { MeetingChat } from './MeetingChat';
+import { useClassroomChat } from './useClassroomChat';
 
 type Props = { id: string; session: ClassroomSession; engine: ClassroomTransport; manager: boolean; connection: ConnectionState; busy: boolean; error: (message: string) => void; onSession: (value: ClassroomSession) => void; onMedia: (kind: 'camera' | 'microphone', enabled: boolean) => Promise<void>; onLeave: () => void; onEnd: () => void; attendance: ReactNode; onAttendance: () => void };
 const connectionLabels: Record<ConnectionState, string> = { IDLE: 'Sẵn sàng', CONNECTING: 'Đang kết nối…', CONNECTED: 'Đã kết nối', RECONNECTING: 'Đang kết nối lại...', DISCONNECTED: 'Đã ngắt kết nối', ERROR: 'Kết nối chưa thành công' };
 const qualityLabels: Record<string, string> = { excellent: 'Tốt', good: 'Trung bình', poor: 'Yếu', lost: 'Mất kết nối' };
 
-function Control({ icon, label, active, disabled, onClick, className = '' }: { icon: ReactNode; label: string; active?: boolean; disabled?: boolean; onClick: () => void; className?: string }) {
-  return <button type="button" className={`meeting-control ${active ? 'active' : ''} ${className}`} aria-label={label} title={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{icon}<span>{label}</span></button>;
+function Control({ icon, label, active, disabled, onClick, className = '', badge = 0 }: { icon: ReactNode; label: string; active?: boolean; disabled?: boolean; onClick: () => void; className?: string; badge?: number }) {
+  return <button type="button" className={`meeting-control ${active ? 'active' : ''} ${className}`} aria-label={label} aria-description={badge ? `${badge} tin nhắn mới` : undefined} title={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{icon}<span>{label}</span>{badge > 0 && <span className="meeting-unread" aria-hidden="true">{badge > 99 ? '99+' : badge}</span>}</button>;
 }
 
 function Elapsed({ start }: { start: string | null }) {
@@ -41,10 +43,10 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
   const [pendingPolicy, setPendingPolicy] = useState<Partial<ClassroomPolicy>>({});
   const actionLock = useRef(false);
   const [remove, setRemove] = useState<{ id: string; name: string } | null>(null);
-  const [message, setMessage] = useState('');
+  const chat = useClassroomChat(id, engine);
+  const [readSequence, setReadSequence] = useState<number | null>(null);
   const [reconnected, setReconnected] = useState(false);
   const priorConnection = useRef(connection);
-  const chatEnd = useRef<HTMLDivElement>(null);
   const panelElement = useRef<HTMLElement>(null);
   const closePanel = useCallback(() => setShowPanel(false), []);
   useDialogFocus(showPanel && compact, panelElement, closePanel);
@@ -56,7 +58,8 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
   const recording = latestRecordingState(engine.recording(), session.recording);
   const refreshRecording = async () => { const response = await api.liveClasses.get(id); onSession((response as { data: ClassroomSession }).data); };
   const connected = connection === 'CONNECTED';
-  const messages = engine.messages();
+  const lastSequence = chat.messages.at(-1)?.sequence || 0;
+  const unread = readSequence === null ? 0 : chat.messages.filter(message => message.sequence > readSequence && message.sender !== user?.id).length;
   useEffect(() => {
     const query = window.matchMedia('(max-width: 1024px)');
     const changed = () => { setCompact(query.matches); if (query.matches) setShowPanel(false); };
@@ -64,7 +67,7 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
     const saved = localStorage.getItem('classroom-view'); if (saved === 'speaker') setView(saved);
     return () => query.removeEventListener('change', changed);
   }, []);
-  useEffect(() => { if (panel === 'chat') chatEnd.current?.scrollIntoView({ block: 'nearest' }); }, [messages.length, panel, showPanel]);
+  useEffect(() => { if (chat.loaded && (readSequence === null || (panel === 'chat' && showPanel))) setReadSequence(lastSequence); }, [chat.loaded, lastSequence, panel, showPanel, readSequence]);
   useEffect(() => {
     if (priorConnection.current === 'RECONNECTING' && connected) setReconnected(true);
     priorConnection.current = connection;
@@ -106,7 +109,7 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
       <ul className="classroom-participant-list">{participants.map(person => <li key={person.sid}><div className="meeting-person"><span className="meeting-avatar">{userInitials(person.name)}</span><div><strong>{person.name}{person.local ? ' (Bạn)' : ''}</strong>{person.host && <span className="classroom-teacher-badge">Giảng viên</span>}<small>{person.mic ? 'Mic bật' : 'Mic tắt'} · {person.camera ? 'Camera bật' : 'Camera tắt'}</small>{person.hand && <small className="meeting-hand-order"><Hand size={14}/> Giơ tay lúc {new Date(person.hand).toLocaleTimeString('vi-VN')}</small>}</div></div>{manager && !person.host && !person.local && <details className="meeting-person-menu" name="classroom-participant-actions"><summary aria-label={`Thao tác với ${person.name}`}>⋯</summary><div><button disabled={blocked} onClick={() => void hostAction('mute', person.id)}>Tắt micro</button><button disabled={blocked || !policy.unmute} onClick={() => void hostAction('request_unmute', person.id)}>Yêu cầu bật micro</button>{person.hand && <button disabled={blocked} onClick={() => void hostAction('lower_hand', person.id)}>Hạ tay</button>}<button disabled={blocked} onClick={() => setRemove({ id: person.id, name: person.name })}>Đưa ra khỏi lớp</button></div></details>}</li>)}</ul>
     </div>}
     {panel === 'attendance' && attendance}
-    {panel === 'chat' && <><div className="classroom-chat-log" role="log" aria-label="Tin nhắn phòng học">{messages.map(item => <div key={item.id}><strong>{item.name}</strong><time>{new Date(item.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time><p>{item.text}</p></div>)}{!messages.length && <p>Chưa có tin nhắn. Tin nhắn chỉ lưu trong phiên hiện tại.</p>}<div ref={chatEnd}/></div>{!canChat && <p className="meeting-panel-notice">Giảng viên đã tắt trò chuyện.</p>}<form className="classroom-chat-form" onSubmit={event => { event.preventDefault(); if (canChat && message.trim()) void run(async () => { await engine.chat(message.trim()); setMessage(''); }, 'Chưa gửi được tin nhắn.'); }}><Input aria-label="Tin nhắn" placeholder="Nhắn tin cho lớp..." maxLength={1000} value={message} disabled={!canChat || !connected} onChange={event => setMessage(event.target.value)}/><Button size="sm" type="submit" disabled={blocked || !canChat || !message.trim()}>Gửi</Button></form></>}
+    <div className="meeting-chat-panel" style={{ display: panel === 'chat' ? 'flex' : 'none' }}><MeetingChat id={id} chat={chat} userId={user?.id} canChat={canChat} connected={connected}/></div>
   </>;
 
   return <>
@@ -117,8 +120,7 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
         {sharer ? <div className="meeting-presentation"><div className="meeting-shared-screen"><p><MonitorUp size={16}/>{sharer.name} đang chia sẻ màn hình</p><ClassroomMediaTrack track={sharer.screen!} label={`Màn hình ${sharer.name}`}/></div><div className="meeting-filmstrip">{participants.map(person => <ParticipantTile key={person.sid} participant={person} teacherId={session.teacher_id}/>)}</div></div> : view === 'speaker' && speaker ? <div className="meeting-speaker"><ParticipantTile participant={speaker} teacherId={session.teacher_id}/><div className="meeting-filmstrip">{participants.filter(person => person.id !== speaker.id).map(person => <ParticipantTile key={person.sid} participant={person} teacherId={session.teacher_id}/>)}</div></div> : <div className="classroom-grid" data-count={Math.min(participants.length, 4)}>{participants.map(person => <ParticipantTile key={person.sid} participant={person} teacherId={session.teacher_id}/>)}</div>}
         {manager && participants.length === 1 && <div className="classroom-waiting"><img src="/proctoowl-mark.svg" width={28} height={28} alt=""/><p>Chưa có sinh viên tham gia.</p></div>}
       </main>
-      {showPanel && !compact && <aside className="classroom-panel" aria-label="Bảng lớp học">{panelContent}</aside>}
-      {showPanel && compact && <div className="meeting-sheet-scrim" onClick={closePanel}><aside ref={panelElement} tabIndex={-1} className="classroom-panel meeting-sheet" role="dialog" aria-modal="true" aria-label="Bảng lớp học" onClick={event => event.stopPropagation()}>{panelContent}</aside></div>}
+      <div className={compact ? 'meeting-sheet-scrim' : 'meeting-panel-host'} style={!showPanel ? { display: 'none' } : undefined} onClick={compact ? closePanel : undefined}><aside ref={panelElement} tabIndex={compact ? -1 : undefined} className={`classroom-panel ${compact ? 'meeting-sheet' : ''}`} role={compact && showPanel ? 'dialog' : undefined} aria-modal={compact && showPanel ? true : undefined} aria-label="Bảng lớp học" onClick={event => event.stopPropagation()}>{panelContent}</aside></div>
     </div>
     <div className="meeting-audio" aria-hidden="true">{participants.map(person => <div key={person.sid} data-audio-participant-id={person.id}>{person.audio && <ClassroomMediaTrack track={person.audio} audio/>}{person.screenAudio && <ClassroomMediaTrack track={person.screenAudio} audio/>}</div>)}</div>
     <footer className="classroom-controls">
@@ -128,7 +130,7 @@ export function MeetingRoom({ id, session, engine, manager, connection, busy, er
       <Control icon={<Hand/>} label={handLabel} active={Boolean(local?.hand)} disabled={blocked} onClick={hand}/>
       <Control className="meeting-secondary-control" icon={<Smile/>} label="Cảm xúc" onClick={() => setMenu('reactions')} disabled={blocked}/>
       <Control className="meeting-secondary-control" icon={<Users/>} label={`Người tham gia (${participants.length})`} active={showPanel && panel === 'participants'} onClick={() => togglePanel('participants')}/>
-      <Control icon={<MessageSquare/>} label="Chat" active={showPanel && panel === 'chat'} onClick={() => togglePanel('chat')}/>
+      <Control icon={<MessageSquare/>} label="Chat" badge={unread} active={showPanel && panel === 'chat'} onClick={() => togglePanel('chat')}/>
       <Control icon={<MoreHorizontal/>} label="Thêm" onClick={() => setMenu('more')}/>
       {manager && <Control className="meeting-secondary-control" icon={<ShieldCheck/>} label="Điều khiển lớp học" onClick={() => setMenu('host')}/>}
       {manager && <ClassRecordingControls id={id} state={recording} disabled={blocked} onChange={refreshRecording} />}

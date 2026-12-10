@@ -51,3 +51,4 @@ class ClassroomHand(BaseModel):
 
 class ClassroomMessage(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
+    client_id: UUID | None = None

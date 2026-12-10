@@ -1,17 +1,18 @@
-"""Validated triage events. Never calls grading, identity, auto-lock or risk scoring."""
+"""Validated triage events and human review. No grading or identity decisions."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, update, or_
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.entities import (AttemptStatus, AuditLog, DetectionEvent, Exam, ExamAttempt, ExamStatus,
     Notification, NotificationType, ProctorEventReceipt, ProctoringSession, ProctorModelHealth, SeverityLevel, User, UserRole)
 from app.proctoring.contracts import EVENT_LABELS, EventPolicy, ModelConfig, NormalizedProctorEvent, ReviewEvent
 from app.services.audit import record_audit
+from app.services import proctor_notifications
 
 
 def fail(status, code, message):
@@ -80,7 +81,7 @@ def policy_for(event, mode):
 
 
 def active_attempt(db, event, now):
-    attempt = db.scalar(select(ExamAttempt).where(ExamAttempt.id == event.attempt_id).with_for_update())
+    attempt = db.scalar(select(ExamAttempt).where(ExamAttempt.id == event.attempt_id).with_for_update().execution_options(populate_existing=True))
     exam = db.get(Exam, event.exam_id)
     student = db.get(User, event.student_id)
     if not attempt or not exam or exam.deleted_at or not student:
@@ -103,6 +104,7 @@ class IngestResult:
     created: bool = False
     duplicate: bool = False
     suppressed: str | None = None
+    notification_changed: bool = False
 
 
 def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id=None) -> IngestResult:
@@ -130,14 +132,23 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         db.add(session); db.flush()
     simulated = mode == 'simulator'
     # The locked attempt serializes concurrent producers/retries across workers.
-    row = db.scalar(select(DetectionEvent).where(DetectionEvent.attempt_id == attempt.id,
+    query = (select(DetectionEvent).where(DetectionEvent.attempt_id == attempt.id,
         DetectionEvent.provider == event.provider, DetectionEvent.source == event.source,
         DetectionEvent.event_type == event.event_type, DetectionEvent.is_simulated == simulated,
         # A new incident must never inherit a teacher's previous dismissal/confirmation.
-        DetectionEvent.status == 'NEW',
+        or_(DetectionEvent.status == 'NEW',
+            DetectionEvent.metadata_json['incident_id'].as_string() == str(event.metadata.incident_id)
+            if mode == 'model' and event.metadata.incident_id else False),
         DetectionEvent.last_seen >= first - timedelta(milliseconds=policy.cooldown_ms))
         .order_by(DetectionEvent.last_seen.desc()).with_for_update().limit(1))
+    if event.provider == 'local_gaze' and event.event_type in ('gaze_away', 'head_turned'):
+        # Keep each recorded direction intact, including consecutive directions
+        # inside cooldown. No schema migration or changes to object aggregation.
+        query = query.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
+    row = db.scalar(query)
     created = row is None
+    new_incident = created
+    severity_increased = False
     if created:
         row = DetectionEvent(id=uuid4(), proctoring_session_id=session.id, attempt_id=attempt.id, exam_id=exam.id,
             student_id=student.id, provider=event.provider, source=event.source, event_type=event.event_type,
@@ -152,7 +163,7 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         audit=record_audit(db, action='proctor_event_generated', user_id=actor_id, entity_type='proctor_event', entity_id=row.id,
             metadata={'exam_id':str(exam.id), 'attempt_id':str(attempt.id), 'source':row.source, 'event_type':row.event_type, 'is_simulated':simulated})
         audit.created_at=now
-        if row.severity in (SeverityLevel.medium, SeverityLevel.high, SeverityLevel.critical):
+        if mode != 'model' and row.severity in (SeverityLevel.medium, SeverityLevel.high, SeverityLevel.critical):
             for recipient in recipients(db, exam):
                 db.add(Notification(id=uuid4(), recipient_user_id=recipient, type=NotificationType.violation_alert,
                     title=('[Mô phỏng] ' if simulated else '') + 'Cảnh báo giám sát mới',
@@ -191,14 +202,19 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         severity_rank = {level: rank for rank, level in enumerate(SeverityLevel)}
         if severity_rank[event.severity] > severity_rank[row.severity]:
             row.severity = event.severity
-            if row.status == 'NEW':
+            severity_increased = True
+            if mode != 'model' and row.status == 'NEW':
                 db.execute(update(Notification).where(Notification.related_proctor_event_id == row.id)
                     .values(severity=row.severity.value, is_read=False))
     db.add(ProctorEventReceipt(attempt_id=attempt.id, provider=event.provider, external_id=event.external_id, event_id=row.id, created_at=now))
+    notification_changed = False
     if mode == 'model':
+        if new_incident or (severity_increased and row.status == 'NEW' and row.severity in (
+                SeverityLevel.medium, SeverityLevel.high, SeverityLevel.critical)):
+            notification_changed = proctor_notifications.update_group(db, row, student, recipients(db, exam))
         touch_health(db, event.provider, 'ACTIVE')
     db.flush()
-    return IngestResult(row, created=created)
+    return IngestResult(row, created=created, notification_changed=notification_changed)
 
 
 def touch_health(db, provider, status, error_code=None):
@@ -214,8 +230,13 @@ def touch_health(db, provider, status, error_code=None):
 
 
 def serialize(db, row, *, attempt=None, student=None):
+    from app.services.proctor_evidence import live_samples
     attempt = attempt if attempt is not None else db.get(ExamAttempt, row.attempt_id)
     student = student if student is not None else db.get(User, row.student_id or attempt.student_id)
+    evidence = dict(row.evidence_json or {})
+    snapshots = live_samples(evidence)
+    if 'snapshots' in evidence:
+        evidence['snapshots'] = snapshots
     return {'id':row.id, 'exam_id':row.exam_id or attempt.exam_id, 'attempt_id':row.attempt_id,
         'student_id':student.id, 'student':{'id':student.id,'full_name':student.full_name,'student_code':student.student_code},
         'source':row.source, 'provider':row.provider, 'event_type':row.event_type, 'severity':row.severity,
@@ -223,13 +244,13 @@ def serialize(db, row, *, attempt=None, student=None):
         'occurred_at':row.occurred_at, 'received_at':row.received_at, 'first_seen':row.first_seen or row.occurred_at,
         'last_seen':row.last_seen or row.occurred_at, 'duration_ms':row.duration_ms, 'occurrence_count':row.occurrence_count,
         'message':row.message or EVENT_LABELS.get(row.event_type, row.event_type), 'metadata':row.metadata_json,
-        'evidence':row.evidence_json, 'has_snapshot':bool(row.source=='LEGACY' and row.snapshot_url), 'status':row.status, 'is_simulated':row.is_simulated,
+        'evidence':evidence or None, 'has_snapshot':bool(snapshots or (row.source=='LEGACY' and row.snapshot_url)), 'status':row.status, 'is_simulated':row.is_simulated,
         'reviewed_at':row.reviewed_at, 'reviewed_by':row.reviewed_by, 'review_note':row.review_note, 'review_version':row.review_version}
 
 
 def event_access(db, event_id, user, *, lock=False):
     query = select(DetectionEvent).where(DetectionEvent.id == event_id)
-    row = db.scalar(query.with_for_update() if lock else query)
+    row = db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
     if row is None: fail(404, 'NOT_FOUND', 'Event not found.')
     attempt = db.get(ExamAttempt, row.attempt_id)
     exam_access(db, attempt.exam_id, user)
@@ -237,6 +258,8 @@ def event_access(db, event_id, user, *, lock=False):
 
 
 def review(db, event_id, user, payload: ReviewEvent):
+    initial = event_access(db, event_id, user)
+    db.scalar(select(ExamAttempt).where(ExamAttempt.id == initial.attempt_id).with_for_update())
     row = event_access(db, event_id, user, lock=True)
     if row.review_version != payload.expected_version:
         fail(409, 'REVIEW_CONFLICT', 'Another reviewer updated this alert. Reload before reviewing again.')
@@ -249,7 +272,8 @@ def review(db, event_id, user, payload: ReviewEvent):
     row.status, row.reviewed_by, row.reviewed_at = status, user.id, datetime.now(timezone.utc)
     row.review_note, row.review_version = (payload.note.strip() or None) if payload.note else None, row.review_version + 1
     db.execute(update(Notification).where(Notification.related_proctor_event_id==row.id,
-        Notification.recipient_user_id==user.id).values(is_read=True))
+        Notification.recipient_user_id==user.id, Notification.proctor_updated_at.is_(None),
+        Notification.proctor_archived.is_(False)).values(is_read=True))
     audit=record_audit(db, action='proctor_event_' + status.lower(), user_id=user.id, entity_type='proctor_event', entity_id=row.id,
         metadata={'from':previous,'to':status,'note':row.review_note,'is_simulated':row.is_simulated})
     audit.created_at=row.reviewed_at

@@ -6,7 +6,7 @@ import {notificationQuery,readNotifications,type NotificationQuery} from '@/lib/
 import type {Notification} from '@/types';
 import {subscribeVisibleRefresh} from '@/lib/visible-refresh';
 
-type Mutation={revision:number;kind:'one'|'all';id?:string};
+type Mutation={revision:number;kind:'one'|'all'|'refresh';id?:string};
 type Inbox={userId:string|null;count:number|null;countError:boolean;mutation:Mutation|null;
   refreshCount:()=>Promise<void>;markRead:(item:Notification)=>Promise<void>;markAll:()=>Promise<void>};
 const Context=createContext<Inbox|null>(null);
@@ -42,8 +42,13 @@ export function NotificationsProvider({children}:{children:ReactNode}){
     if(item?.is_read)return Promise.resolve();
     const key=kind==='all'?'all':item!.id;const existing=pending.current.get(key);if(existing)return existing;
     countEpoch.current++;
-    const operation:Promise<void>=apiFetch(kind==='all'?'/notifications/read-all':`/notifications/${encodeURIComponent(item!.id)}/read`,{method:'PATCH'}).then(()=>{
+    const seenAt = item?.proctor_updated_at ? `?seen_at=${encodeURIComponent(item.proctor_updated_at)}` : '';
+    const operation:Promise<void>=apiFetch<{data?:{is_read?:boolean}}>(kind==='all'?'/notifications/read-all':`/notifications/${encodeURIComponent(item!.id)}/read${seenAt}`,{method:'PATCH'}).then(response=>{
         if(activeUser.current!==userId)return;
+        if(kind==='one' && response?.data?.is_read===false){
+          setMutation({kind:'refresh',revision:++revision.current});
+          return;
+        }
         setCount(value=>kind==='all'?0:value===null?null:Math.max(0,value-1));setCountFor(userId);
         setMutation({kind,id:item?.id,revision:++revision.current});
       }).finally(()=>{
@@ -86,7 +91,7 @@ export function useNotificationFeed(query:NotificationQuery,enabled=true){
   useEffect(()=>{
     if(!mutation||mutation.revision===handled.current)return;
     handled.current=mutation.revision;epoch.current++;
-    setItems(current=>current.map(item=>mutation.kind==='all'||item.id===mutation.id?{...item,is_read:true}:item));
+    if(mutation.kind!=='refresh')setItems(current=>current.map(item=>mutation.kind==='all'||item.id===mutation.id?{...item,is_read:true}:item));
     if(enabled)void reload(true);
   },[mutation,enabled,reload]);
   return {items:loadedScope===scope?items:[],total:loadedScope===scope?total:null,

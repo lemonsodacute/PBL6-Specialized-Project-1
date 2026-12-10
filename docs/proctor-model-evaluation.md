@@ -1,5 +1,9 @@
 # PROCTOR MODEL VALIDATION & CALIBRATION
 
+## Train 4 deployment, 10 December 2026
+
+The active detector is YOLO26n Train 4 with six ordered classes. The supplied evaluation summary reports mAP50 **95.07%** and mAP50-95 **70.00%**. Checkpoint hashes, mapping, integration evidence and rollback instructions are in [Train 4 integration](yolo-train4-integration.md). Earlier sections below retain the historical Train 3 and dependency audits.
+
 ## Isolated worker follow-up
 
 The local worker now runs both detectors outside the main backend. The dependency conflict below describes the earlier single-environment trial. See the [worker runbook](../backend/proctor_worker/README.md) for the current setup, policy and calibration limits.

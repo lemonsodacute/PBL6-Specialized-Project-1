@@ -3,6 +3,7 @@ import { borderProps } from '@/components/ui/Border';
 
 
 import Link from 'next/link';
+import { AdminCollection } from './AdminCollection';
 import { useMemo, useState } from 'react';
 import { ClipboardList, ClipboardCheck, Download, Filter, Info, RefreshCw, ShieldAlert, Target } from 'lucide-react';
 import { Badge, Button, Input, LoadingSkeleton, Select, Table } from '@/components/ui';
@@ -47,7 +48,7 @@ export function AdminReports({ collection, data, loading, error, exporting, relo
       <Button variant="outline" loading={loading} onClick={reload}><RefreshCw size={16} aria-hidden="true" />Tải lại báo cáo</Button>
       <Button variant="outline" loading={exporting} disabled={!data || loading || collection.pending || !data.results.length} onClick={download}><Download size={16} aria-hidden="true" />Xuất CSV</Button>
     </div></header>
-    <div className={styles.toolbar} role="search" aria-label="Bộ lọc báo cáo">
+    <div className={`${styles.toolbar} admin-filter-panel`} role="search" aria-label="Bộ lọc báo cáo">
       <div className={styles.filterRow}>
         <SearchInput label="Tìm sinh viên, MSSV hoặc đề thi..." placeholder="Tìm sinh viên, MSSV hoặc đề thi..." value={collection.values.q} onChange={value => collection.set('q',value)} />
         <RemoteFilterSelect source="exams" label="Đề thi" value={collection.values.exam_id} onChange={value => collection.set('exam_id',value)} />
@@ -75,15 +76,12 @@ export function AdminReports({ collection, data, loading, error, exporting, relo
           <ScoreHistogram data={distribution!} />
         </ChartCard>
       </div>
-      <section className={styles.tableCard} aria-labelledby="admin-report-detail-title" {...borderProps('exams')}>
-        <div className={styles.tableHeader}><div><h2 id="admin-report-detail-title">Chi tiết bài làm</h2><p>{scope}</p></div><span className={styles.updated}>Điểm gốc theo thang điểm từng bài thi</span></div>
-        {data.results.length > 0 && <p className={styles.scrollHint}>Cuộn ngang để xem đầy đủ các cột.</p>}
-        {data.results.length ? <Table label="Báo cáo bài thi" mobile="scroll"><thead><tr><th>Đề thi</th><th>MSSV</th><th>Họ tên</th><th>Điểm</th><th>Trạng thái</th><th>Cảnh báo</th><th>Risk score</th><th>Thao tác</th></tr></thead><tbody>{data.results.map(row => <tr key={row.attempt_id}>
+      <AdminCollection title="Chi tiết bài làm" description={scope} kind="reports" count="Điểm theo thang điểm từng bài" pagination={<CollectionPagination state={collection} total={data.meta?.total ?? null} count={data.results.length} loading={loading} />}>
+        {data.results.length ? <Table label="Báo cáo bài thi"><thead><tr><th>Đề thi</th><th>MSSV</th><th>Họ tên</th><th>Điểm</th><th>Trạng thái</th><th>Cảnh báo</th><th>Risk score</th><th>Thao tác</th></tr></thead><tbody>{data.results.map(row => <tr key={row.attempt_id}>
           <td><strong>{row.exam_title}</strong><small className="table-description">Lần thi {row.attempt_number}</small></td><td>{row.student_code || '—'}</td><td>{row.full_name || '—'}</td><td>{row.score != null ? `${scoreText(row.score)} / ${scoreText(row.max_score)}` : '—'}</td>
           <td><Badge tone={data.completed_statuses.includes(row.status) ? 'success' : 'neutral'}>{resultStatusLabels[row.status]}</Badge><small className="table-description">{resultDate(row.submitted_at)}</small></td><td>{row.violation_count}</td><td>{scoreText(row.risk_score)}</td><td><Link className="table-link" href={`/dashboard/reports/attempts/${row.attempt_id}`}>Xem</Link></td>
         </tr>)}</tbody></Table> : collection.active ? <EmptySearchState state={collection} /> : <div className={styles.emptyTable}><strong>Chưa có kết quả bài thi.</strong><p>Nội dung báo cáo sẽ xuất hiện sau khi sinh viên nộp bài.</p></div>}
-        <div className={styles.tableFooter}><CollectionPagination state={collection} total={data.meta?.total ?? null} count={data.results.length} loading={loading} /></div>
-      </section>
+      </AdminCollection>
       <div className={styles.insight}><Info size={18} aria-hidden="true" /><div><p>Điểm trung bình được tính từ phần trăm từng bài, không cộng gộp điểm gốc giữa các thang điểm khác nhau. Trạng thái hoàn tất: {completedDescription(data)}.</p><p>{summary.total_violations === 0 ? 'Chưa ghi nhận vi phạm trong phạm vi đang chọn.' : `${summary.total_violations} cảnh báo: ${summary.browser_violation_count} sự kiện trình duyệt và ${summary.detection_count} cảnh báo phát hiện. Cần xem xét trước khi kết luận.`}{summary.risk_scored_attempts === 0 ? ' Chưa có dữ liệu đánh giá rủi ro.' : ''}</p></div></div>
     </>}
   </div>;

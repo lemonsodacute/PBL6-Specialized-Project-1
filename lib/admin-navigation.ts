@@ -18,6 +18,7 @@ export const adminNavItems: readonly AdminNavItem[] = [
     { label: 'Hoạt động AI', href: '/admin/ai-support/activity' },
   ] },
   { label: 'Báo cáo & thống kê', href: '/dashboard/reports' },
+  { label: 'Phúc khảo & giải trình', href: '/dashboard/reviews' },
   { label: 'Nhật ký hệ thống', href: '/dashboard/action-logs', activePaths: ['/admin/action-logs'] },
   { label: 'Cài đặt', href: '/admin/settings' },
 ];

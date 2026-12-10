@@ -9,6 +9,7 @@ import { useCollectionState, useServerCollection } from '@/lib/collections';
 import { CollectionToolbar, CollectionPagination, EmptySearchState, commonSorts } from '@/components/collections/CollectionToolbar';
 import type { UserRole } from '@/types';
 import { api, ApiError } from '@/lib/api';
+import { AdminCollection } from '@/components/admin/AdminCollection';
 import { ProfileVerificationRequests } from '@/components/admin/ProfileVerificationRequests';
 import { ProfileAvatar } from '@/components/profile/ProfileAvatar';
 import {cardLabels, type ManagedCardStatus} from '@/lib/admin-student-cards';
@@ -87,29 +88,27 @@ export default function UserManagementPage() {
     finally { setBusy(false); }
   };
 
-  return <div className="workspace-page">
+  return <div className="workspace-page admin-management-page">
     
     {(error || loadError) && !showCreate && <Card borderRole="danger"><p role="alert">{error || loadError}</p><Button variant="warning" onClick={() => void load()}>Tải lại danh sách</Button></Card>}
     {notice && <Card borderRole="success"><p role="status">{notice}</p></Card>}
     {<Suspense fallback={<Card>Đang tải yêu cầu...</Card>}><ProfileVerificationRequests refresh={requestRefresh} onEdit={student => openEdit(toSafe(student))} onApproved={() => void load()} /></Suspense>}
     
-    <Card borderRole="users">
+    <AdminCollection kind="users" title="Danh sách tài khoản" description="Quản lý thông tin, vai trò và trạng thái tài khoản." count={!loading && !loadError ? `${total ?? items.length} tài khoản` : undefined} toolbar={
       
-      <CollectionToolbar actions={<Button onClick={openCreate}>+ Thêm người dùng</Button>} state={collection} placeholder="Tìm người dùng..." sorts={commonSorts} filters={[
+      <CollectionToolbar inlineActions actions={<Button onClick={openCreate}>+ Thêm người dùng</Button>} state={collection} placeholder="Tìm người dùng..." sorts={commonSorts} filters={[
         {key:'role',label:'Vai trò',options:Object.entries(roleLabels).map(([value,label])=>({value,label}))},
         {key:'is_active',label:'Trạng thái tài khoản',options:[{value:'true',label:'Đang hoạt động'},{value:'false',label:'Đã khóa'}]},
         {key:'identity_profile_status',label:'Hồ sơ sinh viên',options:[{value:'VERIFIED',label:'Đã xác nhận'},{value:'PENDING',label:'Chờ xác nhận'}]},
       ]}/>
-      <div className="card-toolbar">
-        <div><h2>Danh sách tài khoản</h2><p>{loading ? 'Đang tải...' : `${filtered.length} tài khoản đang hiển thị`}</p></div>
+      } pagination={<CollectionPagination state={collection} total={total} count={items.length} loading={loading}/>}>
 
-      </div>
 
       {!loading && !loadError && filtered.length ? <Table>
         <thead><tr><th>Người dùng</th><th>Email</th><th>Vai trò</th><th>Trạng thái tài khoản</th><th>Mã sinh viên</th><th>Hồ sơ sinh viên</th><th>Thao tác</th></tr></thead>
         <tbody>{filtered.map((user) => <tr key={user.id}>
-          <td><strong>{user.full_name}</strong><small className="table-description">{user.phone ?? 'Chưa cập nhật số điện thoại'}</small></td>
-          <td>{user.email}</td><td><Badge>{roleLabels[user.role]}</Badge></td>
+          <td><div className="admin-record"><ProfileAvatar user={user} className="admin-record-avatar" /><div><strong>{user.full_name}</strong><small className="table-description">{user.phone ?? 'Chưa cập nhật số điện thoại'}</small></div></div></td>
+          <td><span className="admin-email" title={user.email}>{user.email}</span></td><td><Badge>{roleLabels[user.role]}</Badge></td>
           <td><Badge tone={user.is_active?'success':'neutral'}>{user.is_active ? 'Đang hoạt động' : 'Đã khóa'}</Badge></td>
           <td>{user.role === 'student' ? <>{user.student_code || 'Chưa cập nhật'}<small className="table-description">Lớp: {user.class_name || 'Chưa cập nhật'}</small></> : '—'}</td>
           <td>{user.role === 'student' ? <Badge tone={user.identity_profile_status === 'VERIFIED' ? 'success' : 'neutral'}>{user.identity_profile_status === 'VERIFIED' ? 'Đã xác nhận' : 'Chờ xác nhận'}</Badge> : '—'}</td>
@@ -121,8 +120,7 @@ export default function UserManagementPage() {
             ]}/></div></td>
         </tr>)}</tbody>
       </Table> : !loading && !loadError && <EmptySearchState mascot state={collection}/>}
-      <CollectionPagination state={collection} total={total} count={items.length} loading={loading}/>
-    </Card>
+    </AdminCollection>
     <ConfirmDialog open={!!lockedUser} title="Khóa tài khoản?" description={`${lockedUser?.full_name??''} sẽ không thể sử dụng tài khoản cho đến khi được mở khóa.`} confirmLabel="Khóa" busy={busy} error={error} onCancel={()=>setLockedUser(null)} onConfirm={()=>{if(lockedUser)void toggleActive(lockedUser).then(ok=>{if(ok)setLockedUser(null);});}}/>
     <Modal open={!!passwordUser} title="Đổi mật khẩu" size="small" onClose={()=>{if(!busy)setPasswordUser(null);}}><form className="question-form" onSubmit={event=>{event.preventDefault();void resetPassword();}}><p>{passwordUser?.email}</p><label>Mật khẩu mới<PasswordInput autoComplete="new-password" minLength={8} required value={passwordValue} onChange={event=>setPasswordValue(event.target.value)} disabled={busy}/></label>{passwordError&&<p role="alert" className="field-error">{passwordError}</p>}<div className="modal-actions"><Button type="button" variant="outline" disabled={busy} onClick={()=>setPasswordUser(null)}>Hủy</Button><Button type="submit" variant="success" loading={busy}>Lưu</Button></div></form></Modal>
     <Modal open={showCreate} size="large" title={editing ? 'Chỉnh sửa tài khoản' : 'Thêm tài khoản'} onClose={() => { if (!busy) setShowCreate(false); }}>

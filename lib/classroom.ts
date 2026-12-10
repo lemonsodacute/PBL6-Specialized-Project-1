@@ -9,7 +9,8 @@ export type ConnectionState = 'IDLE' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTIN
 export type ClassroomDevices = { camera: boolean; microphone: boolean; videoDevice?: string; audioDevice?: string; outputDevice?: string };
 export type ClassroomMedia = { attach(element: HTMLMediaElement): HTMLMediaElement; detach(element: HTMLMediaElement): HTMLMediaElement };
 export type ClassroomParticipant = { id: string; sid: string; name: string; local: boolean; mic: boolean; camera: boolean; speaking: boolean; host: boolean; quality: string; hand?: string; reaction?: string; screen?: ClassroomMedia; screenAudio?: ClassroomMedia; video?: ClassroomMedia; audio?: ClassroomMedia };
-export type ClassroomChat = { id: string; sender: string; name: string; text: string; time: number };
+export type ClassroomChat = { id: string; sequence: number; sender: string; name: string; text: string; time: number; file?: { name: string; size: number; type: string } | null };
+export type ClassroomChatPage = { items: ClassroomChat[]; has_more: boolean };
 export type AttendanceRow = { student_id: string; student_code?: string; full_name: string; joined_at: string | null; left_at: string | null; duration_sec: number; status: string };
 export interface ClassroomTransport {
   subscribe(listener: () => void): () => void;

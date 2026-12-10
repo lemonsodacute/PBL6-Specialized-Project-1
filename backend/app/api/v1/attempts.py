@@ -183,7 +183,7 @@ def _finalize_if_expired(db: Session, attempt: ExamAttempt) -> bool:
 def list_attempts(
     exam_id: UUID = Query(...), page: int = Query(1,ge=1), limit: int = Query(50,ge=1,le=100),
     q: str=Query('',max_length=255), status: AttemptStatus|None=None, has_warnings:bool|None=None, severity:SeverityLevel|None=None,
-    sort:str='newest',risk_min:float|None=Query(None,ge=0,le=100),completed_only:bool=False,
+    sort:str='newest',risk_min:float|None=Query(None,ge=0,le=100),completed_only:bool=False,compact:bool=False,
     db: Session = Depends(get_db), user: User = Depends(current_user),
 ):
     if user.role not in (UserRole.admin, UserRole.teacher):
@@ -205,12 +205,22 @@ def list_attempts(
         warnings=or_(browser.exists(),detector.exists())
         query=query.where(warnings if has_warnings else ~warnings)
     warning_count=select(func.count()).select_from(ViolationLog).where(ViolationLog.attempt_id == ExamAttempt.id).scalar_subquery()+select(func.count()).select_from(DetectionEvent).where(DetectionEvent.attempt_id == ExamAttempt.id, DetectionEvent.source == 'LEGACY').scalar_subquery()
+    sort_columns={'newest':ExamAttempt.created_at.desc(),'oldest':ExamAttempt.created_at.asc(),'name':func.lower(User.full_name).asc(),'risk':ExamAttempt.risk_score.desc().nullslast(),'violations':warning_count.desc(),'submitted':ExamAttempt.submitted_at.desc().nullslast()}
+    if compact:
+        # Camera tiles and the monitoring sidebar need identity/status only.
+        # Do not load every student's answers, recordings, grading and warning summaries.
+        query=ordered(query,sort,sort_columns,ExamAttempt.id).with_only_columns(
+            ExamAttempt.id,ExamAttempt.status,User.id.label('student_id'),User.full_name,User.student_code)
+        query,total=page_query(db,query,page,limit)
+        return ok([{'id':row.id,'status':row.status,
+                    'student':{'id':row.student_id,'full_name':row.full_name,'student_code':row.student_code}}
+                   for row in db.execute(query)],total=total,page=page,limit=limit)
     scope=query.subquery()
     count_data=db.execute(select(func.sum(case((scope.c.status == AttemptStatus.in_progress,1),else_=0)),
                                 func.sum(case((scope.c.status.in_((AttemptStatus.submitted,AttemptStatus.auto_submitted,AttemptStatus.terminated)),1),else_=0)),
                                 func.sum(case((scope.c.status == AttemptStatus.not_started,1),else_=0)))).one()
     warning_students=db.scalar(select(func.count()).select_from(query.where(or_(browser.exists(),detector.exists())).subquery())) or 0
-    query=ordered(query,sort,{'newest':ExamAttempt.created_at.desc(),'oldest':ExamAttempt.created_at.asc(),'name':func.lower(User.full_name).asc(),'risk':ExamAttempt.risk_score.desc().nullslast(),'violations':warning_count.desc(),'submitted':ExamAttempt.submitted_at.desc().nullslast()},ExamAttempt.id)
+    query=ordered(query,sort,sort_columns,ExamAttempt.id)
     query,total=page_query(db,query,page,limit)
     attempts = db.scalars(query).all()
     for attempt in attempts:
@@ -476,10 +486,19 @@ def result(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
             'student_answer': answer.answer_content if answer else None,
             'is_correct': answer.is_correct if answer else None,
             'points_awarded': answer.points_awarded if answer else None,
-            'points': link.points, 'explanation': question.explanation,
+            'points': link.points, 'explanation': question.explanation if show_answers else None,
             'correct_answer': question.correct_answer_json if show_answers else None,
         })
     student = db.get(User, attempt.student_id)
+    # A temporary proctoring lock must not reveal answers before reopening.
+    from app.services import proctor_lock
+    lock = proctor_lock.latest_lock(db, attempt.id) if attempt.status == AttemptStatus.terminated else None
+    policy_locked = bool(lock and (lock.metadata_json or {}).get('reason') == 'proctor_threshold')
+    if policy_locked and user.role == UserRole.student:
+        return ok({'id': attempt.id, 'exam_id': attempt.exam_id, 'exam_title': exam.title,
+            'status': attempt.status, 'submitted_at': attempt.submitted_at, 'started_at': attempt.started_at,
+            'score': None, 'max_score': attempt.max_score, 'final_score': None,
+            'show_answers': False, 'questions': [], 'attempt_lock': proctor_lock.lock_info(db, attempt)})
     return ok({
         'student': {'id':student.id, 'full_name':student.full_name, 'student_code':student.student_code} if student else None,
         'attempt_number':attempt.attempt_number,

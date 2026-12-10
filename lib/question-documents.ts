@@ -77,16 +77,51 @@ export function draftProblems(draft: DocumentDraft): string[] {
 
 export const normalizeDraftContent = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 
+export type ConfirmedDocumentDuplicate = {
+  draftId: string; otherDraftId: string; kind: 'exact' | 'similar'; content: string; otherContent: string;
+};
+
+export function confirmedDocumentDuplicates(error: unknown, selection: DocumentDraft[]): ConfirmedDocumentDuplicate[] {
+  if (!(error instanceof ApiError) || error.code !== 'DUPLICATE_QUESTIONS') return [];
+  const payload = error.details as { error?: { details?: { selected_duplicates?: unknown } } } | undefined;
+  const matches = payload?.error?.details?.selected_duplicates;
+  if (!Array.isArray(matches)) return [];
+  const byId = new Map(selection.map(draft => [draft.id, draft]));
+  return matches.flatMap(match => {
+    const draft = byId.get(match?.draft_id);
+    const other = byId.get(match?.other_draft_id);
+    const kind = match?.kind;
+    if (!draft || !other || draft.id === other.id || (kind !== 'exact' && kind !== 'similar')) return [];
+    return [{ draftId: draft.id, otherDraftId: other.id, kind, content: draft.content, otherContent: other.content }];
+  });
+}
+
 /** Review feedback is optional analytics. Import still validates every selected draft. */
-export function documentImportReview(drafts: DocumentDraft[], selectedIds: string[], existingContents: string[], documentImages: DocumentImage[] = []) {
+export function documentImportReview(drafts: DocumentDraft[], selectedIds: string[], existingContents: string[], documentImages: DocumentImage[] = [],
+  confirmed: ConfirmedDocumentDuplicate[] = []) {
   const selected = new Set(selectedIds);
   const selection = drafts.filter(draft => selected.has(draft.id));
   const existing = new Set(existingContents.map(normalizeDraftContent));
-  const counts = new Map<string, number>();
-  selection.forEach(draft => {
-    const content = normalizeDraftContent(draft.content);
-    counts.set(content, (counts.get(content) ?? 0) + 1);
-  });
+  const normalized = new Map(selection.map(draft => [draft.id, normalizeDraftContent(draft.content)]));
+  const contents = new Map(selection.map(draft => [draft.id, draft.content]));
+  const confirmedByPair = new Map(confirmed.filter(pair => contents.get(pair.draftId) === pair.content && contents.get(pair.otherDraftId) === pair.otherContent)
+    .map(pair => [`${pair.draftId}:${pair.otherDraftId}`, pair.kind]));
+  const duplicates = new Map<string, { otherDraftId: string; kind: 'exact' | 'similar' }[]>();
+  function addDuplicate(draftId: string, otherDraftId: string, kind: 'exact' | 'similar') {
+    const matches = duplicates.get(draftId) ?? [];
+    matches.push({ otherDraftId, kind });
+    duplicates.set(draftId, matches);
+  }
+  for (const [index, draft] of selection.entries()) {
+    for (const other of selection.slice(index + 1)) {
+      const kind = confirmedByPair.get(`${draft.id}:${other.id}`) ?? confirmedByPair.get(`${other.id}:${draft.id}`)
+        ?? (normalized.get(draft.id) === normalized.get(other.id) ? 'exact' : nearDuplicateQuestion(draft.content, other.content) ? 'similar' : null);
+      if (kind) {
+        addDuplicate(draft.id, other.id, kind);
+        addDuplicate(other.id, draft.id, kind);
+      }
+    }
+  }
   const imageIds = new Set(documentImages.map(image => image.id));
   const problems = new Map(drafts.map(draft => {
     const issues = draftProblems(draft);
@@ -94,16 +129,13 @@ export function documentImportReview(drafts: DocumentDraft[], selectedIds: strin
     if (existing.has(content)) issues.push('Câu hỏi này có thể đã tồn tại trong ngân hàng. Vui lòng sửa hoặc bỏ chọn câu trùng.');
     else if (existingContents.some(old => nearDuplicateQuestion(draft.content, old))) issues.push('Câu hỏi gần trùng hoặc diễn đạt lại nội dung đã có trong ngân hàng.');
     if (draft.quality_check?.flags.includes('POTENTIAL_DUPLICATE')) issues.push('Câu hỏi có thể trùng nội dung. Vui lòng sửa hoặc bỏ chọn.');
-    if (selected.has(draft.id) && selection.some(other => other.id !== draft.id && nearDuplicateQuestion(draft.content, other.content)))
-      issues.push('Câu hỏi gần trùng với câu khác đang chọn. Vui lòng chỉ chọn một câu.');
-    if (selected.has(draft.id) && (counts.get(content) ?? 0) > 1) issues.push('Nội dung trùng với câu khác đang chọn. Vui lòng chỉ chọn một câu hoặc sửa nội dung.');
     const images = draft.images ?? [];
     if (images.some(image => !imageIds.has(image.id)) || new Set(images.map(image => image.id)).size !== images.length)
       issues.push('Hình ảnh nguồn chưa khớp với tài liệu. Vui lòng tải lại phiên tài liệu.');
     return [draft.id, issues] as const;
   }));
-  const invalidCount = selection.filter(draft => problems.get(draft.id)!.length > 0).length;
-  return { selection, problems, invalidCount, readyCount: selection.length - invalidCount };
+  const invalidSelection = selection.filter(draft => problems.get(draft.id)!.length > 0 || duplicates.has(draft.id));
+  return { selection, problems, duplicates, invalidSelection, readyCount: selection.length - invalidSelection.length };
 }
 
 const publicCodes = new Set(['UNSUPPORTED_DOCUMENT', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_TOO_LONG', 'ENCRYPTED_DOCUMENT',
@@ -121,4 +153,25 @@ export function documentError(cause: unknown, fallback: string): string {
   if (cause instanceof SyntaxError) return aiErrorMessage('AI_INVALID_RESPONSE')!;
   if (cause instanceof ApiError && cause.status === 422) return 'Một câu hỏi chưa hợp lệ. Vui lòng kiểm tra nội dung, phương án, đáp án và điểm trước khi thêm.';
   return fallback;
+}
+
+const uploadStatusMessages: Record<number, string> = {
+  0: 'Không gửi được tệp đến máy chủ. Kiểm tra kết nối rồi thử lại.',
+  401: 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại rồi chọn tệp.',
+  403: 'Tài khoản hiện tại không có quyền tải tài liệu lên ngân hàng này.',
+  404: 'Ngân hàng câu hỏi không còn khả dụng. Hãy mở lại ngân hàng bạn có quyền truy cập.',
+  408: 'Tải hoặc đọc tệp quá thời gian chờ. Hãy thử lại hoặc chia nhỏ tệp.',
+  413: 'Tệp vượt quá giới hạn tải lên. Hãy chọn tệp tối đa 10 MB.',
+  415: 'Định dạng tệp không được hỗ trợ. Hãy chọn tệp PDF hoặc DOCX.',
+  422: 'Máy chủ không nhận được tệp hợp lệ. Hãy chọn lại tệp PDF hoặc DOCX.',
+};
+
+export function documentUploadError(cause: unknown): string {
+  if (cause instanceof ApiError) {
+    if (publicCodes.has(cause.code ?? '')) return cause.message;
+    const message = uploadStatusMessages[cause.status];
+    if (message) return message;
+    if (cause.status >= 500) return 'Máy chủ tạm thời không đọc được tệp. Vui lòng thử lại sau.';
+  }
+  return 'Chưa đọc được tài liệu. Vui lòng thử lại.';
 }

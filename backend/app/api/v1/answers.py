@@ -40,6 +40,9 @@ def grade_answer(
     # before reading or changing grading state.
     if finalize_expired_attempt(db, attempt):
         db.commit()
+    # Share the attempt lock with appeal decisions to prevent lost score updates.
+    attempt = db.scalar(select(ExamAttempt).where(ExamAttempt.id == attempt.id).with_for_update().execution_options(populate_existing=True))
+    db.refresh(answer)
     link = db.scalar(select(ExamQuestion).where(
         ExamQuestion.exam_id == attempt.exam_id, ExamQuestion.question_id == answer.question_id,
     ))

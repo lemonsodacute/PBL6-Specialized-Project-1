@@ -17,7 +17,8 @@ export function NavigationIcon({ href = '', label = '' }: { href?: string; label
     : href.includes('settings') ? Settings
     : href.includes('help') ? CircleHelp
     : href.includes('messages') || label.includes('hỗ trợ') ? MessagesSquare
-    : href.includes('knowledge') ? BookOpen
+    : href.includes('knowledge') || href.includes('notebook') ? BookOpen
+    : href.includes('reviews') ? MessagesSquare
     : href.includes('activity') ? Activity
     : href.includes('classes') ? GraduationCap
     : href.includes('exams') || label.includes('kiểm tra') ? ClipboardList

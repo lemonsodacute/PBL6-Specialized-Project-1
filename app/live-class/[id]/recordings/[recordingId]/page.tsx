@@ -8,6 +8,7 @@ import { Card, PageHeader, Select } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { friendlyError } from '@/lib/uiErrors';
 import { recordingDuration, type RecordingDetail } from '@/lib/class-recordings';
+import LessonSummary from '@/components/learning/LessonSummary';
 
 export default function RecordingPlayback() {
   const { id, recordingId } = useParams<{ id: string; recordingId: string }>();
@@ -67,6 +68,7 @@ export default function RecordingPlayback() {
       <div className="classroom-playback-toolbar"><label>Tốc độ phát<Select aria-label="Tốc độ phát" value={speed} onChange={event => { const value = Number(event.target.value); setSpeed(value); if (video.current) video.current.playbackRate = value; }}>{[.75, 1, 1.25, 1.5, 2].map(value => <option value={value} key={value}>{value}x</option>)}</Select></label><span>Thời lượng: {recordingDuration(detail.duration_seconds)}</span></div>
       <h2>{detail.session.title}</h2><p>Giảng viên: {detail.session.teacher_name || '—'}</p><p>Ngày học: {new Date(detail.session.actual_start || detail.session.scheduled_start).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' })}</p>
     </Card>}
+    {detail && !error && <LessonSummary recordingId={recordingId} onSeek={seconds => { if (video.current) { video.current.currentTime = seconds; video.current.focus(); void video.current.play().catch(() => {}); } }} />}
     <Link className="ui-button ui-button-outline classroom-playback-back" href={`/live-class/${id}`}>Quay lại buổi học</Link>
   </div>;
 }

@@ -1,28 +1,12 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { ApiError } from '@/lib/api';
-import { Button, LoadingSkeleton, Modal, Textarea } from '@/components/ui';
+import { Button, LoadingSkeleton, Modal, Select, Textarea } from '@/components/ui';
 import { eventDate, eventLabel, proctorApi, severityLabels, statusLabels, type ProctorDetail, type ProctorEvent, type ProctorStatus, type StudentTimeline } from '@/lib/proctoring';
 import styles from './ProctorConsole.module.css';
+import { ProctorEvidence } from './ProctorEvidence';
 const attemptLabels: Record<string,string> = {in_progress:'Đang làm bài',submitted:'Đã nộp',auto_submitted:'Nộp tự động',terminated:'Đã kết thúc',not_started:'Chưa bắt đầu'};
-
-function LegacyEvidence({ id }: { id: string }) {
-  const [preview, setPreview] = useState(''), [error, setError] = useState(false), [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController(); let url = ''; setError(false);
-    void proctorApi.legacyEvidence(id, controller.signal).then(blob => {
-      if (controller.signal.aborted) return;
-      url = URL.createObjectURL(blob); setPreview(url);
-    }).catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [id, open]);
-  return <div>{!open ? <Button variant="outline" onClick={() => setOpen(true)}>Xem ảnh đã lưu</Button>
-    : error ? <p role="alert">Ảnh đã hết thời hạn lưu hoặc không còn khả dụng.</p>
-      : preview ? <Image src={preview} width={640} height={480} unoptimized className={styles.evidenceImage} alt="Ảnh bằng chứng từ lịch sử giám sát" /> : <LoadingSkeleton rows={2} />}</div>;
-}
 
 export function SeverityBadge({ event }: { event: ProctorEvent }) {
   return <span className={`${styles.severity} ${styles[event.severity]}`}><span aria-hidden="true">●</span>{severityLabels[event.severity]}</span>;
@@ -52,6 +36,13 @@ export function ProctorEventDetail({ id, examId, revision, onClose, onReviewed, 
     catch (cause) { setError(cause instanceof ApiError && cause.status === 409 ? 'Cảnh báo đã được giám thị khác cập nhật. Hãy tải lại trước khi quyết định.' : 'Chưa lưu được quyết định. Vui lòng thử lại.'); }
     finally { setBusy(false); }
   }
+  async function reopen() {
+    if (!detail || busy) return;
+    setBusy(true); setError('');
+    try { await proctorApi.reopen(detail.attempt_id, note); setDetail(await proctorApi.detail(id)); onReviewed(); }
+    catch { setError('Chưa thể mở lại bài. Hãy kiểm tra số cảnh báo còn tính và giờ kết thúc đề thi, rồi tải lại.'); }
+    finally { setBusy(false); }
+  }
   return <Modal open title="Chi tiết cảnh báo" size="large" className={styles.eventModal} onClose={onClose}>
     {error && <div className={styles.error} role="alert">{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Tải lại cảnh báo</Button></div>}
     {!detail ? !error && <LoadingSkeleton rows={4} /> : <div className={styles.detail}>
@@ -71,11 +62,16 @@ export function ProctorEventDetail({ id, examId, revision, onClose, onReviewed, 
       </dl>
       {['BROWSER', 'TAB_SWITCH'].includes(detail.source) && <p className={styles.disclaimer}>Tín hiệu do trình duyệt sinh viên tự báo cáo; đây không phải kết quả nhận diện AI.</p>}
       {detail.source === 'LEGACY' && <p className={styles.disclaimer}>Sự kiện lịch sử từ nguồn cũ, không phải đầu ra của module giám sát mới.</p>}
-      <section><h3>Bằng chứng</h3><p className={styles.muted}>{detail.has_snapshot ? 'Ảnh từ lịch sử giám sát, chỉ người có quyền được xem.' : 'Không có ảnh bằng chứng cho sự kiện này.'}{!detail.has_snapshot && detail.evidence ? ' Có bản tóm tắt siêu dữ liệu quan sát.' : ''}</p>
-        {detail.has_snapshot && <LegacyEvidence id={id} />}
-        {detail.evidence?.timestamp && <p>{eventDate(detail.evidence.timestamp)}</p>}
-        {!!detail.evidence?.bounding_boxes?.length && <p>{detail.evidence.bounding_boxes.length} vùng quan sát đã chuẩn hóa.</p>}
-      </section>
+      <ProctorEvidence key={id} event={detail} />
+      {detail.attempt_lock && <section aria-label="Ngưỡng khóa bài"><h3>Ngưỡng khóa bài</h3>
+        <p>{detail.attempt_lock.warning_count} cảnh báo còn tính · {detail.attempt_lock.threshold === null ? 'Đề thi chưa bật tự động khóa.' : `Tự động khóa khi đủ ${Math.max(1, detail.attempt_lock.threshold)} cảnh báo AI và trình duyệt.`}</p>
+        <p className={styles.muted}>Mở chi tiết chỉ đánh dấu đã xem. “Bỏ qua” loại các lần ghi nhận trong cảnh báo này khỏi ngưỡng; “Xác nhận” giữ lại số lỗi.</p>
+        {detail.attempt_lock.locked_by_policy && <>
+          <p>Bài thi đang bị khóa. {detail.attempt_lock.reason === 'REVIEW_WARNINGS' ? 'Cần bỏ qua cảnh báo nhận nhầm để tổng còn dưới ngưỡng trước khi mở lại.' : detail.attempt_lock.reason ? 'Đề thi đã đóng hoặc không còn thời gian để tiếp tục.' : 'Có thể mở lại và khôi phục thời gian còn lại, tối đa tới giờ kết thúc đề thi.'}</p>
+          <Button disabled={busy || !detail.attempt_lock.can_reopen} onClick={() => void reopen()}>Mở lại bài thi</Button>
+        </>}
+        {detail.attempt_lock.status === 'in_progress' && <p role="status">Bài thi đang cho phép làm bài.</p>}
+      </section>}
       <details className={styles.technical}><summary>Thông tin nguồn / module</summary><dl className={styles.facts}>
         <div><dt>Nguồn</dt><dd>{detail.source}</dd></div><div><dt>Module</dt><dd>{detail.provider}</dd></div>
         <div><dt>Loại sự kiện</dt><dd>{detail.event_type}</dd></div><div><dt>Máy chủ nhận</dt><dd>{eventDate(detail.received_at)}</dd></div>
@@ -93,8 +89,8 @@ export function ProctorEventDetail({ id, examId, revision, onClose, onReviewed, 
   </Modal>;
 }
 
-export function StudentEventTimeline({ attemptId, examId, simulated, revision, onClose, onEvent, onCamera }: {
-  attemptId: string; examId?: string; simulated: boolean; revision: number; onClose: () => void; onEvent: (id: string) => void; onCamera?: (id: string, name: string) => void;
+export function StudentEventTimeline({ attemptId, examId, simulated, revision, onClose, onEvent, onCamera, onAttempt }: {
+  attemptId: string; examId?: string; simulated: boolean; revision: number; onClose: () => void; onEvent: (id: string) => void; onCamera?: (id: string, name: string) => void; onAttempt?: (id: string) => void;
 }) {
   const [data, setData] = useState<StudentTimeline | null>(null), [error, setError] = useState(false), [retry, setRetry] = useState(0);
   const [page,setPage]=useState(1),[loading,setLoading]=useState(false);
@@ -110,6 +106,12 @@ export function StudentEventTimeline({ attemptId, examId, simulated, revision, o
     {!data ? !error && <LoadingSkeleton rows={3} /> : <div className={styles.detail}>
       {examId && <Link className={styles.back} href={`/dashboard/monitor/${examId}${simulated?'?simulation=1':''}`}>← Báo cáo giám sát</Link>}
       <div><h3>{data.student.full_name}</h3><p>{data.student.student_code || 'Chưa có MSSV'}</p></div>
+      {data.attempt_number !== undefined && <p><strong>Lần làm thứ {data.attempt_number}</strong></p>}
+      {onAttempt && data.attempts && data.attempts.length > 1 && <label className={styles.attemptPicker}>Chọn lần làm của {data.student.full_name}
+        <Select value={attemptId} onChange={event => onAttempt(event.target.value)}>
+          {data.attempts.map(attempt => <option key={attempt.id} value={attempt.id}>Lần {attempt.attempt_number} · {attemptLabels[attempt.status] || attempt.status} · {eventDate(attempt.submitted_at ?? attempt.started_at ?? '')}</option>)}
+        </Select>
+      </label>}
       <dl className={styles.facts}><div><dt>Trạng thái lượt thi</dt><dd>{attemptLabels[data.status]||data.status}</dd></div><div><dt>Mức cảnh báo cao nhất</dt><dd>{data.summary?.highest_severity?severityLabels[data.summary.highest_severity]:'Không có cảnh báo'}</dd></div><div><dt>Bắt đầu làm bài</dt><dd>{data.started_at?eventDate(data.started_at):'Chưa bắt đầu'}</dd></div><div><dt>Nộp bài</dt><dd>{data.submitted_at?eventDate(data.submitted_at):'Chưa nộp'}</dd></div></dl>
       {data.summary && <div className={styles.metrics}>{[['Tổng cảnh báo',data.summary.total],['Chưa xem',data.summary.new],['Đã xác nhận',data.summary.confirmed],['Đã bỏ qua',data.summary.dismissed]].map(([label,count])=><div className={styles.metric} key={label}><span>{label}</span><strong>{count}</strong></div>)}</div>}
       {data.total_events===0 && <p>Không có cảnh báo giám sát trong lượt thi này.</p>}

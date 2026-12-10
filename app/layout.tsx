@@ -19,6 +19,7 @@ import './analytics.css';
 import './dark-polish.css';
 import './teacher-surfaces.css';
 import './functional-borders.css';
+import './admin-collections.css';
 import { AppShell } from '@/components/layout/AppShell';
 import { AuthProvider } from '@/components/auth/AuthContext';
 import { ThemeProvider } from '@/components/settings/ThemeProvider';

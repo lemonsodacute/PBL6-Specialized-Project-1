@@ -123,12 +123,28 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     return payload as T;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      console.warn('[API timeout]', { path: path.split('?')[0], timeoutMs: options.timeoutMs ?? 30_000 });
-      throw new ApiError('Yêu cầu API quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.', 408);
+      // A timeout is an expected recoverable state, not a Next.js dev overlay error.
+      if (process.env.NODE_ENV === 'development') {
+        console.warn('[API timeout]', { endpoint: path.split('?')[0], timeoutMs: options.timeoutMs ?? 30_000 });
+      }
+      throw new ApiError('API phản hồi quá chậm. Kiểm tra Backend và thử lại.', 408, 'API_TIMEOUT');
     }
-    if (error instanceof TypeError && error.message.toLowerCase().includes('failed to fetch')) {
-      console.error('[API network error]', { path: path.split('?')[0] });
-      throw new ApiError('Không thể kết nối đến máy chủ. Kiểm tra mạng hoặc cấu hình CORS.', 0);
+    if (error instanceof TypeError) {
+      // Browsers throw TypeError for connection refused, DNS, blocked mixed content
+      // and CORS. Never console.error here: Next.js treats that as an uncaught
+      // development overlay even though the page already handles the error.
+      if (process.env.NODE_ENV === 'development') {
+        console.warn('[API unavailable]', {
+          endpoint: path.split('?')[0],
+          apiOrigin: API_URL,
+          reason: error.message,
+        });
+      }
+      throw new ApiError(
+        'Không kết nối được Backend. Kiểm tra API tại ' + API_URL +
+        '/api/v1/health, NEXT_PUBLIC_API_URL và CORS; sau đó thử lại.',
+        0, 'NETWORK_ERROR',
+      );
     }
     throw error;
   } finally {
@@ -229,6 +245,9 @@ export const api = {
     create: (body: unknown) => apiFetch<unknown>('/exams', { method: 'POST', body }),
     update: (id: string, body: unknown) => apiFetch<unknown>(`/exams/${id}`, { method: 'PATCH', body }),
     delete: (id: string) => apiFetch<void>(`/exams/${id}`, { method: 'DELETE' }),
+    requestDeletion: (id: string, reason: string) => apiFetch<{ data: { status: string } }>(`/exams/${id}/deletion-request`, { method: 'POST', body: { reason } }),
+    cancelDeletion: (id: string) => apiFetch<{ data: { status: string } }>(`/exams/${id}/deletion-request`, { method: 'DELETE' }),
+    reviewDeletion: (id: string, approve: boolean, note = '') => apiFetch<{ data: { status: string; deleted: boolean } }>(`/exams/${id}/deletion-request/review`, { method: 'POST', body: { approve, note } }),
     addQuestion: (id: string, body: unknown) => apiFetch<unknown>(`/exams/${id}/questions`, { method: 'POST', body }),
     replaceQuestions: (id: string, question_ids: string[]) => apiFetch<unknown>(`/exams/${id}/questions`, { method: 'PUT', body: { question_ids } }),
     addRandomQuestions: (id: string, body: unknown) => apiFetch<unknown>(`/exams/${id}/questions/random`, { method: 'POST', body }),
@@ -283,7 +302,25 @@ export const api = {
     policy: (id: string, body: Partial<import('./classroom').ClassroomPolicy>) => apiFetch<{ data: import('./classroom').ClassroomSession }>(`/live-classes/${id}/policy`, { method: 'POST', body }),
     action: (id: string, action: string, participant_id?: string) => apiFetch<{ data: import('./classroom').ClassroomSession }>(`/live-classes/${id}/actions`, { method: 'POST', body: { action, participant_id } }),
     hand: (id: string, raised: boolean) => apiFetch<unknown>(`/live-classes/${id}/hand`, { method: 'POST', body: { raised } }),
-    chat: (id: string, text: string) => apiFetch<{ data: import('./classroom').ClassroomChat }>(`/live-classes/${id}/chat`, { method: 'POST', body: { text } }),
+    chat: (id: string, text: string, client_id?: string) => apiFetch<{ data: import('./classroom').ClassroomChat }>(`/live-classes/${id}/chat`, { method: 'POST', body: { text, client_id } }),
+    chatHistory: (id: string, cursor: { before?: number; after?: number } = {}) => apiFetch<{ data: import('./classroom').ClassroomChatPage }>(`/live-classes/${id}/chat?${new URLSearchParams(Object.entries(cursor).map(([key, value]) => [key, String(value)]))}`, { cache: 'no-store' }),
+    chatFile: (id: string, file: File, text: string, clientId: string) => {
+      const form = new FormData(); form.append('file', file); form.append('text', text); form.append('client_id', clientId);
+      return apiUpload<import('./classroom').ClassroomChat>(`/live-classes/${id}/chat/files`, form);
+    },
+    downloadChatFile: async (id: string, messageId: string, filename: string) => {
+      const token = getSessionToken();
+      const response = await fetch(`${API_PREFIX}/live-classes/${encodeURIComponent(id)}/chat/${encodeURIComponent(messageId)}/file`, {
+        credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new ApiError(payload?.error?.message || 'Không tải được tài liệu.', response.status, payload?.error?.code);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a'); link.href = url; link.download = filename;
+      document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
     list: (params:ListParams={}) => apiFetch<unknown>(`/live-classes${listQuery(params)?'?'+listQuery(params):''}`),
     get: (id: string) => apiFetch<unknown>(`/live-classes/${id}`),
     create: (body: unknown) => apiFetch<unknown>('/live-classes', { method: 'POST', body }),

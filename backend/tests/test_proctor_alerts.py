@@ -1,6 +1,8 @@
 """Explicit synthetic transport fixtures. No model output is faked in application code."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,7 +11,8 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import settings
 from app.core.security import create_access_token, create_refresh_token
 from app.models.entities import (AuditLog, DetectionEvent, ExamStatus, AttemptStatus, Notification,
-    ProctorEventReceipt, ProctorModelHealth, ProctoringSession, SupportConversation, UserSettings)
+    ProctorEventReceipt, ProctorModelHealth, ProctoringSession, SupportConversation, UserSettings,
+    Exam, NotificationType)
 from app.proctoring.contracts import ModelConfig
 from app.proctoring.adapters import AdapterContext, RawPrediction, TemporalPolicy
 from tests import test_teacher_results as fixtures
@@ -29,6 +32,7 @@ class ProctorAlertsTests(TestCase):
         self.enterContext(patch.object(settings,'PROCTOR_INGEST_KEY','unit-test-only-internal-key-0123456789'))
         self.enterContext(patch.object(settings,'PROCTOR_SIMULATOR_ENABLED',False))
         self.enterContext(patch.object(settings,'ENVIRONMENT','test'))
+        self.enterContext(patch.object(settings,'PROCTOR_EVIDENCE_ROOT',Path(self.enterContext(TemporaryDirectory()))))
 
     def payload(self, **changes):
         f=self.fixture
@@ -125,10 +129,80 @@ class ProctorAlertsTests(TestCase):
         refreshed=self.call('GET',path).json()['data']
         self.assertEqual(refreshed['status'],'CONFIRMED');self.assertEqual(refreshed['reviewed_by'],str(self.fixture.teacher.id))
         self.assertEqual(len(refreshed['history']),3)
+        self.client.patch('/api/v1/notifications/read-all', headers=self.fixture.headers())
         self.ingest()
         self.assertEqual(self.call('GET',path).json()['data']['status'],'CONFIRMED')
-        notice=self.db.scalar(select(Notification).where(Notification.recipient_user_id==self.fixture.teacher.id))
-        self.db.refresh(notice);self.assertTrue(notice.is_read)
+        # The later incident reopens the same inbox item across review decisions.
+        notice=self.db.scalar(select(Notification).where(Notification.recipient_user_id==self.fixture.teacher.id,
+            Notification.related_student_id==self.fixture.active.id))
+        self.db.refresh(notice);self.assertFalse(notice.is_read)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Notification)), 2)
+
+    def test_grouped_inbox_exact_counts_isolation_and_stale_read(self):
+        f = self.fixture
+        first = self.payload()
+        self.assertEqual(self.ingest(first).status_code, 200)
+        inbox = '/api/v1/notifications'
+        def list_for(actor=None):
+            return f.client.get(inbox, headers=f.headers(actor)).json()['data']
+
+        teacher_item, = list_for()
+        admin_item, = list_for(f.admin)
+        original_id, seen_at = teacher_item['id'], teacher_item['proctor_updated_at']
+        marked = f.client.patch(f'{inbox}/{original_id}/read', params={'seen_at': seen_at}, headers=f.headers())
+        self.assertTrue(marked.json()['data']['is_read'])
+        self.assertEqual(f.client.patch(f'{inbox}/{admin_item["id"]}/read', headers=f.headers()).status_code, 404)
+        self.assertTrue(self.ingest(first).json()['data']['duplicate'])
+        self.assertTrue(list_for()[0]['is_read'])
+
+        self.config['label_map']['missing'] = 'face_not_detected'
+        self.config['policies']['face_not_detected'] = {
+            **self.config['policies']['multiple_faces'], 'severity': 'medium',
+        }
+        second_attempt = f.attempt(f.active, AttemptStatus.in_progress, number=2)
+        f.db.add(Notification(id=uuid4(), recipient_user_id=f.teacher.id, type=NotificationType.exam_summary,
+                              title='Tổng kết', message='Tổng kết đề thi', related_exam_id=f.exam.id))
+        f.db.commit()
+        self.assertEqual(self.ingest().status_code, 200)  # Same row, another occurrence.
+        self.assertEqual(self.ingest(self.payload(attempt_id=str(second_attempt.id),
+            event_type='face_not_detected', severity='medium')).status_code, 200)
+        grouped, = [row for row in list_for() if row.get('proctor_summary')]
+        summary = grouped['proctor_summary']
+        self.assertEqual(grouped['id'], original_id)
+        self.assertEqual(grouped['related_student_id'], str(f.active.id))
+        self.assertEqual(grouped['related_attempt_id'], str(second_attempt.id))
+        self.assertFalse(grouped['is_read'])
+        self.assertEqual(summary['student_name'], f.active.full_name)
+        self.assertEqual(summary['exam_title'], f.exam.title)
+        self.assertEqual(summary['total'], 3)
+        self.assertEqual(summary['by_type'], {'multiple_faces': 2, 'face_not_detected': 1})
+        self.assertEqual(summary['highest_severity'], 'high')
+        self.assertGreater(datetime.fromisoformat(summary['last_seen']), datetime.fromisoformat(teacher_item['proctor_summary']['last_seen']))
+        stale = f.client.patch(f'{inbox}/{original_id}/read', params={'seen_at': seen_at}, headers=f.headers())
+        self.assertFalse(stale.json()['data']['is_read'])
+        self.assertEqual(f.client.get(inbox+'/unread-count', headers=f.headers()).json()['data']['count'], 2)
+        self.assertEqual(len(list_for(f.admin)), 1)
+        self.assertEqual(list_for(f.other), [])
+        self.assertEqual(list_for(f.active), [])
+
+        another_exam = Exam(id=uuid4(), title='Another exam', created_by=f.teacher.id,
+            start_time=f.exam.start_time, end_time=f.exam.end_time, status=ExamStatus.published, duration_minutes=60)
+        f.db.add(another_exam); f.db.flush()
+        another_attempt = f.attempt(f.active, AttemptStatus.in_progress, number=3)
+        another_attempt.exam_id = another_exam.id
+        f.db.commit()
+        self.assertEqual(self.ingest(self.payload(exam_id=str(another_exam.id), attempt_id=str(another_attempt.id))).status_code, 200)
+        other_student = f.attempt(f.waiting, AttemptStatus.in_progress)
+        f.db.commit()
+        self.assertEqual(self.ingest(self.payload(attempt_id=str(other_student.id), student_id=str(f.waiting.id))).status_code, 200)
+        self.assertEqual({(row['related_exam_id'], row['related_student_id']):row['proctor_summary']['total']
+                          for row in list_for() if row.get('proctor_summary')},
+                         {(str(f.exam.id), str(f.active.id)):3, (str(another_exam.id), str(f.active.id)):1,
+                          (str(f.exam.id), str(f.waiting.id)):1})
+        report = self.call('GET', f'/exams/{f.exam.id}/report?student_id={f.active.id}').json()['data']
+        self.assertEqual({row['id'] for row in report['attempts']}, {str(f.progress.id), str(second_attempt.id)})
+        self.assertEqual(self.call('GET', f'/exams/{f.exam.id}/report?student_id={f.active.id}', actor=f.other).status_code, 403)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(DetectionEvent)), 4)
 
     def test_dismissal_and_post_exam_report_retain_real_statuses(self):
         event=self.ingest().json()['data']['event']

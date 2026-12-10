@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { uiSession } from './ui-fixtures';
 import type { DocumentDraft, DocumentSession } from '../../lib/question-documents';
 import { aiErrorMessages, type AIErrorCode } from '../../lib/ai-provider';
@@ -83,7 +83,10 @@ async function setup(page: Page, generation = false) {
   return state;
 }
 async function upload(page: Page) {
-  await page.getByLabel('Chọn tài liệu', { exact: true }).setInputFiles({ name: 'questions.docx', mimeType: mime, buffer: Buffer.from('synthetic document fixture; real parsing covered in backend integration') });
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('.document-file-picker').click();
+  await (await chooser).setFiles({ name: 'questions.docx', mimeType: mime, buffer: Buffer.from('synthetic document fixture; real parsing covered in backend integration') });
+  await expect(page.locator('.document-file-name')).toHaveText('questions.docx');
   await page.getByRole('button', { name: 'Đọc tài liệu', exact: true }).click();
   await expect(page.getByText('Đã đọc tài liệu thành công', { exact: true })).toBeVisible();
   await expect(page.getByText('Phần 1', { exact: true })).toHaveCount(0);
@@ -91,6 +94,105 @@ async function upload(page: Page) {
   await expect(page.getByRole('textbox', { name: 'Xem trước nội dung', exact: true })).toHaveValue(source);
   await page.getByRole('button', { name: 'Tiếp tục cấu hình', exact: true }).click();
 }
+
+async function openAssessment(card: Locator) {
+  await card.locator('.document-draft-assessment > summary').click();
+}
+
+test('AI document setup and review are readable on desktop and narrow screens', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const state = await setup(page, true);
+  state.customPlan = [3];
+  Object.assign(state.session, {
+    filename: 'Tai-lieu-Lap-trinh-Web.docx', file_type: 'docx', page_count: 24,
+    page_count_estimated: true, character_count: 18640, image_count: 0,
+  });
+  await page.goto(base);
+  await expect(page.getByRole('heading', { name: 'Chọn tài liệu', exact: true })).toBeVisible();
+  const title = page.getByRole('heading', { name: 'Tạo câu hỏi từ tài liệu', exact: true });
+  expect((await title.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+  const picker = page.locator('.document-file-picker');
+  await page.getByLabel('Chọn tài liệu', { exact: true }).focus();
+  await expect(picker).toHaveCSS('outline-style', 'solid');
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 920 });
+    const box = (await picker.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeLessThanOrEqual(48);
+    expect(box.width).toBeLessThan(160);
+  }
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.screenshot({ path: info.outputPath('ai-document-upload.png') });
+  await upload(page);
+  const ai = page.getByRole('radio', { name: 'Tạo bằng AI', exact: true });
+  const importMode = page.getByRole('radio', { name: 'Nhập câu hỏi có sẵn', exact: true });
+  await expect(importMode).toBeChecked();
+  await importMode.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(ai).toBeChecked();
+  await page.getByLabel('Số câu', { exact: true }).fill('3');
+  await page.getByLabel('Chủ đề / chương', { exact: true }).fill('Chương 1 · HTML và CSS');
+  await page.getByRole('heading', { name: 'Cấu hình câu hỏi', exact: true }).focus();
+  await page.screenshot({ path: info.outputPath('ai-document-configuration.png') });
+  for (const width of [768, 390, 320]) {
+    await page.setViewportSize({ width, height: 920 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const button = page.getByRole('button', { name: 'Tạo bản nháp', exact: true });
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (width === 390) await page.screenshot({ path: info.outputPath('ai-document-configuration-mobile.png'), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
+  const reviewHeading = page.getByRole('heading', { name: 'Duyệt 3 câu hỏi đề xuất' });
+  await expect(reviewHeading).toBeFocused();
+  expect(state.calls.find(call => call.path.endsWith('/drafts'))?.body).toMatchObject({ mode: 'generate', count: 3 });
+  state.session.questions[0].quality_check = { status: 'pass', flags: [], grounded: true, assessed_difficulty: 'medium', fingerprint: 'a'.repeat(64) };
+  await page.reload();
+  await expect(reviewHeading).toBeVisible();
+  const first = page.locator('.document-draft-card').first();
+  await expect(first.locator('[data-correct="true"]')).toContainText('Cấu trúc');
+  await expect(first.getByRole('note', { name: 'Kiểm tra tự động' })).toContainText('Đạt');
+  await first.getByText('Giải thích và đoạn nguồn', { exact: true }).click();
+  await expect(first.locator('blockquote')).toHaveText(source);
+  await first.getByText('Giải thích và đoạn nguồn', { exact: true }).click();
+  const summary = page.locator('.document-review-actions');
+  await expect(summary).toContainText('Sẵn sàng thêm: 3');
+  await page.screenshot({ path: info.outputPath('ai-document-review.png') });
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const continueReview = summary.getByRole('button', { name: 'Tiếp tục thêm 3 câu', exact: true });
+  await expect(continueReview).toBeInViewport({ ratio: 1 });
+  const assessment = first.locator('.document-draft-assessment');
+  await expect(assessment.getByRole('radiogroup')).toHaveCount(0);
+  const collapsed = (await first.boundingBox())!.height;
+  await openAssessment(first);
+  await expect(assessment.getByRole('radio')).toHaveCount(5);
+  expect((await first.boundingBox())!.height - collapsed).toBeGreaterThan(120);
+  await assessment.locator('summary').click();
+  await expect(assessment.getByRole('radiogroup')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Bỏ chọn tất cả', exact: true }).click();
+  await expect(summary.getByRole('button', { name: 'Tiếp tục thêm 0 câu', exact: true })).toBeDisabled();
+  await summary.getByRole('link', { name: 'Xem lý do' }).click();
+  await expect(page.getByText('Chưa chọn câu hỏi nào.', { exact: false })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Chọn tất cả', exact: true }).click();
+  await first.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  const chat = page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ', exact: true });
+  const chatBox = (await chat.boundingBox())!;
+  const addBox = (await continueReview.boundingBox())!;
+  expect(addBox.width).toBeGreaterThanOrEqual(288);
+  expect(addBox.height).toBeGreaterThanOrEqual(48);
+  expect(addBox.y).toBeGreaterThanOrEqual(chatBox.y + chatBox.height);
+  await page.screenshot({ path: info.outputPath('ai-document-review-mobile.png') });
+  await continueReview.click();
+  await expect(page.getByRole('heading', { name: 'Thêm vào ngân hàng', exact: true })).toBeFocused();
+  const confirmImport = page.getByRole('button', { name: 'Thêm 3 câu vào ngân hàng', exact: true });
+  await expect(confirmImport).toBeInViewport({ ratio: 1 });
+  await confirmImport.click();
+  await expect(page.locator('main').getByRole('status')).toContainText('Đã thêm 3 câu');
+  expect(state.imported).toHaveLength(3);
+});
 
 for (const width of [320, 375, 768, 1440]) {
   test(`document review, edit, select and explicit retryable import at ${width}px`, async ({ page }, testInfo) => {
@@ -101,7 +203,7 @@ for (const width of [320, 375, 768, 1440]) {
     await upload(page);
     await page.getByLabel('Chủ đề / chương', { exact: true }).pressSequentially('Chương thử nghiệm');
     await expect(page.getByLabel('Chủ đề / chương', { exact: true })).toHaveValue('Chương thử nghiệm');
-    await expect(page.getByRole('option', { name: 'Tạo câu hỏi từ tài liệu', exact: true })).toHaveAttribute('disabled', '');
+    await expect(page.getByRole('radio', { name: 'Tạo bằng AI', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Đọc câu hỏi có sẵn', exact: true }).click();
     expect(state.calls.find(call => call.path.endsWith('/drafts'))!.body.topic).toBe('Chương thử nghiệm');
     await expect(page.locator('.document-draft-card')).toHaveCount(4);
@@ -142,7 +244,7 @@ test('AI batch retry after reload retains progress and regenerates only one draf
   const state = await setup(page, true);
   await page.goto(base); await upload(page);
   await expect(page.getByText(/Chức năng tạo bằng AI chưa được cấu hình/)).toHaveCount(0);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   const types=page.getByRole('combobox',{name:'Loại câu hỏi',exact:true});
   await expect(types.locator('option')).toHaveCount(3);await expect(types.locator('option[value="oral"]')).toHaveCount(0);
   await page.getByLabel('Số câu', { exact: true }).fill('6');
@@ -223,7 +325,7 @@ test('partial batch with HTTP 200 retains drafts and exposes retry for only the 
     return respond(route, state.session);
   });
   await page.goto(base); await upload(page);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   await page.getByLabel('Số câu', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
   await expect(page.locator('.document-draft-card')).toHaveCount(1);
@@ -241,7 +343,7 @@ test('partial success keeps 12 drafts and retries only two failed parts out of f
   const state = await setup(page, true); state.failBatch = false;
   state.customPlan = [4, 4, 4, 4, 4]; state.failIndices = new Set([1, 3]);
   await page.goto(base); await upload(page);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
   await expect(page.locator('.document-draft-card')).toHaveCount(12);
   await expect(page.getByText('Đã tạo 12 câu hỏi. 2 phần chưa xử lý được.')).toBeVisible();
@@ -256,7 +358,7 @@ test('15 valid drafts remain importable when a separate generation batch fails',
   const state = await setup(page, true); state.failBatch = false;
   state.customPlan = [5, 5, 5, 5]; state.failIndices = new Set([0]);
   await page.goto(base); await upload(page);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
   await expect(page.locator('.document-draft-card')).toHaveCount(15);
   const footer = page.locator('.document-review-actions');
@@ -286,7 +388,9 @@ for (const accepted of [10, 15]) {
     await expect(footer).toContainText(`Chưa đánh giá: ${15 - accepted}`);
     await expect(footer).toContainText('Sẵn sàng thêm: 15');
     await expect(page.getByRole('button', { name: 'Tiếp tục thêm 15 câu', exact: true })).toBeEnabled();
-    const acceptedButton = page.locator('.document-draft-card').first().getByRole('button', { name: 'Đạt', exact: true });
+    const first = page.locator('.document-draft-card').first();
+    await openAssessment(first);
+    const acceptedButton = first.getByRole('button', { name: 'Đạt', exact: true });
     await expect(acceptedButton).toHaveAttribute('aria-pressed', 'true');
     await expect(acceptedButton).toHaveClass(/draft-decision-accepted/);
     await page.getByRole('button', { name: 'Tiếp tục thêm 15 câu', exact: true }).click();
@@ -302,6 +406,7 @@ test('reject removes selection immediately and after reload; needs-edit can be f
   state.session.questions = Array.from({ length: 15 }, (_, i) => draft(i + 1));
   await page.goto(`${base}?document=${documentId}`);
   const first = page.locator('.document-draft-card').first();
+  await openAssessment(first);
   await first.getByRole('button', { name: 'Loại bỏ', exact: true }).click();
   await expect(first.getByRole('button', { name: 'Loại bỏ', exact: true })).toHaveClass(/draft-decision-rejected/);
   await expect(first.getByRole('checkbox')).not.toBeChecked();
@@ -310,9 +415,11 @@ test('reject removes selection immediately and after reload; needs-edit can be f
   await page.getByRole('button', { name: 'Chọn tất cả', exact: true }).click();
   await expect(first.getByRole('checkbox')).not.toBeChecked();
   await page.reload();
+  await openAssessment(first);
   await expect(first.getByRole('button', { name: 'Loại bỏ', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.document-review-actions')).toContainText('Đã chọn: 14');
   const second = page.locator('.document-draft-card').nth(1);
+  await openAssessment(second);
   await second.getByRole('button', { name: 'Cần sửa', exact: true }).click();
   await expect(second.getByRole('button', { name: 'Cần sửa', exact: true })).toHaveClass(/draft-decision-edited/);
   await second.getByRole('button', { name: 'Sửa', exact: true }).click();
@@ -353,6 +460,66 @@ test('invalid selected answer has card and footer errors and unlocks after editi
   expect(state.imported).toHaveLength(0);
 });
 
+test('review summary follows scrolling and opens the editor for each invalid question', async ({ page }, info) => {
+  const state = await setup(page, true);
+  state.session.config = { mode: 'generate', count: 18, question_type: 'mcq_single', difficulty: 'medium', topic: null };
+  state.session.questions = Array.from({ length: 18 }, (_, index) => draft(index + 1, [3, 13].includes(index) ? { answers: [] } : {}));
+  await page.goto(`${base}?document=${documentId}`);
+  const cards = page.locator('.document-draft-card');
+  const fourth = cards.nth(3);
+  const fourteenth = cards.nth(13);
+  await fourth.getByRole('checkbox').check();
+  await fourteenth.getByRole('checkbox').check();
+  const panel = page.locator('.document-review-actions');
+  await expect(panel).toContainText('Đã chọn: 18');
+  await expect(panel).toContainText('Sẵn sàng thêm: 16');
+  const invalid = panel.getByRole('list', { name: 'Các câu chưa hợp lệ' });
+  await expect(invalid.getByRole('button')).toHaveText(['Câu 4', 'Câu 14']);
+  const back = panel.getByRole('button', { name: 'Quay lại cấu hình', exact: true });
+
+  for (const [width, height] of [[1440, 900], [1280, 650], [1024, 640], [768, 600]]) {
+    await page.setViewportSize({ width, height });
+    await expect(panel).toHaveCSS('position', 'sticky');
+    for (const top of [800, 1600]) {
+      await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top);
+      await expect.poll(async () => {
+        const box = (await panel.boundingBox())!;
+        const bar = (await page.locator('header.topbar').boundingBox())!;
+        return Math.round(box.y - bar.y - bar.height);
+      }).toBe(16);
+      await expect(back).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (width === 1280) await page.screenshot({ path: info.outputPath('sticky-review-summary.png') });
+  }
+
+  const editor = page.getByRole('dialog', { name: 'Sửa câu hỏi đề xuất', exact: true });
+  const content = editor.getByRole('textbox', { name: 'Nội dung câu hỏi', exact: true });
+  await invalid.getByRole('button', { name: 'Sửa Câu 14', exact: true }).click();
+  await expect(editor).toBeVisible();
+  await expect(content).toHaveValue(draft(14).content);
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(fourteenth).toBeFocused();
+  await expect(fourteenth).toHaveAttribute('data-review-target', 'true');
+  await expect(fourteenth.getByRole('heading')).toBeInViewport({ ratio: 1 });
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await panel.getByRole('link', { name: 'Xem lý do' }).click();
+  await invalid.getByRole('button', { name: 'Sửa Câu 4', exact: true }).click();
+  await expect(editor).toBeVisible();
+  await expect(content).toHaveValue(draft(4).content);
+  await expect(fourth).toHaveAttribute('data-review-target', 'true');
+  await expect(fourteenth).toHaveAttribute('data-review-target', 'false');
+  await expect(fourth.getByRole('heading')).toBeInViewport({ ratio: 1 });
+  await editor.getByRole('radio', { name: 'Đáp án đúng 1', exact: true }).check();
+  await editor.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(fourth).toBeFocused();
+  await expect(invalid.getByRole('button')).toHaveText(['Câu 14']);
+  await expect(fourth).toHaveAttribute('data-review-target', 'false');
+});
+
 test('review reports all structural and duplicate errors; select-all recovers a valid unique selection', async ({ page }) => {
   const state = await setup(page);
   state.session.config = { mode: 'import', count: 4, question_type: 'mcq_single', difficulty: 'medium', topic: null };
@@ -368,13 +535,90 @@ test('review reports all structural and duplicate errors; select-all recovers a 
   await first.getByRole('checkbox').check();
   await page.locator('.document-draft-card').nth(1).getByRole('checkbox').check();
   await page.locator('.document-draft-card').nth(3).getByRole('checkbox').check();
-  await expect(page.locator('.document-draft-card').nth(2)).toContainText('Nội dung trùng với câu khác đang chọn');
+  await expect(page.locator('.document-draft-card').nth(2)).toContainText('Trùng nội dung với Câu 4');
   await expect(page.locator('#document-import-blockers')).toContainText('Còn 4 câu đang chọn chưa hợp lệ');
+  await expect(page.getByRole('list', { name: 'Các câu chưa hợp lệ' }).getByRole('button')).toHaveText(['Câu 1', 'Câu 2', 'Câu 3', 'Câu 4']);
   await expect(page.getByRole('button', { name: 'Tiếp tục thêm 0 câu', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Chọn tất cả', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Tiếp tục thêm 1 câu', exact: true })).toBeEnabled();
   await expect(page.locator('.document-draft-card').nth(2).getByRole('checkbox')).toBeChecked();
   expect(state.imported).toHaveLength(0);
+});
+
+test('compare the named similar questions and keep only the chosen draft on mobile', async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const state = await setup(page);
+  state.session.config = { mode: 'import', count: 3, question_type: 'mcq_single', difficulty: 'medium', topic: null };
+  state.session.questions = [
+    draft(1, { content: 'REST API là gì?', options: ['Giao diện lập trình', 'Định dạng ảnh'], answers: ['Giao diện lập trình'], explanation: '' }),
+    draft(2),
+    draft(3, { content: 'What is REST API?', options: ['An application interface', 'An image format'], answers: ['An application interface'], explanation: '' }),
+  ];
+  await page.goto(`${base}?document=${documentId}`);
+  const cards = page.locator('.document-draft-card');
+  await expect(cards.nth(0)).toContainText('Gần trùng với Câu 3');
+  await expect(cards.nth(2)).toContainText('Gần trùng với Câu 1');
+  await expect(cards.nth(1).getByRole('button', { name: /^So sánh/ })).toHaveCount(0);
+  const trigger = cards.nth(0).getByRole('button', { name: 'So sánh với Câu 3', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'So sánh Câu 1 và Câu 3', exact: true });
+  const left = dialog.getByRole('region', { name: 'Câu 1', exact: true });
+  const right = dialog.getByRole('region', { name: 'Câu 3', exact: true });
+  await expect(left).toContainText('REST API là gì?');
+  await expect(left.locator('[data-correct="true"]')).toContainText('Giao diện lập trình');
+  await expect(right).toContainText('What is REST API?');
+  await expect(right.locator('[data-correct="true"]')).toContainText('An application interface');
+  expect(await dialog.locator('.modal-body').evaluate(el => el.scrollWidth)).toBeLessThanOrEqual((await dialog.locator('.modal-body').boundingBox())!.width);
+  const choice = dialog.getByRole('button', { name: 'Giữ Câu 3', exact: true });
+  await expect(choice).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('document-duplicate-comparison-320.png') });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await choice.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(cards.nth(0).getByRole('checkbox')).not.toBeChecked();
+  await expect(cards.nth(1).getByRole('checkbox')).toBeChecked();
+  await expect(cards.nth(2).getByRole('checkbox')).toBeFocused();
+  await expect(cards.nth(2).getByRole('checkbox')).toBeChecked();
+  await expect(cards.getByRole('button', { name: /^So sánh/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Tiếp tục thêm 2 câu', exact: true }).click();
+  await page.getByRole('button', { name: 'Thêm 2 câu vào ngân hàng', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Đã thêm 2 câu');
+  expect(state.imported.map(question => question.id)).toEqual([draft(2).id, draft(3).id]);
+});
+
+test('server-only duplicate returns to review with the two draft numbers', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = await setup(page);
+  state.session.config = { mode: 'import', count: 2, question_type: 'mcq_single', difficulty: 'medium', topic: null };
+  state.session.questions = [
+    draft(1, { content: 'How does browser caching improve page loading speed?', options: ['Reuse local resources', 'Redownload every resource'], answers: ['Reuse local resources'], explanation: '' }),
+    draft(2, { content: 'How does browser caching improve page loading speed overall?', options: ['Reuse cached resources', 'Repeat all network requests'], answers: ['Reuse cached resources'], explanation: '' }),
+  ];
+  await page.route('**/documents/*/import', route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    return respond(route, { code: 'DUPLICATE_QUESTIONS', message: 'Similar drafts', details: {
+      selected_duplicates: [{ draft_id: draft(1).id, other_draft_id: draft(2).id, kind: 'similar' }],
+    } }, 409);
+  });
+  await page.goto(`${base}?document=${documentId}`);
+  await page.getByRole('button', { name: 'Tiếp tục thêm 2 câu', exact: true }).click();
+  await page.getByRole('button', { name: 'Thêm 2 câu vào ngân hàng', exact: true }).click();
+  const first = page.locator('.document-draft-card').first();
+  await expect(first).toContainText('Gần trùng với Câu 2');
+  await first.getByRole('button', { name: 'So sánh với Câu 2' }).click();
+  const compare = page.getByRole('dialog', { name: 'So sánh Câu 1 và Câu 2', exact: true });
+  await expect(compare.getByRole('region')).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath('document-duplicate-comparison-desktop.png') });
+  await page.keyboard.press('Escape');
+  await first.getByRole('button', { name: 'Sửa', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Sửa câu hỏi đề xuất', exact: true });
+  await editor.getByRole('textbox', { name: 'Nội dung câu hỏi', exact: true }).fill('Cấu trúc DOM có vai trò gì?');
+  await editor.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
+  await expect(first.getByRole('button', { name: 'So sánh với Câu 2' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tiếp tục thêm 2 câu', exact: true })).toBeEnabled();
 });
 
 test('teacher quality feedback persists on refresh without importing or fabricating a rating', async ({ page }) => {
@@ -387,14 +631,16 @@ test('teacher quality feedback persists on refresh without importing or fabricat
     feedback[id] = { ...(feedback[id] ?? { decision: null, reason: null }), ...route.request().postDataJSON() }; return respond(route, feedback[id]);
   });
   await page.goto(base); await upload(page);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
   const first = page.locator('.document-draft-card').first();
+  await openAssessment(first);
   await expect(first.getByRole('button', { name: 'Đạt', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await first.getByRole('combobox', { name: 'Lý do (tùy chọn)', exact: true }).selectOption('ambiguous');
   await first.getByRole('button', { name: 'Cần sửa', exact: true }).click();
   await expect(first.getByRole('button', { name: 'Cần sửa', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
+  await openAssessment(first);
   await expect(first.getByRole('button', { name: 'Cần sửa', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(first.getByRole('combobox', { name: 'Lý do (tùy chọn)', exact: true })).toHaveValue('ambiguous');
   expect(state.imported).toHaveLength(0);
@@ -409,6 +655,7 @@ for (const width of [320, 1440]) {
     state.session.questions = [draft(1)];
     await page.goto(`${base}?document=${documentId}`);
     const card = page.locator('.document-draft-card').first();
+    await openAssessment(card);
     const rating = card.getByRole('radiogroup', { name: 'Đánh giá chất lượng từ 1 đến 5 sao' });
     await expect(rating.getByRole('radio')).toHaveCount(5);
     await expect(rating.locator('input:checked')).toHaveCount(0);
@@ -423,6 +670,7 @@ for (const width of [320, 1440]) {
     await expect.poll(() => state.feedback[draft(1).id]?.reason_note).toBe('Cần làm rõ thuật ngữ trong câu hỏi.');
     await expect(card.locator('.draft-review-save-status')).toHaveText('Đã lưu đánh giá.');
     await page.reload();
+    await openAssessment(card);
     await expect(card.getByRole('radio', { name: '4 sao · Tốt', exact: true })).toBeChecked();
     await expect(card.getByRole('textbox', { name: 'Mô tả lý do', exact: true })).toHaveValue('Cần làm rõ thuật ngữ trong câu hỏi.');
     await expect(card.getByRole('button', { name: 'Đạt', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -456,6 +704,7 @@ test('failed feedback keeps import selection until saved and retries the real ra
   state.session.questions = [draft(1)];
   await page.goto(`${base}?document=${documentId}`);
   const card = page.locator('.document-draft-card').first();
+  await openAssessment(card);
   state.failFeedback = true;
   await card.getByRole('radio', { name: '4 sao · Tốt', exact: true }).check();
   await expect(card.getByRole('alert')).toContainText('Chưa lưu được đánh giá');
@@ -470,6 +719,7 @@ test('failed feedback keeps import selection until saved and retries the real ra
   await card.getByRole('button', { name: 'Thử lưu lại', exact: true }).click();
   await expect(card.getByRole('checkbox')).not.toBeChecked();
   await page.reload();
+  await openAssessment(card);
   await expect(card.getByRole('radio', { name: '4 sao · Tốt', exact: true })).toBeChecked();
   await expect(card.getByRole('button', { name: 'Loại bỏ', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -480,6 +730,7 @@ test('pending note and decision saves preserve each other and finish before impo
   state.session.questions = [draft(1)];
   await page.goto(`${base}?document=${documentId}`);
   const card = page.locator('.document-draft-card').first();
+  await openAssessment(card);
   await card.getByRole('radio', { name: '5 sao · Rất tốt', exact: true }).check();
   await expect(card.locator('.draft-review-save-status')).toHaveText('Đã lưu đánh giá.');
   await card.getByRole('combobox', { name: 'Lý do (tùy chọn)', exact: true }).selectOption('other');
@@ -491,9 +742,12 @@ test('pending note and decision saves preserve each other and finish before impo
   await expect(proceed).toBeDisabled();
   await expect(page.locator('#document-import-blockers')).toContainText('Đang lưu đánh giá chất lượng');
   await expect(card.getByRole('group', { name: 'Thao tác câu 1', exact: true }).getByRole('button', { name: 'Bỏ', exact: true })).toBeDisabled();
+  await card.locator('.document-draft-assessment > summary').click();
+  await expect(card.getByRole('radiogroup')).toHaveCount(0);
   await expect.poll(() => state.feedback[draft(1).id]).toMatchObject({ decision: 'accepted', quality_rating: 5, reason: 'other', reason_note: 'Ghi chú cuối cùng cần được giữ.' });
   await expect(proceed).toBeEnabled();
   await page.reload();
+  await openAssessment(card);
   await expect(card.getByRole('textbox', { name: 'Mô tả lý do', exact: true })).toHaveValue('Ghi chú cuối cùng cần được giữ.');
   await expect(card.getByRole('radio', { name: '5 sao · Rất tốt', exact: true })).toBeChecked();
   await expect(card.getByRole('button', { name: 'Đạt', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -502,7 +756,7 @@ test('pending note and decision saves preserve each other and finish before impo
 test('retry failed parts preserves reviewed edits removals selection and the original plan', async ({ page }) => {
   const state = await setup(page, true);
   await page.goto(base); await upload(page);
-  await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+  await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
   await page.getByLabel('Số câu', { exact: true }).fill('6');
   await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
   await expect(page.locator('.document-draft-card')).toHaveCount(5);
@@ -533,7 +787,7 @@ for (const code of ['AI_PROVIDER_UNAVAILABLE', 'AI_REQUEST_FAILED', 'AI_MODEL_UN
     state.session.image_count = 1;
     await page.goto(base); await upload(page);
     await expect(page.getByText(/AI vẫn có thể tạo câu hỏi từ phần văn bản/)).toBeVisible();
-    await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+    await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
     await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
     await expect(page.locator('main').getByRole('alert')).toContainText(aiErrorMessages[code]);
     await expect(page.locator('main')).not.toContainText('private-provider-detail');
@@ -553,7 +807,7 @@ for (const status of [429, 503, 500]) {
   test(`uncoded backend HTTP ${status} shows a concrete cause instead of generic draft failure`, async ({ page }) => {
     const state = await setup(page, true); state.batchHttpError = status;
     await page.goto(base); await upload(page);
-    await page.getByRole('combobox', { name: 'Cách xử lý tài liệu', exact: true }).selectOption('generate');
+    await page.getByRole('radio', { name: 'Tạo bằng AI', exact: true }).check();
     await page.getByRole('button', { name: 'Tạo bản nháp', exact: true }).click();
     await expect(page.locator('main').getByRole('alert')).toContainText(status === 429 ? 'Đã đạt giới hạn AI tạm thời' : status === 503 ? 'Dịch vụ AI đang tạm thời không khả dụng' : 'Máy chủ gặp lỗi');
     await expect(page.locator('main')).not.toContainText('Chưa tạo được bản nháp');
@@ -572,6 +826,37 @@ test('invalid extension and scan errors leave document upload recoverable', asyn
   await page.getByRole('button', { name: 'Đọc tài liệu', exact: true }).click();
   await expect(page.locator('main').getByRole('alert')).toContainText('không có text');
   await expect(page.getByLabel('Chọn tài liệu', { exact: true })).toBeEnabled();
+});
+
+test('upload reports the cause of rejected requests and retains the selected file for retry', async ({ page }) => {
+  const state = await setup(page);
+  let uploadStatus = 401;
+  await page.route('**/api/v1/question-banks/*/documents', route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    return uploadStatus === 200 ? respond(route, state.session)
+      : respond(route, { code: 'HTTP_ERROR', message: 'private server detail' }, uploadStatus);
+  });
+  await page.goto(base);
+  await page.getByLabel('Chọn tài liệu', { exact: true }).setInputFiles({ name: 'questions.docx', mimeType: mime, buffer: Buffer.from('test fixture') });
+  const read = page.getByRole('button', { name: 'Đọc tài liệu', exact: true });
+  const alert = page.locator('main').getByRole('alert');
+  for (const [status, message] of [
+    [401, 'đăng nhập lại'],
+    [403, 'không có quyền tải tài liệu'],
+    [404, 'Ngân hàng câu hỏi không còn khả dụng'],
+    [422, 'Máy chủ không nhận được tệp hợp lệ'],
+    [503, 'Máy chủ tạm thời không đọc được tệp'],
+  ] as const) {
+    uploadStatus = status;
+    await read.click();
+    await expect(alert).toContainText(message);
+    await expect(alert).not.toContainText('private server detail');
+    await expect(page.locator('.document-file-name')).toHaveText('questions.docx');
+    await expect(read).toBeEnabled();
+  }
+  uploadStatus = 200;
+  await read.click();
+  await expect(page.getByText('Đã đọc tài liệu thành công', { exact: true })).toBeVisible();
 });
 
 test('expired saved session allows a new upload in the same wizard', async ({ page }) => {
@@ -630,7 +915,7 @@ for (const width of [375, 1440]) {
     await expect(first).toContainText('Hình ảnh chưa được AI phân tích. Hãy kiểm tra hình và đáp án trước khi nhập.');
     await expect(first.getByRole('img')).toBeVisible();
     await expect(first).toContainText('1 hình đi kèm');
-    await expect(first.locator('summary')).toContainText('Hiển thị đoạn nguồn');
+    await expect(first.locator('.document-source > summary')).toContainText('Giải thích và đoạn nguồn');
     await first.getByRole('button', { name: 'Sửa', exact: true }).click();
     await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
     await page.getByRole('dialog').getByRole('checkbox', { name: 'Hình 2 · Chưa xác định câu hỏi', exact: true }).check();

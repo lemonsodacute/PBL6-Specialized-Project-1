@@ -1,7 +1,8 @@
 'use client';
+import { AdminCollection } from '@/components/admin/AdminCollection';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { Badge, Button, Card, EmptyState, LoadingSkeleton, Modal, Table, ActionMenu, ConfirmDialog } from '@/components/ui';
+import { Badge, Button, EmptyState, LoadingSkeleton, Modal, Table, ActionMenu, ConfirmDialog } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { adminCards, cardLabels, confirmationActor, type CardEvent, type ManagedCard } from '@/lib/admin-student-cards';
 import styles from './student-cards.module.css';
@@ -76,14 +77,29 @@ export default function StudentCardsPage() {
     finally { if (alive.current && request === detailRequest.current) setDetailLoading(false); }
   }
 
-  return <div className={styles.page}>
+  return <div className={`${styles.page} admin-management-page`}>
     
     {notice && <p role="status" className={styles.success}>{notice}</p>}
-    <Card><CollectionToolbar actions={<Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>Làm mới</Button>} state={collection} placeholder="Tìm theo tên, MSSV hoặc email..." filters={[{key:'status',label:'Trạng thái thẻ',options:Object.entries(cardLabels).map(([value,label])=>({value,label}))}]}/></Card>
     {error && <p role="alert">{error}</p>}
-    <Card borderRole="users" className={styles.results}>{loading ? <LoadingSkeleton rows={5} /> : error ? <EmptyState title="Chưa tải được danh sách" /> : rows.length ? <Table label="Danh sách xác thực thẻ sinh viên"><thead><tr>{['MSSV', 'Họ tên', 'Email', 'Hồ sơ', 'Thẻ sinh viên', 'Người xác nhận', 'Thời gian xác nhận', 'Reference hiện tại', 'Thao tác'].map(label => <th key={label}>{label}</th>)}</tr></thead>
-      <tbody>{rows.map(card => <tr key={card.student_id}><td>{card.student_code || 'Chưa cập nhật'}</td><td><strong>{card.full_name}</strong>{!card.is_active && <small>Tài khoản ngừng hoạt động</small>}</td><td>{card.email}</td><td><Badge tone={card.identity_profile_status === 'VERIFIED' ? 'success' : 'warning'}>{card.identity_profile_status === 'VERIFIED' ? 'Đã xác minh' : 'Chờ xác minh'}</Badge></td><td><Status card={card} /></td><td>{confirmationActor(card.reference)}</td><td>{date(card.reference?.verified_at)}</td><td>{card.reference?.status ?? 'Chưa có'}</td><td><div className="row-actions"><Button size="sm" variant="outline" onClick={()=>void inspect(card)}>Xem</Button><ActionMenu label={`Thao tác thẻ ${card.full_name}`} items={[{label:'Yêu cầu cập nhật',tone:'warning',onSelect:()=>void inspect(card,'request-update')},...(card.reference&&!card.reference.revoked_at&&card.management_status!=='REVOKED'?[{label:'Thu hồi',tone:'danger' as const,onSelect:()=>void inspect(card,'revoke')}]:[])]}/></div></td></tr>)}</tbody></Table> : <EmptySearchState mascot state={collection}/>}
-      <CollectionPagination state={collection} total={error?null:total} count={rows.length} loading={loading}/></Card>
+    <AdminCollection kind="cards" title="Xác thực thẻ sinh viên" description="Tra cứu hồ sơ, trạng thái thẻ và lịch sử xác thực." count={!loading && !error ? `${total} hồ sơ` : undefined} toolbar={<CollectionToolbar inlineActions actions={<Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>Làm mới</Button>} state={collection} placeholder="Tìm theo tên, MSSV hoặc email..." filters={[{key:'status',label:'Trạng thái thẻ',options:Object.entries(cardLabels).map(([value,label])=>({value,label}))}]}/>} pagination={<CollectionPagination state={collection} total={error?null:total} count={rows.length} loading={loading}/>} className={styles.results}>{loading ? <LoadingSkeleton rows={5} /> : error ? <EmptyState title="Chưa tải được danh sách" /> : rows.length ? <Table label="Danh sách xác thực thẻ sinh viên">
+      <thead><tr>{['Sinh viên', 'Hồ sơ', 'Thẻ sinh viên', 'Xác nhận', 'Thao tác'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{rows.map(card => <tr key={card.student_id}>
+        <td><div className={styles.rowDetails}>
+          <strong>{card.full_name}</strong>
+          <small>{card.student_code ? `MSSV ${card.student_code}` : 'Chưa cập nhật MSSV'}</small>
+          <small>{card.email}</small>
+          {!card.is_active && <small>Tài khoản ngừng hoạt động</small>}
+        </div></td>
+        <td><Badge tone={card.identity_profile_status === 'VERIFIED' ? 'success' : 'warning'}>{card.identity_profile_status === 'VERIFIED' ? 'Đã xác minh' : 'Chờ xác minh'}</Badge></td>
+        <td><div className={styles.rowDetails}><Status card={card} />{card.reference && <small>Reference · {card.reference.status}</small>}</div></td>
+        <td><div className={styles.rowDetails}>
+          <span>{confirmationActor(card.reference)}</span>
+          {card.reference?.verified_at && <time dateTime={card.reference.verified_at}>{date(card.reference.verified_at)}</time>}
+        </div></td>
+        <td><div className="row-actions"><Button size="sm" variant="outline" onClick={()=>void inspect(card)}>Xem</Button><ActionMenu label={`Thao tác thẻ ${card.full_name}`} items={[{label:'Yêu cầu cập nhật',tone:'warning',onSelect:()=>void inspect(card,'request-update')},...(card.reference&&!card.reference.revoked_at&&card.management_status!=='REVOKED'?[{label:'Thu hồi',tone:'danger' as const,onSelect:()=>void inspect(card,'revoke')}]:[])]}/></div></td>
+      </tr>)}</tbody>
+    </Table> : <EmptySearchState mascot state={collection}/>}
+    </AdminCollection>
     <Modal open={!!detail} title={action === 'revoke' ? 'Thu hồi xác thực thẻ?' : action === 'request-update' ? 'Yêu cầu cập nhật lại thẻ' : action === 'notify' ? 'Gửi thông báo cho sinh viên' : 'Chi tiết xác thực thẻ sinh viên'} onClose={close} size="large">
       {detail && <div className={styles.detail}>{detailLoading && <LoadingSkeleton rows={2} />}{detailError && <div role="alert"><p>{detailError}</p>{!detailReady && <Button variant="outline" disabled={detailLoading} onClick={() => void inspect(detail, action)}>Thử lại</Button>}</div>}
         <section><h3>Thông tin sinh viên</h3><ProfileAvatar user={{ ...detail, role: 'student' }} className={styles.avatar} /><dl className={styles.fields}><div><dt>Họ tên</dt><dd>{detail.full_name}</dd></div><div><dt>MSSV</dt><dd>{detail.student_code || 'Chưa cập nhật'}</dd></div><div><dt>Lớp</dt><dd>{detail.class_name || 'Chưa cập nhật'}</dd></div><div><dt>Email</dt><dd>{detail.email}</dd></div><div><dt>Trạng thái hồ sơ</dt><dd>{detail.identity_profile_status === 'VERIFIED' ? 'Đã xác minh' : 'Chờ xác minh'}</dd></div></dl></section>

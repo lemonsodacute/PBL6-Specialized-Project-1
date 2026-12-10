@@ -17,14 +17,19 @@ export type ReportsOverview = {
     browser_violation_count: number; detection_count: number; average_risk_score: Score;
     risk_scored_attempts: number; attempt_count: number };
   results: ReportAttempt[];
+  /** Daily submissions over the entire authorized report filter, not one page. */
+  submission_trend?: { date: string; value: number }[];
 };
 export type AttemptReport = ReportAttempt & { meta?:{total:number;page:number;limit:number};events: { id: string; source: 'browser' | 'detector';
   type: string; severity: string; occurred_at: string; confidence: Score }[] };
 export function reportError(cause: unknown) {
   if (cause instanceof ApiError) {
+    if (cause.status === 0 && cause.code === 'NETWORK_ERROR') return cause.message;
+    if (cause.status === 408 && cause.code === 'API_TIMEOUT') return cause.message;
     if (cause.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
     if (cause.status === 403) return 'Bạn không có quyền xem báo cáo này.';
     if (cause.status === 404) return 'Không tìm thấy đề thi hoặc bài làm.';
+    if (cause.status >= 500) return 'Backend gặp lỗi khi xử lý báo cáo (HTTP ' + cause.status + '). Kiểm tra traceback trong terminal FastAPI rồi thử lại.';
   }
   return 'Không thể tải báo cáo. Vui lòng thử lại.';
 }

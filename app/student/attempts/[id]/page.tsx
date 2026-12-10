@@ -16,7 +16,8 @@ import { useExamMedia } from '@/components/proctoring/useExamMedia';
 import { useProctorInput } from '@/components/proctoring/useProctorInput';
 import { forgetExamDeviceSetup, hasExamDeviceSetup } from '@/components/proctoring/examMediaTransfer';
 import { GazeCalibrationPanel } from '@/components/proctoring/GazeCalibrationPanel';
-import type { GazeCalibrationSample } from '@/components/proctoring/useProctorInput';
+import type { GazeCalibrationSample, GazeCalibrationProgress } from '@/components/proctoring/useProctorInput';
+import { GazeCalibrationStatus } from '@/components/proctoring/GazeCalibrationStatus';
 import { ExamDeviceSetup } from '@/components/proctoring/ExamDeviceSetup';
 import { FloatingCamera } from '@/components/proctoring/FloatingCamera';
 import { examEssay, examOptions, examSelection } from '@/lib/exam-answer-options';
@@ -94,6 +95,7 @@ function RealStudentAttemptPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [gazeCalibrationEnabled, setGazeCalibrationEnabled] = useState(false);
   const [gazeCalibrationSample, setGazeCalibrationSample] = useState<GazeCalibrationSample | null>(null);
+  const [gazeCalibrationProgress, setGazeCalibrationProgress] = useState<GazeCalibrationProgress | null>(null);
   const calibrationSampleRenderAt = useRef(0);
   const mounted = useRef(true);
   const submitInFlight = useRef(false);
@@ -119,7 +121,6 @@ function RealStudentAttemptPage() {
     setGazeCalibrationSample(sample);
   }, []);
   const setCalibrationMode = useCallback((enabled: boolean) => setGazeCalibrationEnabled(enabled), []);
-  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample);
 
   const finishAttempt = useCallback((status: AttemptStatus = 'submitted') => {
     if (!mounted.current || submittedRef.current) return;
@@ -132,6 +133,9 @@ function RealStudentAttemptPage() {
     router.replace(`/student/attempts/${id}/result`);
     exitFullscreen();
   }, [id, media.stopStream, router, stopRecording]);
+
+  const onProctorLocked = useCallback(() => finishAttempt('terminated'), [finishAttempt]);
+  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked);
 
   useEffect(() => {
     if (fullscreenCleanup.current !== null) clearTimeout(fullscreenCleanup.current);
@@ -440,6 +444,7 @@ function RealStudentAttemptPage() {
       </div>
     </header>
     {entryComplete && <StudentWarnings state={studentWarnings} visible={!settingsOpen && !confirmOpen && !fullscreenBlocked} />}
+    {entryComplete && !finished && requireVideo && <GazeCalibrationStatus progress={gazeCalibrationProgress} />}
     {media.lostMessage && <div className="device-loss-banner" role="alert">{media.lostMessage}<Button variant="outline" onClick={() => setSettingsOpen(true)}>Kiểm tra thiết bị</Button></div>}
     {error && <div className="device-loss-banner" role="alert">{error}{submitError && <Button variant="warning" disabled={submitting} onClick={() => void submitAttempt()}>Thử lại</Button>}</div>}
     <div className="attempt-layout"><aside className="question-sidebar"><p>{answeredCount}/{attempt.questions.length} câu đã làm</p><div className="question-index-list">{attempt.questions.map((item, index) => <button key={item.id} disabled={locked} className={index === currentIndex ? 'active' : ''} onClick={() => setCurrentIndex(index)}><span>{index + 1}</span>{isAnswered(answers[item.id]) && <i><Check className="inline-icon" aria-hidden="true" /></i>}</button>)}</div></aside>

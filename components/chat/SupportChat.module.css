@@ -56,6 +56,11 @@
 .error button,.empty button { color: var(--primary); text-decoration: underline; margin-left: 4px; }
 .older { display: block; flex-shrink: 0; align-self: center; margin: 8px auto; color: var(--primary); font-size: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .newMessages { position: absolute; bottom: 134px; align-self: center; padding: 8px 14px; background: var(--surface); color: var(--primary); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); font-size: 12px; }
+.pageConversation { height: auto; }
+.pageConversation .header { position: sticky; top: var(--shell-topbar-height); z-index: 1; }
+.pageConversation .messages { flex: 0 0 auto; overflow: visible; overscroll-behavior: auto; overflow-anchor: auto; }
+.pageConversation .caseSummary > div { max-height: none; overflow: visible; }
+.pageConversation .newMessages { position: sticky; bottom: 12px; margin-bottom: 12px; min-height: 44px; z-index: 1; }
 .inboxPage { width: 100%; min-width: 0; }
 .pageHeading { margin-bottom: 20px; }
 .pageHeading h1 { font-size: 24px; margin: 0 0 6px; font-weight: 650; }

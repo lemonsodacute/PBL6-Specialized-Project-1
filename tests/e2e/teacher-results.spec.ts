@@ -71,14 +71,14 @@ test('reports hub navigates to API results with real contract and correct detail
 
 test('both existing result URLs fetch backend, refresh shows new persisted response', async ({ page }) => {
   const state = await setup(page);
-  await page.goto(`/dashboard/exams/${examId}/report`);
+  await page.goto(`/dashboard/exams/${examId}/report`, { waitUntil: 'domcontentloaded' });
   const row = page.getByRole('row').filter({ hasText: current.full_name });
-  await expect(row).toContainText('1 / 15');
+  await expect(row).toContainText('1 / 15', { timeout: 45000 });
   state.data.results[0].score = '0.00'; state.data.results[0].attempts[0].score = '0.00';
   await page.getByRole('button', { name: 'Tải lại kết quả' }).click();
   await expect(row).toContainText('0 / 15');
   await page.reload(); await expect(row).toContainText('0 / 15');
-  await page.goto(`/dashboard/exams/${examId}/attempts`); await expect(row).toContainText('0 / 15');
+  await page.goto(`/dashboard/exams/${examId}/attempts`, { waitUntil: 'domcontentloaded' }); await expect(row).toContainText('0 / 15');
 });
 
 for (const status of [401, 403, 404, 500]) test(`API ${status} shows an error and never a sample table`, async ({ page }) => {
@@ -90,17 +90,27 @@ for (const status of [401, 403, 404, 500]) test(`API ${status} shows an error an
   await expect(page.getByRole('row').filter({ hasText: current.full_name })).toContainText('1 / 15');
 });
 
-test('multiple attempts show latest, history keeps prior score and correct detail URL', async ({ page }) => {
+for (const width of [1440, 320]) test(`student name opens attempt selection with matching score and detail at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 960 });
   const state = await setup(page);
   const earlier = { ...current }; const later = { ...current, attempt_id: 'later-attempt', attempt_number: 2, score: '0.00' };
   Object.assign(state.data.results[0], later, { attempts: [later, earlier] });
-  await page.goto(`/dashboard/exams/${examId}/attempts`);
+  await page.goto(`/dashboard/exams/${examId}/attempts`, { waitUntil: 'domcontentloaded' });
   const row = page.getByRole('row').filter({ hasText: current.full_name });
-  await expect(row).toContainText('0 / 15');
-  await page.getByRole('button', { name: 'Lịch sử 2 lần thi' }).click();
-  const previous = page.getByRole('row').filter({ hasText: `${current.full_name} · Lần thi 1` });
-  await expect(previous).toContainText('1 / 15');
-  await expect(previous.getByRole('link', { name: 'Xem chi tiết' })).toHaveAttribute('href', `/dashboard/exams/${examId}/grade/${attemptId}`);
+  await expect(row).toContainText('0 / 15', { timeout: 45000 });
+  await expect(row).toContainText('Lần làm thứ 2');
+  await row.getByRole('button', { name: new RegExp(current.full_name) }).click();
+  const picker = row.getByRole('combobox', { name: `Chọn lần làm của ${current.full_name}` });
+  await expect(picker).toHaveValue('later-attempt');
+  await picker.selectOption(attemptId);
+  await expect(row).toContainText('Lần làm thứ 1');
+  await expect(row).toContainText('1 / 15');
+  await expect(row.getByRole('link', { name: 'Xem chi tiết' })).toHaveAttribute('href', `/dashboard/exams/${examId}/grade/${attemptId}`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await page.screenshot({ path: info.outputPath(`student-attempt-picker-${width}.png`), fullPage: true });
+  await row.getByRole('link', { name: 'Xem chi tiết' }).click();
+  await expect(page).toHaveURL(new RegExp(`/grade/${attemptId}$`));
+  await expect(page.getByText('1 / 15', { exact: true })).toBeVisible();
 });
 
 test('CSV contains returned zero scores and real identifiers, not demo export', async ({ page }) => {

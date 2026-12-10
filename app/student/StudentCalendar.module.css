@@ -136,6 +136,10 @@
 .page .refinedCalendar .desktopGrid :global(.calendar-day.outside > span){color:var(--text-placeholder)}
 .page .refinedCalendar .desktopGrid :global(.calendar-day.today){border:3px solid var(--student-box-outline);background:var(--student-yellow);color:var(--workspace-topbar-ink)}
 .page .refinedCalendar .desktopGrid :global(.calendar-day.today > span){background:transparent;color:var(--workspace-topbar-ink);border-radius:0}
+:global(html[data-theme='dark']) .page .refinedCalendar .desktopGrid :global(.calendar-day.today){border-color:var(--dark-focus);background:var(--dark-surface-2);color:var(--dark-text-primary)}
+:global(html[data-theme='dark']) .page .refinedCalendar .desktopGrid :global(.calendar-day.today > span){color:var(--dark-focus)}
+:global(html[data-theme='dark']) .page .refinedCalendar :global(.calendar-toolbar) .todayButton{border-color:var(--dark-border-control);background:var(--dark-surface-3);color:var(--dark-focus)}
+:global(html[data-theme='dark']) .page .refinedCalendar :global(.calendar-toolbar) .todayButton:hover{border-color:var(--dark-focus)}
 .refinedCalendar .desktopGrid :global(.calendar-grid.week .calendar-day),.refinedCalendar .desktopGrid :global(.calendar-grid.day .calendar-day){min-height:220px}
 .dayEntries{display:grid;gap:4px;margin-top:5px;min-width:0}
 .refinedCalendar .eventColor.eventEntry{display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;min-height:44px;margin:0;padding:5px;border:1px solid var(--event-border);border-left:3px solid var(--event-accent);border-radius:6px;background:var(--event-bg);color:var(--event-ink);text-align:left;white-space:normal;box-shadow:none;cursor:pointer;line-height:1.3;font-family:var(--font-body,var(--font-inter)),sans-serif;overflow:hidden}

@@ -206,47 +206,59 @@
   outline-offset: 2px;
 }
 
-/* Only the grades route reduces the shared student top bar. */
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar) {
-  box-sizing: border-box;
-  height: 58px;
-  min-height: 58px;
-  padding: 5px 16px;
-  gap: 10px;
-  border-width: 2px;
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+:global(html[data-theme='dark']) .page :is(.stat, .tableCard) {
+  border: 1px solid var(--dark-border);
+  background: var(--dark-surface-1);
+  box-shadow: none;
 }
 
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar .topbar-title) {
-  min-height: 34px;
-  padding: 5px 12px;
+:global(html[data-theme='dark']) .page .subtitle,
+:global(html[data-theme='dark']) .tableCard :global(.ui-table tbody td) {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+:global(html[data-theme='dark']) .tableCard :global(.ui-table thead th) {
   font-size: 12px;
 }
 
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar .notification-bell),
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar .shell-menu-button) {
-  width: 38px;
-  height: 38px;
-  min-height: 38px;
-  border-width: 2px;
-  border-radius: 11px;
+:global(html[data-theme='dark']) .filterCard :global(fieldset[role='search'] .ui-field) {
+  border: 1px solid var(--dark-border-control);
+  background: var(--dark-field);
+  font-size: 13px;
 }
 
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar .topbar-user > button) {
-  min-height: 42px;
-  padding-top: 3px;
-  padding-bottom: 3px;
+:global(html[data-theme='dark']) .score {
+  color: var(--dark-text-primary);
 }
-:global(.app-shell.student-app-shell):has(.page) :global(.topbar .topbar-avatar) {
-  width: 32px;
-  height: 32px;
+
+:global(html[data-theme='dark']) .tableCard .resultLink {
+  border: 1px solid var(--dark-border-control);
+  background: var(--dark-surface-2);
+  color: var(--dark-focus);
+  box-shadow: none;
+}
+
+:global(html[data-theme='dark']) .tableCard .resultLink:hover {
+  background: var(--dark-surface-3);
+  text-decoration: underline;
 }
 
 @media (max-width: 900px) {
   .page:global(.workspace-page) { padding: 14px 14px 26px; }
-  .tableCard :global(.ui-table) { min-width: 690px; }
   .stats { gap: 7px; }
   .stat { padding: 7px 9px; }
+}
+
+@media (min-width: 768px) and (max-width: 900px) {
+  .tableCard :global(.ui-table) { min-width: 690px; }
+}
+
+@media (max-width: 767px) {
+  .tableCard :global(.table-mobile-cards) { overflow: visible; }
+  .tableCard :global(.ui-table tbody tr) { height: auto; }
+  .examTitle { max-width: none; }
+  .tableCard .resultLink { min-height: 44px; height: auto; }
 }
 
 @media (max-width: 600px) {
@@ -259,5 +271,4 @@
   .filterCard :global(fieldset[role="search"] > label) { flex-basis: calc(50% - 5px); }
   .filterCard :global(fieldset[role="search"] > label:first-child) { flex-basis: 100%; }
   .page .tableCard { padding: 8px; }
-  :global(.app-shell.student-app-shell):has(.page) :global(.topbar) { margin: 6px 8px 0; padding: 4px 8px; gap: 6px; }
 }

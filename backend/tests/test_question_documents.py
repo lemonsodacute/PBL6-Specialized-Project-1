@@ -193,6 +193,14 @@ class DocumentApiTests(TestCase):
         url = f"{self.base}/documents/{document['id']}/import"
         response = self.client.post(url, json=payload, headers=self.headers())
         self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['error']['details']['selected_duplicates'], [{
+            'draft_id': payload['questions'][0]['id'], 'other_draft_id': payload['questions'][1]['id'], 'kind': 'similar',
+        }])
+        payload['questions'][1]['content'] = payload['questions'][0]['content']
+        response = self.client.post(url, json=payload, headers=self.headers())
+        self.assertEqual(response.json()['error']['details']['selected_duplicates'], [{
+            'draft_id': payload['questions'][0]['id'], 'other_draft_id': payload['questions'][1]['id'], 'kind': 'exact',
+        }])
         self.assertEqual(self.count(), before)
         state = json.loads((storage.DOCUMENT_ROOT / f"{document['id']}.json").read_text(encoding='utf8'))
         state['questions'][0]['quality_check'] = {'status': 'review', 'flags': ['POTENTIAL_DUPLICATE'], 'grounded': True,

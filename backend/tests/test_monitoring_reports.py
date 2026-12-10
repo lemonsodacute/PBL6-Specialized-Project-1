@@ -59,6 +59,32 @@ class MonitoringReportTests(ProctorAlertsTests):
         self.assertEqual(self.call('GET',f'/exams/{f.exam.id}/report',actor=f.admin).status_code,200)
         self.assertEqual(self.call('GET',f'/attempts/{f.progress.id}/timeline?exam_id={uuid4()}').status_code,404)
 
+    def test_report_timeline_identifies_attempt_and_scopes_picker_history(self):
+        f = self.fixture
+        event = self.ingest().json()['data']['event']
+        second = f.attempt(f.active, AttemptStatus.submitted, number=2)
+        other_exam = Exam(id=uuid4(), title='Other exam', created_by=f.teacher.id,
+            start_time=f.exam.start_time, end_time=f.exam.end_time,
+            duration_minutes=45, status=ExamStatus.closed)
+        self.db.add(other_exam)
+        self.db.flush()
+        foreign = f.attempt(f.active, AttemptStatus.submitted, number=3)
+        foreign.exam_id = other_exam.id
+        self.db.commit()
+
+        first = self.call('GET', f'/attempts/{f.progress.id}/timeline?exam_id={f.exam.id}').json()['data']
+        self.assertEqual(first['attempt_number'], 1)
+        self.assertEqual([item['id'] for item in first['attempts']], [str(second.id), str(f.progress.id)])
+        self.assertEqual([item['attempt_number'] for item in first['attempts']], [2, 1])
+        self.assertTrue(any(str(item['id']) == event['id'] for item in first['entries']))
+        self.assertNotIn(str(f.submitted.id), {item['id'] for item in first['attempts']})
+        self.assertNotIn(str(foreign.id), {item['id'] for item in first['attempts']})
+
+        selected = self.call('GET', f'/attempts/{second.id}/timeline?exam_id={f.exam.id}').json()['data']
+        self.assertEqual(selected['attempt_id'], str(second.id))
+        self.assertEqual(selected['attempt_number'], 2)
+        self.assertEqual(selected['total_events'], 0)
+
     def test_report_persists_decisions_and_does_not_change_academic_score(self):
         f=self.fixture;score=f.progress.score
         event=self.ingest().json()['data']['event']

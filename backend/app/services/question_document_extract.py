@@ -20,8 +20,9 @@ MAX_IMAGES = 250
 
 
 class DocumentError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, details=None):
         self.code, self.message = code, message
+        self.details = details
         super().__init__(code)
 
 

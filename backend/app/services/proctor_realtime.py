@@ -22,13 +22,15 @@ CHANNEL = 'proctor_alert_changes'
 logger = logging.getLogger(__name__)
 
 
-def change(db, row, kind):
+def change(db, row, kind, *, notification_changed=False):
     from app.models.entities import Exam, ExamAttempt
     attempt = db.get(ExamAttempt, row.attempt_id)
     exam = db.get(Exam, attempt.exam_id)
     event = {'type':kind, 'data':{'id':str(row.id),'exam_id':str(exam.id),
         'attempt_id':str(row.attempt_id),'is_simulated':row.is_simulated},
         'recipients':[str(value) for value in recipients(db, exam)]}
+    if notification_changed:
+        event['data']['notification_changed'] = True
     enqueue(db, event)
     return event
 
@@ -153,9 +155,17 @@ async def proctor_lifespan(_app):
         providers=[{'provider':provider,'interval_ms':profile.frame_interval_ms,'event_types':list(profile.policies)}
             for provider,profile,_ in configured_models()])
     async def cleanup():
+        from app.services.proctor_evidence import cleanup_expired
+        passes = 0
         while True:
             await asyncio.sleep(30)
             await runtime.cleanup()
+            if passes % 120 == 0:
+                try:
+                    await run_in_threadpool(cleanup_expired)
+                except OSError:
+                    logger.warning('proctor_evidence_retention_unavailable')
+            passes += 1
     cleanup_task=asyncio.create_task(cleanup())
     try:
         yield

@@ -1,21 +1,109 @@
-.shell{--workspace-sidebar-width:260px;--workspace-sidebar-motion:220ms}
-/* Student control dimensions, independent of each role's sidebar paint. */
-.shell:global(.app-shell):where(:not([data-role='student']):not([data-sidebar-collapsed='true'])) :global(.sidebar :is(nav a,.student-nav-group,.sidebar-bottom a)){min-height:var(--shell-nav-item-height);padding:var(--shell-nav-padding-block) var(--shell-nav-padding-inline);font-size:var(--shell-nav-font-size)}
-.shell:global(.app-shell):where(:not([data-sidebar-collapsed='true'])) :global(.sidebar :is(nav a,.sidebar-bottom a)){gap:var(--shell-nav-item-gap)}
-.shell:global(.app-shell):where(:not([data-sidebar-collapsed='true'])) :global(.sidebar .student-nav-group){gap:var(--shell-nav-group-gap)}
-.shell:global(.app-shell):where(:not([data-sidebar-collapsed='true'])) :global(.sidebar .nav-icon){width:var(--shell-nav-icon-size);height:var(--shell-nav-icon-size);flex-basis:var(--shell-nav-icon-size)}
-.shell:global(.app-shell) :global(.sidebar){width:var(--workspace-sidebar-width);flex-basis:var(--workspace-sidebar-width);transition:width var(--workspace-sidebar-motion) ease-out,flex-basis var(--workspace-sidebar-motion) ease-out,padding var(--workspace-sidebar-motion) ease-out}
-/* Keep the brand/role and bottom actions in flow; only navigation scrolls. */
-.shell:global(.app-shell) :global(.sidebar){height:calc(100dvh - 2 * var(--workspace-nav-inset));top:var(--workspace-nav-inset);margin:var(--workspace-nav-inset) 0 var(--workspace-nav-inset) var(--workspace-nav-inset);border-radius:var(--workspace-nav-radius);box-shadow:var(--shadow-medium);overflow:clip}
+.shell {
+  --workspace-sidebar-width: 224px;
+  --workspace-sidebar-motion: 220ms;
+  --workspace-nav-radius: 24px;
+  --shell-nav-subitem-height: 36px;
+}
+
+.shell:global(.app-shell) :global(.sidebar) {
+  width: var(--workspace-sidebar-width);
+  flex-basis: var(--workspace-sidebar-width);
+  height: calc(100dvh - 2 * var(--workspace-nav-inset));
+  top: var(--workspace-nav-inset);
+  margin: var(--workspace-nav-inset) 0 var(--workspace-nav-inset) var(--workspace-nav-inset);
+  padding: 12px 10px;
+  border-radius: var(--workspace-nav-radius);
+  box-shadow: var(--shadow-medium);
+  overflow: clip;
+  transition: width var(--workspace-sidebar-motion) ease-out, flex-basis var(--workspace-sidebar-motion) ease-out;
+}
+
+.sidebarHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.shell:global(.app-shell) .sidebarHeader :global(.brand) {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0 4px;
+  gap: 7px;
+  font-size: 20px;
+}
+
+.shell:global(.app-shell) .sidebarHeader :global(.brand)::before {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  border-radius: 8px;
+  background-size: 25px 25px;
+}
+
+.shell:global(.app-shell) :global(.sidebar .role-label) {
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.shell:global(.app-shell) :global(.sidebar .student-profile) { padding: 6px 8px; gap: 8px; }
+.shell:global(.app-shell) :global(.sidebar .student-profile .student-avatar) { width: 32px; height: 32px; flex: 0 0 32px; }
+
+/* Keep the header and bottom actions visible while the navigation scrolls. */
 .shell:global(.app-shell) :global(.sidebar)>*{flex-shrink:0}
-.shell:global(.app-shell) :global(.sidebar nav){flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+.shell:global(.app-shell) :global(.sidebar nav){flex:1;min-height:0;min-width:0;margin:6px 0;gap:var(--shell-nav-gap);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
 .shell:global(.app-shell) :global(.sidebar nav)>*{flex-shrink:0}
 .shell:global(.app-shell) :global(.sidebar nav)::-webkit-scrollbar{width:0;height:0}
-.shell .collapseToggle{display:none;position:absolute;top:30px;right:10px;z-index:1;flex:0 0 44px;width:44px;min-width:44px;height:44px;margin:0;padding:0;border:1px solid rgb(255 255 255 / 24%);border-radius:10px;background:var(--sidebar-hover);color:var(--sidebar-text)}
-.shell:global(.student-app-shell) .collapseToggle{top:34px}
-.collapseToggle svg{flex-shrink:0}
-.shell .collapseToggle:hover{background:var(--sidebar-selected);color:var(--sidebar-active)}
-.shell .collapseToggle:focus-visible{outline:3px solid var(--sidebar-active);outline-offset:3px}
+.shell:global(.app-shell) :global(.sidebar :is(nav a,.student-nav-group,.sidebar-bottom a)) {
+  min-height: var(--shell-nav-item-height);
+  padding: var(--shell-nav-padding-block) var(--shell-nav-padding-inline);
+  gap: var(--shell-nav-item-gap);
+  font-size: var(--shell-nav-font-size);
+  line-height: 1.35;
+  text-align: start;
+}
+.shell:global(.app-shell) :global(.sidebar .nav-icon) {
+  width: var(--shell-nav-icon-size);
+  height: var(--shell-nav-icon-size);
+  flex-basis: var(--shell-nav-icon-size);
+}
+.shell:global(.app-shell) :global(.sidebar .student-nav-children) {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 4px 13px;
+  padding: 0 0 0 5px;
+}
+.shell:global(.app-shell) :global(.sidebar .student-nav-children[hidden]) { display: none; }
+.shell:global(.app-shell) :global(.sidebar .student-nav-children a) {
+  min-height: var(--shell-nav-subitem-height);
+  font-size: 12px;
+}
+.shell:global(.app-shell) :global(.sidebar-bottom) { gap: var(--shell-nav-gap); padding-top: 6px; }
+.shell:global(.app-shell) :global(.sidebar nav :is(a,button):focus-visible) { outline-offset: -2px; }
+
+.shell .collapseToggle, .shell .drawerClose {
+  display: none;
+  position: static;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 10px;
+  background: var(--sidebar-hover);
+  color: var(--sidebar-active);
+}
+.shell :is(.collapseToggle,.drawerClose):hover { background: var(--sidebar-selected); }
+.shell :is(.collapseToggle,.drawerClose):focus-visible { outline: 3px solid var(--sidebar-active); outline-offset: -3px; }
 .hintAnchor{min-width:0;width:100%}
 .shell :global(.student-profile:focus-visible){outline:2px solid white;outline-offset:3px}
 .tooltip,.flyout{position:fixed;z-index:var(--z-dropdown,100);background:var(--surface);color:var(--text-primary);border:1px solid var(--border);box-shadow:var(--shadow-medium);border-radius:var(--radius-md);font:500 13px/1.5 var(--font-body)}
@@ -28,7 +116,7 @@
 .flyout :global(a:focus-visible){outline:3px solid var(--primary);outline-offset:-3px}
 .flyout :global(.nav-icon){width:19px;height:19px;flex:0 0 19px}
 .flyout :global(.nav-label){white-space:normal}
-/* Student selection stays pastel on every route, including dark mode and portals. */
+/* Student selection uses the same theme colors in the sidebar and its flyouts. */
 .shell:global(.app-shell)[data-role='student'] :global(.sidebar :is(a[aria-current='page'],.student-nav-group.is-active[aria-expanded='false'])),
 .shell:global(.app-shell)[data-role='student'][data-sidebar-collapsed='true'] :global(.sidebar .student-nav-group.is-active),
 .flyout[data-student-presentation='true'] :global(a[aria-current='page']) {
@@ -36,36 +124,34 @@
   color:var(--student-nav-selected-ink);
   border-color:transparent;
   border-radius:var(--student-nav-selected-radius);
-  box-shadow:none;
+  box-shadow:var(--student-nav-selected-shadow,none);
   font-weight:800;
 }
 .shell:global(.app-shell)[data-role='student'] :global(.sidebar a[aria-current='page'] .nav-icon),
 .flyout[data-student-presentation='true'] :global(a[aria-current='page'] .nav-icon){color:var(--student-nav-selected-ink)}
 @media(min-width:1024px){
-  .shell .collapseToggle{display:inline-flex;align-items:center;justify-content:center}
+  .shell .collapseToggle{display:inline-flex}
   .shell[data-sidebar-collapsed='true']{--workspace-sidebar-width:80px}
-  .shell[data-sidebar-collapsed='true'] .collapseToggle{position:static;display:flex;margin:0 auto 16px}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar){padding:18px 10px}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar .brand){width:52px;height:52px;margin:0 auto 22px;border-radius:12px;background-image:url('/proctoowl-mark.svg');background-size:38px 38px;box-shadow:none;border:1px solid rgb(255 255 255 / 22%)}
+  .shell[data-sidebar-collapsed='true'] .sidebarHeader{grid-template-columns:minmax(0, 1fr);justify-items:center}
+  .shell[data-sidebar-collapsed='true'] .collapseToggle{margin:0 auto}
+  .shell:global(.app-shell)[data-sidebar-collapsed='true'] .sidebarHeader :global(.brand){width:44px;height:44px;padding:0;gap:0;font-size:0;border-radius:10px;background-image:url('/proctoowl-mark.svg');background-size:32px 32px;box-shadow:none;border:1px solid rgb(255 255 255 / 22%)}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .role-label){display:none}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar .student-profile){justify-content:center;padding:10px 0;margin-bottom:12px;border:0;border-bottom:1px solid var(--sidebar-selected);background:transparent;border-radius:0;gap:0;cursor:default}
+  .shell:global(.app-shell)[data-sidebar-collapsed='true'] :global(.sidebar .student-profile){justify-content:center;padding:6px 0;border:0;border-bottom:1px solid var(--sidebar-selected);background:transparent;border-radius:0;gap:0;cursor:default}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .student-profile>span:not(.student-avatar)),
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .nav-label){position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .sidebar-nav-chevron){display:none}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar nav a),
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar .student-nav-group),
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar .sidebar-bottom a){justify-content:center;width:100%;height:var(--shell-collapsed-item-height);min-height:var(--shell-collapsed-item-height);padding:8px;gap:0;box-sizing:border-box}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar .nav-icon){box-sizing:border-box;width:var(--shell-collapsed-icon-size);height:var(--shell-collapsed-icon-size);flex:0 0 var(--shell-collapsed-icon-size);padding:0;border:0;border-radius:0;background:transparent}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar nav){margin-top:12px;gap:6px}
-  .shell[data-sidebar-collapsed='true'] :global(.sidebar-bottom){margin-top:auto;padding-top:16px}
+  .shell:global(.app-shell)[data-sidebar-collapsed='true'] :global(.sidebar :is(nav a,.student-nav-group,.sidebar-bottom a)){justify-content:center;width:100%;height:var(--shell-collapsed-item-height);min-height:var(--shell-collapsed-item-height);padding:6px;gap:0;box-sizing:border-box}
+  .shell:global(.app-shell)[data-sidebar-collapsed='true'] :global(.sidebar .nav-icon){box-sizing:border-box;width:var(--shell-collapsed-icon-size);height:var(--shell-collapsed-icon-size);flex:0 0 var(--shell-collapsed-icon-size);padding:0;border:0;border-radius:0;background:transparent}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .support-nav-badge){position:absolute;top:3px;right:3px;min-width:14px;height:14px;padding:0 3px;font-size:9px;line-height:14px}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar [data-navigation-pending]){position:absolute;right:3px;bottom:3px;width:12px;height:12px}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .sidebar-disabled){justify-content:center;overflow:hidden;font-size:0}
 }
 @media(max-width:1023px){
-  .shell{--workspace-nav-inset:8px;--workspace-nav-radius:24px}
-  .shell:global(.app-shell) :global(.sidebar){inset:var(--workspace-nav-inset) auto var(--workspace-nav-inset) var(--workspace-nav-inset);margin:0;width:min(280px,calc(100vw - 48px));transition:transform var(--workspace-sidebar-motion) ease-out}
-  .shell:global(.app-shell) :global(.sidebar .brand){width:calc(100% - 52px);background-size:calc(100% - 16px) auto}
-  .shell :global(.shell-close-button){top:28px;right:10px;z-index:1;color:var(--sidebar-active);background:var(--sidebar-hover);border:1px solid rgb(255 255 255 / 35%)}
+  .shell{--workspace-nav-inset:8px}
+  .shell:global(.app-shell) :global(.sidebar){inset:var(--workspace-nav-inset) auto var(--workspace-nav-inset) var(--workspace-nav-inset);margin:0;width:min(248px,calc(100vw - 32px));transition:transform var(--workspace-sidebar-motion) ease-out}
+  .shell .drawerClose{display:inline-flex}
+}
+@media (max-width: 1023px), (pointer: coarse) {
+  .shell { --shell-nav-item-height: 44px; --shell-nav-subitem-height: 44px; }
 }
 @media(prefers-reduced-motion:reduce){.shell:global(.app-shell) :global(.sidebar){transition:none}}

@@ -63,7 +63,19 @@ Tham khảo chính thức: [Server configuration](https://github.com/livekit/liv
 
 Migration `0012_live_classroom` thêm `active_since`, `participant_sid`, `last_event_at` vào aggregate `class_attendance` đang có, giữ unique `(live_class_id, student_id)`. `joined_at` là lần đầu, `left_at` là lần rời cuối, `duration_sec` cộng các khoảng kết nối thật, không cộng thời gian đã rời. SID bảo vệ khỏi leave/webhook trễ và join trùng. Webhook `participant_left` xử lý cả đóng tab/crash mà browser không kịp gửi leave. Cần webhook hoạt động để điểm danh chính xác trong các tình huống này.
 
-Teacher xem điểm danh trực tiếp từ panel hoặc chọn **Xem chi tiết** sau buổi. ENDED/SCHEDULED mở trang thông tin, không xin quyền camera/mic. Camera/mic tắt vẫn tham gia được; mic meter không phải điều kiện tham gia. Participant count/tile lấy từ SFU, có cả giảng viên và các sinh viên khác. Chat đi qua API xác thực quyền/policy và gửi qua data channel reliable của chính LiveKit, tối đa 1.000 ký tự, 200 tin trên mỗi client, không lưu lịch sử sau refresh. Client bỏ qua gói chat/control do participant tự gửi để không giả mạo tên hay quyền host. Reactions dùng gói ephemeral lossy, không ghi DB.
+Teacher xem điểm danh trực tiếp từ panel hoặc chọn **Xem chi tiết** sau buổi. ENDED/SCHEDULED mở trang thông tin, không xin quyền camera/mic. Camera/mic tắt vẫn tham gia được; mic meter không phải điều kiện tham gia. Participant count/tile lấy từ SFU, có cả giảng viên và các sinh viên khác. Chat đi qua API xác thực quyền/policy và gửi qua data channel reliable của chính LiveKit, tối đa 1.000 ký tự. Từ migration `0030_classroom_chat`, tin nhắn và tài liệu lưu trong SQL, đọc lại sau refresh hoặc kết thúc buổi. Client bỏ qua gói chat/control do participant tự gửi để không giả mạo tên hay quyền host. Reactions dùng gói ephemeral lossy, không ghi DB.
+
+## Chat và tài liệu trong cuộc họp
+
+Chạy `python -m alembic upgrade head` trong backend trước khi dùng phiên bản này.
+
+- Trong phòng, mở **Chat**, nhập nội dung và chọn **Gửi**; Enter gửi, Shift+Enter xuống dòng. **Đính kèm** cho phép chọn một tài liệu, kèm lời nhắn tùy ý. Đóng/mở bảng vẫn giữ bản nháp; gửi lỗi giữ nội dung để thử lại.
+- Hỗ trợ PDF, DOCX, XLSX, PPTX, TXT/CSV UTF-8, PNG/JPG. Giới hạn 10 MiB/file, 100 MiB tài liệu/buổi; kiểm tra tên, kích thước và cấu trúc/chữ ký định dạng. File chỉ được tải xuống, không render HTML hay thực thi nội dung trong trang.
+- Người gửi phải đang kết nối SFU và thuộc lớp. Giáo viên tắt **Cho phép trò chuyện** thì sinh viên không gửi tin hoặc file, nhưng vẫn đọc/tải nội dung đã chia sẻ. Người ngoài lớp, bị loại/từ chối hoặc bị xóa ghi danh không được lấy lịch sử/tài liệu. Máy chủ lấy tên người gửi từ tài khoản xác thực.
+- `GET /live-classes/{id}/chat` trả trang lịch sử có `items`, `has_more`; cursor `before`/`after` dùng sequence tăng theo phòng, mặc định 50 tin. LiveKit gửi ngay nội dung mới; client đối chiếu SQL mỗi 5 giây để lấy bù khi gói realtime bị mất. Có số tin chưa đọc và nút đọc tin cũ.
+- `POST /{id}/chat` gửi text; `POST /{id}/chat/files` nhận multipart `file`, `text`, `client_id`. `client_id` chống tạo trùng khi thử lại cùng yêu cầu. Tin lưu trước khi broadcast; sự cố data channel không làm mất nội dung đã nhận.
+- `GET /{id}/chat/{message_id}/file` yêu cầu xác thực và kiểm lại quyền theo lớp, trả attachment với `no-store`, `nosniff`. File lưu riêng tư trong cột binary được deferred khỏi truy vấn lịch sử; dữ liệu được xóa theo cascade khi xóa buổi học/lớp. Với triển khai lớn, cần tính dung lượng tài liệu vào kế hoạch backup SQL.
+- Sau khi kết thúc, vào chi tiết buổi học → **Xem trò chuyện và tài liệu** để xem lịch sử và tải file; không gửi thêm nội dung.
 
 ## Chẩn đoán lỗi kết nối (18/10/2026)
 
@@ -124,7 +136,7 @@ Chạy migration `0024_classroom_controls` trước khi dùng frontend/backend m
 - `POST /{id}/policy`: host cập nhật chat, nguồn screen share/mic, phòng chờ, khóa lớp. Lưu DB trước, sau đó cập nhật room metadata và participant grants thật tại SFU. Worker lifecycle có sẵn thử lại projection lỗi; token luôn theo policy DB mới nhất.
 - `POST /{id}/actions`: admit/reject/admit_all, mute/mute_all, request_unmute, remove, lower_hand/lower_all. Host không thể dùng endpoint này với lớp khác hoặc áp dụng thao tác sinh viên lên host. Remove lưu lệnh cấm tham gia lại cho buổi này trước khi ngắt SFU; webhook cũng từ chối token cũ của người đã bị loại.
 - `POST /{id}/hand`: lưu timestamp server, đồng bộ bằng participant metadata chỉ server được ghi. Không dùng client-supplied role/name để xác định host.
-- `POST /{id}/chat`: chỉ người có kết nối SFU và quyền chat được gửi. Tên/id/time là server tạo. Không có polling chat.
+- `POST /{id}/chat`: chỉ người có kết nối SFU và quyền chat được gửi. Tên/id/time là server tạo. Từ bản chat lưu lịch sử, client bổ sung đồng bộ SQL như mô tả ở trên.
 
 Room metadata đồng bộ policy realtime, participant metadata đồng bộ host/giơ tay, track events đồng bộ mic/camera/screen share/active speaker/quality. Người đang ở ngoài SFU chờ duyệt dùng nhịp refresh session hiện có (tối đa khoảng 5 giây); danh sách video/participants trong lớp không poll. Hủy yêu cầu chờ khi rời phòng, pagehide hoặc unmount nếu trình duyệt gửi được request keepalive. Mất mạng tạm thời giữ reconnect của SDK, không gọi leave cho trạng thái RECONNECTING.
 

@@ -17,6 +17,7 @@ export type ManagedExam = {
   max_attempts?: number; questions?: SelectionQuestion[];
   violation_auto_lock_threshold?: number | null;
   attempt_count?: number; completed_attempt_count?: number;
+  created_by?: string; deletion_request?: { status: 'PENDING' | 'CANCELLED' | 'REJECTED' | 'EXECUTED'; reason?: string; requested_at?: string; handled_at?: string } | null;
 };
 type Form = { title: string; description: string; start_time: string; end_time: string; duration_minutes: string;
   max_attempts: string; require_camera: boolean; require_mic: boolean; require_fullscreen: boolean;
@@ -155,7 +156,7 @@ export function ExamEditor({ examId, initialSelection, onSaved, onCancel, onSavi
       <QuestionSelector onBusyChange={setSelectorBusy} bankId={bankId} questions={questions.filter(q => q.is_active)} selected={selected} onChange={setSelected} disabled={saving || bankLoading || selectorBusy} readOnly={readOnly} pointsPerQuestion={1} onDone={() => reviewSection.current?.scrollIntoView({ behavior: 'smooth' })} />
     </div></section>
     <section className="exam-editor-section" aria-labelledby="exam-configuration"><h3 id="exam-configuration">3. Giao cho lớp & cấu hình thi</h3><div className="exam-form-grid"><div><div className="field-label">Giao cho lớp</div><div className="check-grid">{classes.map(item => <label key={item.id}><input type="checkbox" className="ui-checkbox" disabled={saving} checked={classIds.includes(item.id)} onChange={e => setClassIds(current => e.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))} />{item.name}</label>)}</div></div>
-      <label>Ngưỡng tự động khóa bài<Input type="number" min="0" value={form.violation_auto_lock_threshold} disabled={saving} onChange={e => update({ violation_auto_lock_threshold: e.target.value })} /><small>Số vi phạm trước khi hệ thống khóa bài. Để trống để không đặt ngưỡng.</small></label>
+      <label>Ngưỡng tự động khóa bài<Input type="number" min="0" value={form.violation_auto_lock_threshold} disabled={saving} onChange={e => update({ violation_auto_lock_threshold: e.target.value })} /><small>Tính cảnh báo AI và vi phạm trình duyệt ngay khi ghi nhận. Đủ số lần sẽ khóa; giáo viên có thể bỏ qua cảnh báo sai và mở lại bài. Để trống để tắt; 0 hoặc 1 khóa từ cảnh báo đầu tiên.</small></label>
       <div className="check-grid">{([['require_camera', 'Yêu cầu Camera'], ['require_mic', 'Yêu cầu Microphone'], ['require_fullscreen', 'Bắt buộc toàn màn hình'], ['shuffle_questions', 'Xáo trộn câu hỏi'], ['shuffle_options', 'Xáo trộn đáp án'], ['allow_review', 'Cho xem lại bài']] as const).map(([key, label]) => <label key={key}><input type="checkbox" className="ui-checkbox" checked={form[key]} disabled={saving} onChange={e => update({ [key]: e.target.checked })} />{label}</label>)}</div>
     </div></section>
     <section ref={reviewSection} className="exam-editor-section" aria-labelledby="exam-review"><h3 id="exam-review">4. Kiểm tra và lưu</h3><p><strong>{form.title || 'Chưa nhập tên đề'}</strong> · {selected.length} câu · {form.duration_minutes} phút</p><p>Lớp được giao: {classes.filter(item => classIds.includes(item.id)).map(item => item.name).join(', ') || 'Chưa giao lớp'}</p><Badge>{exam?.status === 'published' ? 'Đã xuất bản' : 'Chưa lưu thay đổi'}</Badge><p>Danh sách xem trước chỉ được lưu khi bạn chọn thao tác dưới đây.</p></section>

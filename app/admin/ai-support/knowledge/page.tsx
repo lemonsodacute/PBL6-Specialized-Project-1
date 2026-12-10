@@ -1,9 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { AISupportTabs, supportPanelId, supportTabId } from '@/components/admin/AISupportTabs';
-import { AISupportHeader } from '@/components/admin/AISupportHeader';
 import { BookOpen, Check, Pause, Pencil, Plus, Search } from 'lucide-react';
-import { Button, Card, Input, Select, Textarea, Modal } from '@/components/ui';
+import { Button, Input, Select, Textarea, Modal, Table } from '@/components/ui';
+import { AdminCollection } from '@/components/admin/AdminCollection';
 import { apiFetch } from '@/lib/api';
 import { tagStyle, tagTone } from '@/lib/tagColors';
 import pageStyles from '@/components/admin/AISupportPage.module.css';
@@ -41,33 +41,35 @@ export default function KnowledgePage() {
   }
   const categories = [...new Map(Object.values(library?.categories ?? {}).flat().map(c => [c.id, c])).values()];
   return <div className={`${pageStyles.theme} ${pageStyles.page}`}>
-    <AISupportHeader selected="knowledge" /><AISupportTabs selected="knowledge" />
+    <AISupportTabs selected="knowledge" />
     <section className={styles.section} role="tabpanel" id={supportPanelId('knowledge')} aria-labelledby={supportTabId('knowledge')} tabIndex={0}>
-    <div className={styles.heading}><div><h2 id="knowledge-list-title">Kho tri thức</h2>
-      <p>Nội dung được dùng để hỗ trợ theo vai trò. Thay đổi có hiệu lực với câu hỏi mới; lịch sử hướng dẫn đã gửi được giữ nguyên.</p></div>
-      <Button onClick={() => edit(emptyArticle())}><Plus size={20} aria-hidden="true" />Tạo bài hướng dẫn</Button></div>
-    {error && !editing && <div role="alert" className={styles.error}>{error}</div>}
-    <Card className={pageStyles.panel}><div className={styles.filters}><label>Tìm tiêu đề / nội dung<Input type="search" placeholder="Nhập từ khóa…" value={query} onChange={e => setQuery(e.target.value)} /></label>
+    <AdminCollection title="Kho tri thức" description="Quản lý bài hướng dẫn hỗ trợ theo vai trò, danh mục và trạng thái sử dụng." kind="knowledge" count={!loading && !error ? `${library?.articles.length ?? 0} bài hướng dẫn` : undefined} toolbar={<>
+      <div className="admin-knowledge-filters"><label>Tìm tiêu đề / nội dung<Input type="search" placeholder="Nhập từ khóa…" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <label>Vai trò<Select value={role} onChange={e => { setRole(e.target.value); setCategory(''); }}><option value="">Tất cả</option><option value="student">Sinh viên</option><option value="teacher">Giảng viên</option></Select></label>
       <label>Danh mục<Select value={category} onChange={e => setCategory(e.target.value)}><option value="">Tất cả</option>{(role ? library?.categories[role] ?? [] : categories).map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></label>
-      <label>Trạng thái<Select value={active} onChange={e => setActive(e.target.value)}><option value="">Tất cả</option><option value="true">Đang sử dụng</option><option value="false">Đã tạm ngưng</option></Select></label></div></Card>
+      <label>Trạng thái<Select value={active} onChange={e => setActive(e.target.value)}><option value="">Tất cả</option><option value="true">Đang sử dụng</option><option value="false">Đã tạm ngưng</option></Select></label>
+      <div className="admin-knowledge-actions"><Button onClick={() => edit(emptyArticle())}><Plus size={18} aria-hidden="true" />Tạo bài hướng dẫn</Button></div></div>
+    </>}>
+      {error && !editing && <div role="alert" className="admin-list-error">{error}</div>}
+      {loading ? <div className="admin-list-empty" role="status">Đang tải bài hướng dẫn…</div> : library?.articles.length ? <Table label="Danh sách bài hướng dẫn"><thead><tr><th>Bài hướng dẫn</th><th>Vai trò</th><th>Danh mục</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{library.articles.map(a => {
+        const categoryName = library.categories[a.role]?.find(c => c.id === a.category)?.label ?? a.category;
+        return <tr key={a.id} style={tagStyle(categoryName, 'category')} data-category={categoryName} data-tag-tone={tagTone(categoryName, 'category')}>
+          <td><div className="admin-record"><span className="admin-record-avatar" aria-hidden="true"><BookOpen size={20} /></span><div><h3 className="admin-record-title">{a.title}</h3><small className="table-description">Cập nhật {new Date(a.updated_at).toLocaleString('vi-VN')} · {a.updated_by ?? 'Nội dung khởi tạo'}</small></div></div></td>
+          <td><span className={styles.chip} style={tagStyle(a.role, 'role')} data-tag-kind="role" data-tag-tone={tagTone(a.role, 'role')}>{a.role === 'student' ? 'Sinh viên' : 'Giảng viên'}</span></td>
+          <td><span className={styles.chip} style={tagStyle(categoryName, 'category')} data-tag-kind="category" data-tag-tone={tagTone(categoryName, 'category')}>{categoryName}</span></td>
+          <td><span className={styles.chip} style={tagStyle(a.is_active ? 'active' : 'inactive', 'status')} data-tag-kind="status" data-tag-tone={tagTone(a.is_active ? 'active' : 'inactive', 'status')}>{a.is_active ? <Check size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}{a.is_active ? 'Đang sử dụng' : 'Đã tạm ngưng'}</span></td>
+          <td><div className="row-actions"><Button variant="outline" aria-label={`Sửa ${a.title}`} onClick={() => edit(a)}><Pencil size={14} aria-hidden="true" />Sửa</Button></div></td>
+        </tr>;
+      })}</tbody></Table> : <div className="admin-list-empty"><Search size={22} aria-hidden="true" /><p>Không có bài hướng dẫn phù hợp.</p><p>Thử bỏ bớt từ khóa hoặc thay đổi vai trò, danh mục và trạng thái.</p></div>}
+    </AdminCollection>
+    <details className="admin-knowledge-legend"><summary>Chú giải màu</summary>
     <div className={styles.legend} role="group" aria-label="Chú giải màu tag"><strong>Chú giải màu</strong>
       <div className={styles.legendGroup}><span>Vai trò:</span>{[['student', 'Sinh viên'], ['teacher', 'Giảng viên'], ['admin', 'Quản trị viên']].map(([value, label]) => <span className={styles.chip} style={tagStyle(value, 'role')} key={value}>{label}</span>)}</div>
       <div className={styles.legendGroup}><span>Danh mục:</span><span className={styles.chip} style={tagStyle('Thẻ sinh viên', 'category')}>Thẻ sinh viên</span></div>
       <div className={styles.legendGroup}><span>Trạng thái:</span><span className={styles.chip} style={tagStyle('active', 'status')}>Đang sử dụng</span><span className={styles.chip} style={tagStyle('inactive', 'status')}>Đã tạm ngưng</span></div>
       <p>Viền và icon theo màu danh mục. Tag khác nhận màu cố định theo tên.</p>
     </div>
-    {loading ? <div className={styles.empty} role="status">Đang tải bài hướng dẫn…</div> : library?.articles.length ? <div className={styles.list}>{library.articles.map(a => {
-      const categoryName = library.categories[a.role]?.find(c => c.id === a.category)?.label ?? a.category;
-      return <article key={a.id} className={styles.article} style={tagStyle(categoryName, 'category')} data-category={categoryName} data-tag-tone={tagTone(categoryName, 'category')}>
-      <span className={styles.icon}><BookOpen size={23} aria-hidden="true" /></span><div className={styles.articleCopy}>
-      <h3>{a.title}</h3><div className={styles.meta}>
-        <span className={styles.chip} style={tagStyle(a.role, 'role')} data-tag-kind="role" data-tag-tone={tagTone(a.role, 'role')}>{a.role === 'student' ? 'Sinh viên' : 'Giảng viên'}</span>
-        <span className={styles.chip} style={tagStyle(categoryName, 'category')} data-tag-kind="category" data-tag-tone={tagTone(categoryName, 'category')}>{categoryName}</span>
-        <span className={styles.chip} style={tagStyle(a.is_active ? 'active' : 'inactive', 'status')} data-tag-kind="status" data-tag-tone={tagTone(a.is_active ? 'active' : 'inactive', 'status')}>{a.is_active ? <Check size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}{a.is_active ? 'Đang sử dụng' : 'Đã tạm ngưng'}</span>
-      </div><p className={styles.updated}>Cập nhật {new Date(a.updated_at).toLocaleString('vi-VN')} · {a.updated_by ?? 'Nội dung khởi tạo'}</p></div>
-      <Button variant="outline" className={styles.editButton} aria-label={`Sửa ${a.title}`} onClick={() => edit(a)}><Pencil size={16} aria-hidden="true" />Sửa</Button>
-    </article>; })}</div> : <div className={styles.empty}><Search size={26} aria-hidden="true" /><h3>Không có bài hướng dẫn phù hợp.</h3><p>Thử bỏ bớt từ khóa hoặc thay đổi vai trò, danh mục và trạng thái.</p></div>}
+    </details>
     </section>
     <Modal open={!!editing} title={editing?.id ? 'Sửa bài hướng dẫn' : 'Tạo bài hướng dẫn'} size="large" className={`${pageStyles.theme} ${styles.editor}`} onClose={() => { if (!busy) setEditing(null); }}>
       {editing && <form className={styles.editorForm} onSubmit={e => { e.preventDefault(); void save(); }}>

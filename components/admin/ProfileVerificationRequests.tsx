@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Badge, Button, Card, EmptyState, Modal,ConfirmDialog, Table, Textarea } from '@/components/ui';
+import { RefreshCw, ShieldCheck } from 'lucide-react';
+import { Badge, Button, Card, Modal,ConfirmDialog, Table, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { ProfileRequest, ReviewStudent } from '@/lib/profile-requests';
+import styles from './ProfileVerificationRequests.module.css';
 
 export function ProfileVerificationRequests({ refresh, onEdit, onApproved }: {
   refresh: number; onEdit: (student: ReviewStudent) => void; onApproved: () => void;
@@ -50,9 +52,14 @@ export function ProfileVerificationRequests({ refresh, onEdit, onApproved }: {
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Chưa xử lý được yêu cầu.'); }
     finally { setBusy(false); }
   }
-  return <Card borderRole="warning">
-    <div className="card-toolbar"><div><h2>Yêu cầu xác minh hồ sơ</h2><p>{loading ? 'Đang tải yêu cầu...' : `${total} yêu cầu chờ xử lý`}</p></div>
-      <Button variant="warning" disabled={busy || loading} onClick={() => { setSelected(null); void load(); }}>Tải lại yêu cầu</Button></div>
+  const compact = !rows.length && total === 0 && !error && !selected;
+  return <Card borderRole={compact ? undefined : 'warning'} className={compact ? styles.compact : 'admin-collection admin-collection-inset'} data-profile-requests={compact ? 'compact' : 'expanded'}>
+    {compact ? <div className={styles.summary}>
+      <span className={styles.icon} aria-hidden="true"><ShieldCheck size={20} /></span>
+      <div className={styles.copy}><h2>Yêu cầu xác minh hồ sơ</h2><p role="status">{loading ? 'Đang tải yêu cầu...' : 'Không có yêu cầu chờ xác minh'}</p></div>
+      <Button className={styles.reload} variant="ghost" size="sm" disabled={busy || loading} onClick={() => { setSelected(null); void load(); }}><RefreshCw size={15} aria-hidden="true" />Tải lại yêu cầu</Button>
+    </div> : <div className="card-toolbar"><div><h2>Yêu cầu xác minh hồ sơ</h2><p>{loading ? 'Đang tải yêu cầu...' : `${total} yêu cầu chờ xử lý`}</p></div>
+      <Button variant="warning" disabled={busy || loading} onClick={() => { setSelected(null); void load(); }}>Tải lại yêu cầu</Button></div>}
     {studentId && <Button variant="outline" onClick={() => { setStudentId(undefined); setPage(1); }}>Xem tất cả yêu cầu</Button>}
     {notice && <p role="status">{notice}</p>}
     {error && !selected && <p role="alert">{error}</p>}
@@ -60,7 +67,6 @@ export function ProfileVerificationRequests({ refresh, onEdit, onApproved }: {
       {rows.map(row => <tr key={row.id}><td>{row.student.full_name}</td><td>{row.student.email}</td><td>{row.student.student_code || 'Chưa cập nhật'}</td><td>{new Date(row.requested_at).toLocaleString('vi-VN')}</td>
         <td><Button variant="outline" disabled={busy} onClick={() => { setSelected(row); setReason(''); setError(''); }}>Xem hồ sơ</Button></td></tr>)}
     </tbody></Table>}
-    {!loading && !rows.length && !error && <EmptyState title="Không có yêu cầu chờ xác minh" />}
     {(total > 20 || page > 1) && <div className="modal-actions"><Button variant="outline" disabled={page === 1 || loading} onClick={() => setPage(value => value-1)}>Trang trước</Button><span>Trang {page}</span><Button variant="outline" disabled={page*20 >= total || loading} onClick={() => setPage(value => value+1)}>Trang sau</Button></div>}
 
     <Modal open={!!selected} size="large" title="Xem hồ sơ sinh viên" onClose={() => { if (!busy) setSelected(null); }}>

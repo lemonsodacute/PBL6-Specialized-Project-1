@@ -4,15 +4,23 @@
 .filters label:first-child { flex: 1 1 300px; }
 .filters input, .filters select, .actionForm input, .actionForm textarea { width: 100%; min-height:44px; padding: 10px 12px; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; font-weight:400; }
 .results { min-width: 0; overflow: hidden; }
-.tableWrap { overflow-x: auto; }
-.tableWrap table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.tableWrap th, .tableWrap td { padding: var(--table-cell-block) 16px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
-.tableWrap th { background: var(--surface-muted); white-space: nowrap; font-weight:500; }
-.tableWrap tbody tr:hover { background:var(--surface-muted); }
-@media(min-width:768px) { .tableWrap { max-height:65vh; overflow:auto; scrollbar-gutter:stable; } .tableWrap thead { position:sticky; top:0; z-index:1; } }
-.tableWrap td { min-width: 130px; }
-.tableWrap small { display: block; margin-top: 6px; color: var(--text-secondary); }
-.rowActions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 180px; }
+.page .results > :global(.table-wrap) { max-height: none; overflow: visible; scrollbar-gutter: auto; }
+.rowDetails { display: grid; justify-items: start; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.rowDetails :is(small, time) { font-size: 12px; color: var(--text-secondary); }
+@media (min-width: 768px) {
+  .results :global(.ui-table) { table-layout: fixed; min-width: 0; }
+  .results :global(.ui-table) :is(th, td) { padding: 10px 8px; }
+  .results :global(.ui-table th) { white-space: normal; overflow-wrap: anywhere; }
+  .results :global(.ui-table th):first-child { width: 31%; }
+  .results :global(.ui-table th):nth-child(2) { width: 15%; }
+  .results :global(.ui-table th):nth-child(3) { width: 18%; }
+  .results :global(.ui-table th):last-child { width: 124px; text-align: right; }
+  .results :global(.ui-table td):last-child:has(:global(.row-actions)) { width: auto; min-width: 0; }
+}
+@media (max-width: 767px) {
+  .results :global(.table-mobile-cards td)::before { grid-row: 1; }
+  .results :global(.table-mobile-cards .row-actions) { justify-content: flex-start; }
+}
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px; }
 .pagination > span:first-child { margin-right: auto; }
 .detail, .actionForm { display: grid; gap: 24px; min-width: 0; }

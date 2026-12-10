@@ -37,4 +37,12 @@ export interface DetectionEvent { id: string; proctoring_session_id: string; att
 export interface AiCheckLog { id: string; attempt_id: string; answer_id: string | null; oral_answer_id: string | null; method: AiCheckMethod; score: number | null; raw_result_json: JsonValue | null; created_at: string; }
 export interface LiveClass { teacher_name?:string; class_name?:string|null;id: string; class_id: string; teacher_id: string; title: string; description: string | null; scheduled_start: string; scheduled_end: string; actual_start: string | null; actual_end: string | null; meeting_url: string | null; recording_url: string | null; status: LiveClassStatus; deleted_at: string | null; created_at: string; updated_at: string; }
 export interface ClassAttendance { id: string; live_class_id: string; student_id: string; joined_at: string | null; left_at: string | null; duration_sec: number | null; status: AttendanceStatus; created_at: string; }
-export interface Notification { related_proctor_event_id?: string | null; proctor_event_simulated?: boolean; id: string; recipient_user_id: string; related_student_id?: string | null; related_conversation_id?: string | null; type: NotificationType; title: string; message: string; related_exam_id: string | null; related_attempt_id: string | null; severity: 'low' | 'medium' | 'high' | 'critical' | null; is_read: boolean; created_at: string; email_sent_at: string | null; }
+export interface ProctorNotificationSummary {
+  student_name: string;
+  exam_title: string;
+  total: number;
+  by_type: Record<string, number>;
+  highest_severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
+  last_seen: string;
+}
+export interface Notification { proctor_summary?: ProctorNotificationSummary | null; proctor_updated_at?: string; related_proctor_event_id?: string | null; proctor_event_simulated?: boolean; id: string; recipient_user_id: string; related_student_id?: string | null; related_conversation_id?: string | null; type: NotificationType; title: string; message: string; related_exam_id: string | null; related_attempt_id: string | null; severity: 'low' | 'medium' | 'high' | 'critical' | null; is_read: boolean; created_at: string; email_sent_at: string | null; }

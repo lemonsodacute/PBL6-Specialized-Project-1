@@ -21,14 +21,3 @@ export function TeacherIdentity({ name, caption = false }: { name?: string | nul
   const initials = parts.length ? `${parts[0][0]}${parts.length > 1 ? parts.at(-1)![0] : ''}`.toLocaleUpperCase('vi-VN') : '—';
   return <div className={styles.identity}><span className={styles.avatar} aria-hidden="true">{initials}</span><span>{caption && <small>Giảng viên</small>}<strong>{name || 'Chưa phân công'}</strong></span></div>;
 }
-
-export function classIllustration(id: string, name: string) {
-  const text = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
-  const variants = ['software', 'web', 'code', 'ai'];
-  const variant = /\bai\b|proctor|tri tue|machine learning/.test(text) ? 'ai'
-    : /phan mem|kiem thu|software/.test(text) ? 'software'
-    : /javascript|\bapi\b|\brest\b/.test(text) ? 'code'
-    : /web|html|css/.test(text) ? 'web'
-    : variants[Array.from(id).reduce((hash, character) => (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0, 0) % variants.length];
-  return `/illustrations/classes/${variant}.svg`;
-}

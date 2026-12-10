@@ -19,6 +19,7 @@ export function ExamDeviceSetup({ open, settings = false, media, requireVideo, r
     <div className="form-stack">
       <p>Đề thi này yêu cầu bật {requireVideo && requireAudio ? 'camera và microphone' : requireVideo ? 'camera' : 'microphone'} để AI hỗ trợ giám sát trong suốt quá trình làm bài.</p>
       {requireVideo && !settings && <p>Ảnh camera mới sẽ được dùng để xác minh danh tính khi bạn chọn vào phòng thi.</p>}
+      {requireVideo && !settings && <p>Khi có cảnh báo AI, hệ thống lưu ảnh đại diện để giáo viên kiểm tra. Đủ ngưỡng cảnh báo của đề thi sẽ tạm khóa bài; giáo viên có thể bỏ qua cảnh báo sai và mở lại.</p>}
       {requireVideo && <section aria-label="Trạng thái camera"><h3>Camera</h3><p role="status" className={media.cameraReady ? 'device-ready' : 'device-pending'}>{message('Camera', media.cameraStatus, media.cameraReady)}</p></section>}
       {requireAudio && <section aria-label="Trạng thái microphone"><h3>Microphone</h3><p role="status" className={media.microphoneReady ? 'device-ready' : 'device-pending'}>{message('Microphone', media.microphoneStatus, media.microphoneReady)}</p></section>}
       <div className="form-two-col">

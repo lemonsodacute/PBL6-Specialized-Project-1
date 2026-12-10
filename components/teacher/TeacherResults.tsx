@@ -3,7 +3,7 @@
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StatusBadge, Button, Card, LoadingSkeleton, Table } from '@/components/ui';
+import { StatusBadge, Button, Card, LoadingSkeleton, Select, Table } from '@/components/ui';
 import { api } from '@/lib/api';
 import { exportResults, isSubmitted, resultDate, resultError, resultStatusLabels, scoreText, type AttemptResultRow, type TeacherReport } from '@/lib/teacher-results';
 import styles from './TeacherResults.module.css';
@@ -14,14 +14,14 @@ import { ProctorReport } from '@/components/proctoring/ProctorReport';
 function AttemptValues({ attempt, examId }: { attempt: AttemptResultRow; examId: string }) {
   const completed = isSubmitted(attempt.status);
   return <>
-    <td><StatusBadge status={attempt.status} label={resultStatusLabels[attempt.status]} />
-      {attempt.attempt_number !== null && <small className="table-description">Lần thi {attempt.attempt_number}</small>}</td>
-    <td>{completed && attempt.correct_count !== null ? `${attempt.correct_count}/${attempt.objective_question_count}` : '—'}
+    <td data-label="Trạng thái"><StatusBadge status={attempt.status} label={resultStatusLabels[attempt.status]} />
+      {attempt.attempt_number !== null && <span className={styles.attemptNumber}>Lần làm thứ {attempt.attempt_number}</span>}</td>
+    <td data-label="Số câu đúng">{completed && attempt.correct_count !== null ? `${attempt.correct_count}/${attempt.objective_question_count}` : '—'}
       {attempt.objective_question_count !== attempt.total_questions && attempt.correct_count !== null && <small className="table-description">Câu trắc nghiệm</small>}</td>
-    <td>{completed && attempt.score !== null ? `${scoreText(attempt.score)} / ${scoreText(attempt.max_score)}` : '—'}
+    <td data-label="Điểm">{completed && attempt.score !== null ? `${scoreText(attempt.score)} / ${scoreText(attempt.max_score)}` : '—'}
       {completed && attempt.pending_manual_count > 0 && <small className="table-description">Còn {attempt.pending_manual_count} câu chờ chấm</small>}</td>
-    <td>{resultDate(attempt.submitted_at)}</td>
-    <td>{completed && attempt.attempt_id ? <Link className="table-link" href={`/dashboard/exams/${examId}/grade/${attempt.attempt_id}`}>Xem chi tiết</Link> : '—'}</td>
+    <td data-label="Nộp lúc">{resultDate(attempt.submitted_at)}</td>
+    <td data-label="Thao tác">{completed && attempt.attempt_id ? <Link className="table-link" href={`/dashboard/exams/${examId}/grade/${attempt.attempt_id}`}>Xem chi tiết</Link> : '—'}</td>
   </>;
 }
 
@@ -76,7 +76,7 @@ export function TeacherResults({ examId }: { examId: string }) {
         ].map(([label, count]) => <div key={label}><span>{label}</span><strong>{count}</strong></div>)}</div>
       </Card>
       <Card>
-        {report.exam.max_attempts > 1 && <p className={styles.note}>Bảng hiển thị lần thi gần nhất như khu vực sinh viên. Mở lịch sử để xem từng lần thi và điểm đã lưu.</p>}
+        {report.exam.max_attempts > 1 && <p className={styles.note}>Lần làm gần nhất được chọn sẵn. Bấm tên sinh viên để chọn lần cần xem.</p>}
         {report.results.length ? <Table label="Kết quả bài thi"><thead><tr><th>MSSV</th><th>Họ tên</th><th>Trạng thái</th><th>Số câu đúng</th><th>Điểm</th><th>Nộp lúc</th><th>Thao tác</th></tr></thead><tbody>
           {report.results.map(row => <ResultRows key={row.student_id} row={row} examId={examId} expanded={!!expanded[row.student_id]} toggle={() => setExpanded(current => ({ ...current, [row.student_id]: !current[row.student_id] }))} />)}
         </tbody></Table> : <EmptySearchState state={collection}/>}
@@ -87,7 +87,19 @@ export function TeacherResults({ examId }: { examId: string }) {
 }
 
 function ResultRows({ row, examId, expanded, toggle }: { row: TeacherReport['results'][number]; examId: string; expanded: boolean; toggle: () => void }) {
-  return <><tr><td>{row.student_code || '—'}</td><td><strong>{row.full_name}</strong>{row.attempts.length > 1 && <div><Button variant="ghost" size="sm" aria-expanded={expanded} onClick={toggle}>{expanded ? 'Ẩn lịch sử' : `Lịch sử ${row.attempts.length} lần thi`}</Button></div>}</td><AttemptValues attempt={row} examId={examId} /></tr>
-    {expanded && row.attempts.map(attempt => <tr key={attempt.attempt_id} className={styles.history}><td>{row.student_code || '—'}</td><td>{row.full_name} · Lần thi {attempt.attempt_number}</td><AttemptValues attempt={attempt} examId={examId} /></tr>)}
-  </>;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = row.attempts.find(attempt => attempt.attempt_id === selectedId) ?? row;
+  const pickerId = `attempt-picker-${row.student_id}`;
+  return <tr><td data-label="MSSV">{row.student_code || '—'}</td><td data-label="Họ tên">
+    {row.attempts.length > 1 ? <>
+      <button type="button" className={styles.studentName} aria-expanded={expanded} aria-controls={pickerId} onClick={toggle}>
+        <strong>{row.full_name}</strong><span>{row.attempts.length} lần làm · Chọn lần xem</span>
+      </button>
+      {expanded && <label id={pickerId} className={styles.attemptPicker}>Chọn lần làm của {row.full_name}
+        <Select value={selected.attempt_id ?? ''} onChange={event => setSelectedId(event.target.value)}>
+          {row.attempts.map(attempt => <option key={attempt.attempt_id} value={attempt.attempt_id ?? ''}>Lần {attempt.attempt_number} · {resultStatusLabels[attempt.status]} · {resultDate(attempt.submitted_at ?? attempt.started_at)}</option>)}
+        </Select>
+      </label>}
+    </> : <strong>{row.full_name}</strong>}
+  </td><AttemptValues attempt={selected} examId={examId} /></tr>;
 }

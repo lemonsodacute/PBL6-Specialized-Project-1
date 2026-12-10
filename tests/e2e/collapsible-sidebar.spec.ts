@@ -21,7 +21,7 @@ async function width(page: Page, expected: number) {
 
 for(const role of ['student','teacher','admin'] as const)test(`${role}: collapse gains content width, keeps named routes and persists across reload`,async({page})=>{
   await visit(page,role);const toggle=page.getByRole('button',{name:'Thu gọn thanh điều hướng',exact:true});
-  const expandedWidth=role==='teacher'?320:260;
+  const expandedWidth=224;
   await expect(toggle).toBeEnabled();await width(page,expandedWidth);
   await expect(sidebar(page).getByRole('button',{name:'Thu gọn thanh điều hướng',exact:true})).toBeVisible();
   await expect(page.locator('.topbar').getByRole('button',{name:/thanh điều hướng/})).toHaveCount(0);
@@ -31,7 +31,10 @@ for(const role of ['student','teacher','admin'] as const)test(`${role}: collapse
   // A legacy brand rule used transparent text fill, hiding Teacher/Admin wordmarks
   // even though their text, font size and normal color were present.
   await expect(sidebar(page).locator('.brand')).toHaveCSS('-webkit-text-fill-color','rgb(255, 255, 255)');
-  await expect(sidebar(page).locator('.brand')).toHaveCSS('font-size',role==='teacher'?'28px':'24px');
+  await expect(sidebar(page).locator('.brand')).toHaveCSS('font-size','20px');
+  const firstItem=sidebar(page).locator('nav a').first();
+  await expect(firstItem).toHaveCSS('min-height','40px');
+  expect((await firstItem.boundingBox())!.height).toBeLessThanOrEqual(42);
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   const before=(await page.locator('.workspace').boundingBox())!;
   const expandedRail=(await sidebar(page).boundingBox())!,toggleBox=(await toggle.boundingBox())!;

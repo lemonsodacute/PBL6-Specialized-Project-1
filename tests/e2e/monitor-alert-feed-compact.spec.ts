@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { uiSession } from './ui-fixtures';
+import { readFileSync } from 'node:fs';
 
 const examId = '33333333-3333-4333-8333-333333333333';
 const attemptId = '22222222-2222-4222-8222-222222222222';
@@ -90,4 +91,98 @@ test('condensed monitoring row retains the existing review and detail actions',a
   await row.getByRole('button',{name:'Xác nhận',exact:true}).click();
   await expect.poll(()=>patches.includes('CONFIRMED')).toBe(true);
   await expect(row).toContainText('Đã xác nhận');
+});
+
+test('teacher feed and detail show exact gaze direction instead of generic event type', async ({ page }) => {
+  const { events } = await mockFeed(page);
+  Object.assign(events[0], { provider: 'local_gaze', source: 'FACE', event_type: 'gaze_away',
+    message: 'Liếc mắt sang trái', metadata: { label: 'LIEC_SANG_TRAI' } });
+  Object.assign(events[1], { provider: 'local_gaze', source: 'FACE', event_type: 'gaze_away',
+    message: 'Liếc mắt sang phải', metadata: { label: 'LIEC_SANG_PHAI' } });
+  await page.goto(`/dashboard/monitor/${examId}`);
+  await expect(page.locator(`[data-proctor-event="${id(1)}"]`)).toContainText('Liếc mắt sang trái');
+  const row = page.locator(`[data-proctor-event="${id(2)}"]`);
+  await expect(row).toContainText('Liếc mắt sang phải');
+  await row.getByRole('button', { name: 'Xem', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Chi tiết cảnh báo' })).toContainText('Liếc mắt sang phải');
+});
+
+test('teacher reviews repeated short glances as medium separately from continuous high gaze', async ({ page }) => {
+  const { events } = await mockFeed(page);
+  const message = 'Nhìn lệch lặp lại cùng hướng: 4.2 giây, 3 lượt trong 30 giây. Hướng nổi bật: liếc mắt sang trái.';
+  Object.assign(events[0], { provider: 'local_gaze', source: 'FACE', event_type: 'gaze_repeated',
+    severity: 'medium', message, metadata: { label: 'LIEC_LAP_LAI', gaze_window: {
+      window_seconds: 30, away_seconds: 4.2, glance_count: 3, dominant_direction: 'LIEC_SANG_TRAI',
+      dominant_share: 1, dominant_glances: 3, reason: 'repeated_direction' } } });
+  await page.goto(`/dashboard/monitor/${examId}`);
+  const row = page.locator(`[data-proctor-event="${id(1)}"]`);
+  await expect(row).toContainText(message);
+  await expect(row).toContainText('Trung bình');
+  await row.getByRole('button', { name: 'Xem', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: 'Chi tiết cảnh báo' });
+  await expect(detail).toContainText(message);
+  await expect(detail).toContainText('Trung bình');
+});
+
+for (const width of [1440, 390]) test(`teacher inspects private evidence and reopens a dismissed AI lock at ${width}px`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width, height: 960 });
+  const { events } = await mockFeed(page);
+  const event = events[0];
+  const samples = ['a'.repeat(32), 'b'.repeat(32)].map((sampleId, index) => ({ id: sampleId,
+    timestamp: new Date(Date.parse(baseTime) + index*1000).toISOString(), width: 640, height: 480,
+    bounding_boxes: [[.25, .2, .75, .8]], directions: [], expires_at: '2027-01-01T00:00:00Z' }));
+  const lock = { threshold: 3, warning_count: 3, status: 'terminated', locked_by_policy: true,
+    can_reopen: false, remaining_seconds_at_lock: 300, reason: 'REVIEW_WARNINGS' as string | null };
+  Object.assign(event, { has_snapshot: true, evidence: { kind: 'metadata', snapshots: samples }, attempt_lock: lock });
+  const requests: string[] = [];
+  const headers = { 'access-control-allow-origin': process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000',
+    'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization,content-type',
+    'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS' };
+  await page.route(`**/api/v1/proctoring/events/${event.id}**`, route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/evidence')) {
+      requests.push(url.searchParams.get('sample_id') ?? '');
+      return route.fulfill({ headers, contentType: 'image/png', body: readFileSync('tests/fixtures/proctor-evidence.png') });
+    }
+    if (route.request().method() === 'PATCH') {
+      event.status = route.request().postDataJSON().status; event.review_version++;
+      if (event.status === 'DISMISSED') { lock.warning_count = 0; lock.can_reopen = true; lock.reason = null; }
+    }
+    return route.fulfill({ headers, json: { data: { ...event, exam: { id: examId, title: 'Đề kiểm thử' }, history: [] } } });
+  });
+  let reopens = 0;
+  await page.route(`**/api/v1/proctoring/sessions/${attemptId}/reopen`, route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    reopens++; lock.status = 'in_progress'; lock.locked_by_policy = false; lock.can_reopen = false;
+    return route.fulfill({ headers, json: { data: { status: 'in_progress' } } });
+  });
+  await page.goto(`/dashboard/monitor/${examId}`);
+  await page.locator(`[data-proctor-event="${event.id}"]`).getByRole('button', { name: 'Xem', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: 'Chi tiết cảnh báo' });
+  const image = detail.getByRole('img', { name: /^Ảnh bằng chứng:/ });
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(640);
+  await expect(detail.getByRole('img', { name: 'Vùng AI phát hiện' })).toBeVisible();
+  await detail.getByRole('checkbox', { name: 'Hiển thị vùng AI đánh dấu' }).uncheck();
+  await expect(detail.getByRole('img', { name: 'Vùng AI phát hiện' })).toHaveCount(0);
+  await detail.getByRole('button', { name: 'Ảnh tiếp' }).click();
+  await expect.poll(() => requests.includes(samples[1].id)).toBe(true);
+  await expect(detail.getByText('Ảnh 2/2', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Mở lại bài thi' })).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath('evidence-review.png') });
+  await detail.getByRole('button', { name: 'Bỏ qua', exact: true }).click();
+  await expect(detail.getByRole('button', { name: 'Mở lại bài thi' })).toBeEnabled();
+  await detail.getByRole('button', { name: 'Mở lại bài thi' }).click();
+  await expect(detail.getByRole('status')).toContainText('Bài thi đang cho phép làm bài.');
+  expect(reopens).toBe(1);
+});
+
+test('missing evidence is explained without displaying a fabricated photograph', async ({ page }) => {
+  await mockFeed(page);
+  await page.goto(`/dashboard/monitor/${examId}`);
+  await page.locator(`[data-proctor-event="${id(1)}"]`).getByRole('button', { name: 'Xem', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: 'Chi tiết cảnh báo' });
+  await expect(detail).toContainText('Không thể khôi phục ảnh từ mô tả cảnh báo.');
+  await expect(detail.getByRole('img', { name: /^Ảnh bằng chứng:/ })).toHaveCount(0);
 });
