@@ -302,7 +302,25 @@ export const api = {
     policy: (id: string, body: Partial<import('./classroom').ClassroomPolicy>) => apiFetch<{ data: import('./classroom').ClassroomSession }>(`/live-classes/${id}/policy`, { method: 'POST', body }),
     action: (id: string, action: string, participant_id?: string) => apiFetch<{ data: import('./classroom').ClassroomSession }>(`/live-classes/${id}/actions`, { method: 'POST', body: { action, participant_id } }),
     hand: (id: string, raised: boolean) => apiFetch<unknown>(`/live-classes/${id}/hand`, { method: 'POST', body: { raised } }),
-    chat: (id: string, text: string) => apiFetch<{ data: import('./classroom').ClassroomChat }>(`/live-classes/${id}/chat`, { method: 'POST', body: { text } }),
+    chat: (id: string, text: string, client_id?: string) => apiFetch<{ data: import('./classroom').ClassroomChat }>(`/live-classes/${id}/chat`, { method: 'POST', body: { text, client_id } }),
+    chatHistory: (id: string, cursor: { before?: number; after?: number } = {}) => apiFetch<{ data: import('./classroom').ClassroomChatPage }>(`/live-classes/${id}/chat?${new URLSearchParams(Object.entries(cursor).map(([key, value]) => [key, String(value)]))}`, { cache: 'no-store' }),
+    chatFile: (id: string, file: File, text: string, clientId: string) => {
+      const form = new FormData(); form.append('file', file); form.append('text', text); form.append('client_id', clientId);
+      return apiUpload<import('./classroom').ClassroomChat>(`/live-classes/${id}/chat/files`, form);
+    },
+    downloadChatFile: async (id: string, messageId: string, filename: string) => {
+      const token = getSessionToken();
+      const response = await fetch(`${API_PREFIX}/live-classes/${encodeURIComponent(id)}/chat/${encodeURIComponent(messageId)}/file`, {
+        credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new ApiError(payload?.error?.message || 'Không tải được tài liệu.', response.status, payload?.error?.code);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a'); link.href = url; link.download = filename;
+      document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
     list: (params:ListParams={}) => apiFetch<unknown>(`/live-classes${listQuery(params)?'?'+listQuery(params):''}`),
     get: (id: string) => apiFetch<unknown>(`/live-classes/${id}`),
     create: (body: unknown) => apiFetch<unknown>('/live-classes', { method: 'POST', body }),

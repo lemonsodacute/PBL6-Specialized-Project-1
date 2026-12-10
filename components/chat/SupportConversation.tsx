@@ -17,7 +17,15 @@ function merge(old: SupportMessage[], incoming: SupportMessage[]) {
   return Array.from(map.values()).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 
-export function SupportConversation({ conversation, onBack, headerAction, supportActions }: { conversation: Conversation; onBack?: () => void; headerAction?: ReactNode; supportActions?: ReactNode }) {
+function isNearLatest(log: HTMLDivElement, pageScroll: boolean) {
+  if (!pageScroll) return log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const { bottom } = log.getBoundingClientRect();
+  return bottom > 0 && bottom < window.innerHeight + 80;
+}
+
+export function SupportConversation({ conversation, onBack, headerAction, supportActions, pageScroll = false }: {
+  conversation: Conversation; onBack?: () => void; headerAction?: ReactNode; supportActions?: ReactNode; pageScroll?: boolean;
+}) {
   const { user } = useAuth(); const { revision, connected, refresh } = useSupportChat();
   const [messages, setMessages] = useState<SupportMessage[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true), [historyBusy, setHistoryBusy] = useState(false), [loadError, setLoadError] = useState('');
@@ -27,13 +35,28 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
   const [resolvedLocally, setResolvedLocally] = useState(false);
   const resolveKey = useRef<string | null>(null), resolveLock = useRef(false);
   const scroller = useRef<HTMLDivElement>(null), nearBottom = useRef(true), initialized = useRef(false);
+  const section = useRef<HTMLElement>(null);
   const sendLock = useRef(false), olderLock = useRef(false), epoch = useRef(0), mounted = useRef(true);
   const retry = useRef<{ body: string; id: string } | null>(null), readThrough = useRef('');
   const restoreScroll = useRef<{ height: number; top: number } | null>(null);
   const lastRendered = useRef<string | null>(null);
   const id = conversation.id;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; epoch.current++; }; }, []);
-  const bottom = useCallback(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; nearBottom.current = true; setNewMessages(false); }, []);
+  const bottom = useCallback(() => {
+    const el = scroller.current;
+    if (pageScroll) section.current?.scrollIntoView({ block: 'end' });
+    else if (el) el.scrollTop = el.scrollHeight;
+    nearBottom.current = true;
+    setNewMessages(false);
+  }, [pageScroll]);
+  useLayoutEffect(() => {
+    if (!pageScroll) return;
+    const conversationSection = section.current;
+    const scrollPadding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+    if (conversationSection && conversationSection.getBoundingClientRect().top < scrollPadding) {
+      conversationSection.scrollIntoView({ block: 'start' });
+    }
+  }, [pageScroll]);
 
   const load = useCallback(async () => {
     const request = ++epoch.current;
@@ -56,14 +79,16 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
   useLayoutEffect(() => {
     const el = scroller.current; if (!el) return;
     const latest = messages[messages.length - 1]?.id ?? null;
+    const latestChanged = initialized.current && latest && latest !== lastRendered.current;
     if (restoreScroll.current) {
       el.scrollTop = restoreScroll.current.top + el.scrollHeight - restoreScroll.current.height;
       restoreScroll.current = null;
-    } else if (!initialized.current || nearBottom.current) bottom();
-    else if (latest && lastRendered.current && latest !== lastRendered.current) setNewMessages(true);
+    } else if (pageScroll ? latestChanged && nearBottom.current : !initialized.current || nearBottom.current) bottom();
+    else if (latestChanged) setNewMessages(true);
+    if (pageScroll) nearBottom.current = isNearLatest(el, true);
     lastRendered.current = latest;
     if (!loading) initialized.current = true;
-  }, [messages, loading, bottom]);
+  }, [messages, loading, bottom, pageScroll]);
 
   const markRead = useCallback(() => {
     const last = messages[messages.length - 1];
@@ -77,6 +102,21 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
     markRead(); document.addEventListener('visibilitychange', markRead);
     return () => document.removeEventListener('visibilitychange', markRead);
   }, [markRead]);
+  const syncScroll = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    nearBottom.current = isNearLatest(el, pageScroll);
+    if (nearBottom.current) { setNewMessages(false); markRead(); }
+  }, [markRead, pageScroll]);
+  useEffect(() => {
+    if (!pageScroll) return;
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    window.addEventListener('resize', syncScroll);
+    return () => {
+      window.removeEventListener('scroll', syncScroll);
+      window.removeEventListener('resize', syncScroll);
+    };
+  }, [pageScroll, syncScroll]);
 
   const older = async () => {
     if (!cursor || olderLock.current) return;
@@ -85,7 +125,7 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
       const result = await supportChat.messages(id, cursor);
       if (!mounted.current) return;
       const el = scroller.current;
-      if (el) restoreScroll.current = { height: el.scrollHeight, top: el.scrollTop };
+      if (el && !pageScroll) restoreScroll.current = { height: el.scrollHeight, top: el.scrollTop };
       setMessages(current => merge(result.data, current)); setCursor(result.meta.next_cursor); setLoadError('');
     } catch { if (mounted.current) setLoadError('Không tải được lịch sử. Vui lòng thử lại.'); }
     finally { olderLock.current = false; if (mounted.current) setHistoryBusy(false); }
@@ -112,7 +152,7 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
     catch { setResolutionError('Không đóng được yêu cầu. Vui lòng thử lại.'); }
     finally { resolveLock.current = false; setResolving(false); }
   };
-  return <section className={styles.conversation} aria-label="Cuộc trò chuyện hỗ trợ">
+  return <section ref={section} className={`${styles.conversation} ${pageScroll ? styles.pageConversation : ''}`} aria-label="Cuộc trò chuyện hỗ trợ">
     <header className={styles.header}>
       {onBack && <button type="button" className={`icon-button ${styles.back}`} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={20} aria-hidden="true" /></button>}
       <div className={styles.identity}><strong>{admin ? conversation.owner.full_name : 'ProctoOwl Support'}</strong><small>{admin ? supportRole(conversation.owner) : 'Trợ lý hỗ trợ · Quản trị viên'}</small>{admin && <small>{conversation.support_case?.summary.category}</small>}</div>
@@ -134,10 +174,9 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
     </div>}
     {!connected && <div className={styles.connection} role="status">Đang kết nối lại...</div>}
     {loadError && <div className={styles.error} role="alert">{loadError} <button type="button" onClick={() => void load()}>Thử lại</button></div>}
-    <div className={styles.messages} ref={scroller} role="log" aria-label="Tin nhắn" aria-live="polite" aria-busy={loading} onScroll={() => {
+    <div className={styles.messages} ref={scroller} role="log" aria-label="Tin nhắn" aria-live="polite" aria-busy={loading} onScroll={pageScroll ? undefined : () => {
       const el = scroller.current; if (!el) return;
-      nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (nearBottom.current) { setNewMessages(false); markRead(); }
+      syncScroll();
       if (el.scrollTop < 32 && initialized.current) void older();
     }}>
       {cursor && <button type="button" className={styles.older} disabled={historyBusy} onClick={() => void older()}>{historyBusy ? 'Đang tải...' : 'Tải tin nhắn cũ hơn'}</button>}

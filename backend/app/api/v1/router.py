@@ -12,8 +12,11 @@ from app.api.v1 import profile_avatar
 from app.api.v1 import teacher_profile
 from app.api.v1 import question_images
 from app.api.v1 import profile_requests
+from app.api.v1 import learning, lesson_summaries
 from app.api.v1 import health, auth, users, exams, attempts, violations, reports, proctoring, question_banks, classes, live_classes, assignments, answers, dashboard, audit_logs, notifications, calls, webrtc_config, identity
 router=APIRouter()
+router.include_router(learning.router, tags=['learning'])
+router.include_router(lesson_summaries.router, tags=['lesson-summaries'])
 router.include_router(chat.router, tags=['support-chat'])
 router.include_router(support_assistant.router, tags=['support-assistant'])
 router.include_router(ai_management.router, tags=['ai-evaluation'])

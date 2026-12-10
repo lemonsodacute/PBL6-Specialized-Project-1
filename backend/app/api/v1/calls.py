@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 
 from app.core.database import SessionLocal
 from app.core.security import decode_access_token
@@ -77,15 +78,23 @@ def _allowed(user: User | None, role: str, attempt: ExamAttempt | None, exam: Ex
         return user.role == UserRole.student and attempt.student_id == user.id and attempt.status == AttemptStatus.in_progress
     return user.role in (UserRole.teacher, UserRole.admin) and (user.role == UserRole.admin or exam.created_by == user.id)
 
-async def relay_call(websocket: WebSocket, attempt_id: UUID, role: str):
-    db = SessionLocal()
-    joined = False
-    call_ended = False
-    try:
+def _authorize_call(websocket: WebSocket, attempt_id: UUID, role: str) -> bool:
+    # Only authorization needs SQL. Return the pool connection before the
+    # long-lived signaling loop, even if authorization fails.
+    with SessionLocal() as db:
         user = _authenticated_user(websocket, db)
         attempt = db.get(ExamAttempt, attempt_id)
         exam = db.get(Exam, attempt.exam_id) if attempt else None
-        if not _allowed(user, role, attempt, exam):
+        return _allowed(user, role, attempt, exam)
+
+
+async def relay_call(websocket: WebSocket, attempt_id: UUID, role: str):
+    joined = False
+    call_ended = False
+    try:
+        # A busy DB must not block the asyncio loop serving every HTTP request
+        # and camera connection in this worker.
+        if not await run_in_threadpool(_authorize_call, websocket, attempt_id, role):
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -113,4 +122,3 @@ async def relay_call(websocket: WebSocket, attempt_id: UUID, role: str):
                     await peer.send_json({'type': 'call-end', 'reason': 'disconnected'})
                 except Exception:
                     pass
-        db.close()

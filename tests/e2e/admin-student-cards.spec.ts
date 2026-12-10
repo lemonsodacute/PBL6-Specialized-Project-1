@@ -129,6 +129,33 @@ test('mobile page and action dialog fit viewport', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('card list fits viewport without horizontal scrolling even with a long email', async ({ page }, info) => {
+  const state = await setup(page);
+  state.card.email = 'classroom-e2e-46fa8b6a63a648a6bb6ed967d494b61f@example.test';
+  await page.goto('/admin/student-cards');
+  const table = page.getByRole('region', { name: 'Danh sách xác thực thẻ sinh viên' });
+  const view = table.getByRole('button', { name: 'Xem', exact: true });
+  const actions = table.getByRole('button', { name: /^Thao tác thẻ/ });
+  await expect(view).toBeVisible();
+  for (const width of [1440, 1280, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const dimensions = await table.evaluate(el => ({ viewport: el.clientWidth, content: el.scrollWidth }));
+    expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const box = (await view.boundingBox())!;
+    const actionBox = (await actions.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(actionBox.y + actionBox.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
+    if (width === 1440 || width === 320) await table.screenshot({ path: info.outputPath(`student-cards-${width}.png`) });
+  }
+  await actions.click();
+  await expect(page.getByRole('menuitem', { name: 'Yêu cầu cập nhật', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await view.click();
+  await expect(page.getByRole('dialog').getByText(state.card.email, { exact: true })).toBeVisible();
+});
+
 test('profile management link opens the selected student for editing with existing API', async ({ page }) => {
   await setup(page);
   await page.route(`**/api/v1/users/${fixtureUser.id}`, async route => route.fulfill({ headers: headers(route), json: { data: {

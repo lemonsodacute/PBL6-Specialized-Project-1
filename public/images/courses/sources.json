@@ -1,0 +1,15 @@
+{
+  "provider": "Unsplash",
+  "license": "https://unsplash.com/license",
+  "format": "480 × 480 WebP",
+  "photos": {
+    "software.webp": "https://images.unsplash.com/photo-1522071820081-009f0129c71c",
+    "web.webp": "https://images.unsplash.com/photo-1498050108023-c5249f4df085",
+    "code.webp": "https://images.unsplash.com/photo-1555066931-4365d14bab8c",
+    "ai.webp": "https://images.unsplash.com/photo-1485827404703-89b55fcc595e",
+    "database.webp": "https://images.unsplash.com/photo-1558494949-ef010cbdcc31",
+    "network.webp": "https://images.unsplash.com/photo-1544197150-b99a580bb7a8",
+    "security.webp": "https://images.unsplash.com/photo-1614064641938-3bbee52942c7",
+    "general.webp": "https://images.unsplash.com/photo-1507842217343-583bb7270b66"
+  }
+}

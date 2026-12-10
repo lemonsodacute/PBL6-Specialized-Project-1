@@ -36,6 +36,10 @@ export function notificationTarget(item:Notification,role:string):string|null{
     if(exam)return '/student/exams';
   }
   if(role==='teacher'||role==='admin'){
+    if(item.proctor_updated_at&&exam&&item.related_student_id) {
+      const query = new URLSearchParams({view:'report',student_id:item.related_student_id});
+      return `/dashboard/monitor/${exam}${attempt ? '/' + attempt : ''}?${query}`;
+    }
     if(exam&&attempt&&item.related_proctor_event_id)return `/dashboard/monitor/${exam}/${attempt}?event=${encodeURIComponent(item.related_proctor_event_id)}${item.proctor_event_simulated?'&simulation=1':''}`;
     if(exam&&attempt)return `/dashboard/monitor/${exam}/${attempt}`;
     if(exam)return `/dashboard/exams/${exam}/report`;

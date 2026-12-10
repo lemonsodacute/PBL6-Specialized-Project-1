@@ -18,6 +18,10 @@ from app.proctoring.contracts import ModelConfig, NormalizedProctorEvent, Review
 from app.services import proctor_events as domain, proctor_realtime as realtime
 from app.proctoring.adapters import configured_models, runtime, AdapterContext, MonitoringFrame
 from app.proctoring.diagnostics import diagnostic
+from app.proctoring.baseline_store import load_baseline, freeze_baseline
+from app.proctoring.evidence_buffer import EvidenceFrame
+from app.services import proctor_evidence
+from app.services import proctor_lock
 
 router = APIRouter()
 
@@ -42,7 +46,12 @@ async def persist(db, event, *, mode='model', actor_id=None):
     def save():
         try:
             result = domain.ingest(db,event,mode=mode,actor_id=actor_id)
-            message = realtime.change(db,result.event,'proctor_event_created' if result.created else 'proctor_event_updated') if result.event and not result.duplicate else None
+            if mode == 'model' and result.event and not result.duplicate:
+                proctor_lock.enforce(db, event.attempt_id)
+            message = None
+            if result.event and not result.duplicate:
+                message = realtime.change(db, result.event, 'proctor_event_created' if result.created else 'proctor_event_updated',
+                    notification_changed=result.notification_changed)
             db.commit()
             payload=ok({'stored':result.event is not None,'created':result.created,'duplicate':result.duplicate,'suppressed':result.suppressed,
                 'event':domain.serialize(db,result.event) if result.event else None})
@@ -171,16 +180,23 @@ def list_events(exam_id: UUID, status: Literal['NEW','REVIEWED','DISMISSED','CON
 def event_detail(event_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
     row = domain.event_access(db,event_id,user)
     exam=db.get(Exam,db.get(ExamAttempt,row.attempt_id).exam_id)
-    return ok({**domain.serialize(db,row),'exam':{'id':exam.id,'title':exam.title},'history':domain.review_history(db,row)})
+    return ok({**domain.serialize(db,row),'exam':{'id':exam.id,'title':exam.title},'history':domain.review_history(db,row),
+        'attempt_lock':proctor_lock.lock_info(db,db.get(ExamAttempt,row.attempt_id))})
 
 
 @router.get('/events/{event_id}/evidence')
-def legacy_evidence(event_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def event_evidence(event_id: UUID, sample_id: str | None = Query(default=None, pattern=r'^[0-9a-f]{32}$'), db: Session = Depends(get_db), user: User = Depends(current_user)):
     import re
     row=domain.event_access(db,event_id,user)
+    from app.api.media import file_at
+    samples = proctor_evidence.live_samples(row.evidence_json)
+    selected = next((item for item in samples if sample_id is None or item['id'] == sample_id), None)
+    if selected:
+        return file_at(settings.PROCTOR_EVIDENCE_ROOT, selected['id']+'.jpg', 'image/jpeg')
+    if sample_id is not None:
+        domain.fail(404,'EVIDENCE_NOT_FOUND','No stored snapshot is available.')
     match=re.fullmatch(r'/uploads/([0-9a-f]{32}\.(jpg|png|webp))',row.snapshot_url or '') if row.source=='LEGACY' else None
     if not match: domain.fail(404,'EVIDENCE_NOT_FOUND','No stored snapshot is available.')
-    from app.api.media import file_at
     from app.services.snapshots import UPLOAD_DIR
     return file_at(UPLOAD_DIR,match.group(1),{'jpg':'image/jpeg','png':'image/png','webp':'image/webp'}[match.group(2)])
 
@@ -190,10 +206,13 @@ async def review_event(event_id: UUID, payload: ReviewEvent, db: Session = Depen
     def save():
         try:
             row,changed = domain.review(db,event_id,user,payload)
+            if changed and not row.is_simulated:
+                proctor_lock.enforce(db, row.attempt_id)
             message = realtime.change(db,row,'proctor_event_reviewed') if changed else None
             db.commit()
             exam=db.get(Exam,db.get(ExamAttempt,row.attempt_id).exam_id)
-            return ok({**domain.serialize(db,row),'exam':{'id':exam.id,'title':exam.title},'history':domain.review_history(db,row)}),message
+            return ok({**domain.serialize(db,row),'exam':{'id':exam.id,'title':exam.title},'history':domain.review_history(db,row),
+                'attempt_lock':proctor_lock.lock_info(db,db.get(ExamAttempt,row.attempt_id))}),message
         except Exception:
             db.rollback(); raise
     result,message=await run_in_threadpool(save)
@@ -201,8 +220,28 @@ async def review_event(event_id: UUID, payload: ReviewEvent, db: Session = Depen
     return result
 
 
+class ReopenAttempt(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@router.post('/sessions/{attempt_id}/reopen')
+async def reopen_attempt(attempt_id: UUID, payload: ReopenAttempt, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def save():
+        try:
+            attempt = proctor_lock.reopen(db, attempt_id, user, payload.note)
+            db.commit()
+            return ok({'attempt_id': attempt.id, 'status': attempt.status, 'server_deadline_at': attempt.server_deadline_at})
+        except Exception:
+            db.rollback(); raise
+    result = await run_in_threadpool(save)
+    await runtime.stop(attempt_id)
+    return result
+
+
 @router.get('/exams/{exam_id}/report')
 def event_report(exam_id: UUID, simulated: bool = False, page: int = Query(1, ge=1), limit: int = Query(30, ge=1, le=100),
+    student_id: UUID | None = None,
     q: str = Query('', max_length=120), alert_filter: Literal['all','with_alerts','unresolved','new','confirmed','dismissed'] = 'all',
     severity: Literal['info','low','medium','high','critical'] | None = None,
     db: Session = Depends(get_db), user: User = Depends(current_user)):
@@ -213,7 +252,7 @@ def event_report(exam_id: UUID, simulated: bool = False, page: int = Query(1, ge
         .where(*scope,DetectionEvent.status.in_(['NEW','REVIEWED'])).group_by(User.id,User.full_name,User.student_code).order_by(func.count().desc(),User.full_name,User.id)).all()
     from app.services.monitoring_reports import attempt_report
     return ok({'exam_id':exam.id,'exam_title':exam.title,'is_simulated':simulated,'summary':operational_summary(db,exam,simulated),
-        **attempt_report(db,exam,simulated,page=page,limit=limit,q=q,alert_filter=alert_filter,severity=severity),
+        **attempt_report(db,exam,simulated,page=page,limit=limit,q=q,alert_filter=alert_filter,severity=severity,student_id=student_id),
         'types':[{'event_type':kind,'count':count} for kind,count in types],
         'students_requiring_review':[{'id':sid,'full_name':name,'student_code':code,'count':count} for sid,name,code,count in pending]})
 
@@ -255,7 +294,11 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
     recording_path=RECORDING_DIR / f'{attempt.id}.webm'
     recording_url=(session.full_recording_url if session and session.full_recording_url==f'/uploads/recordings/{attempt.id}.webm'
         and recording_path.is_file() and recording_path.stat().st_size>0 else None)
-    return ok({'attempt_id':attempt.id,'exam_id':exam.id,'student':{'id':student.id,'full_name':student.full_name,'student_code':student.student_code},
+    attempts = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id == exam.id,
+        ExamAttempt.student_id == attempt.student_id).order_by(ExamAttempt.attempt_number.desc(), ExamAttempt.id)).all()
+    return ok({'attempt_id':attempt.id,'attempt_number':attempt.attempt_number,'exam_id':exam.id,'student':{'id':student.id,'full_name':student.full_name,'student_code':student.student_code},
+        'attempts':[{'id':item.id,'attempt_number':item.attempt_number,'status':item.status,
+                     'started_at':item.started_at,'submitted_at':item.submitted_at} for item in attempts],
         'status':attempt.status,'started_at':attempt.started_at,'submitted_at':attempt.submitted_at,
         'recording_url':recording_url,'entries':entries,'total_events':total,'truncated':page*100<total,'page':page,'summary':summary})
 
@@ -286,6 +329,10 @@ def input_capabilities(attempt_id: UUID, db: Session = Depends(get_db), user: Us
         providers=[provider for provider,_,_ in models])
     result={'enabled':bool(models),'frame_interval_ms':min(profile.frame_interval_ms for _,profile,_ in models) if models else None,
         'gaze_calibration_enabled':calibration_enabled}
+    if any(provider == 'local_gaze' for provider, _, _ in models):
+        result['gaze_calibration'] = runtime.calibration_progress(attempt_id) or {
+            'status': 'READY' if load_baseline(db, attempt_id) else 'COLLECTING',
+            'valid_frames': 0, 'required_frames': 15}
     if settings.PROCTOR_DIAGNOSTICS: result['diagnostics_enabled']=True
     return ok(result)
 
@@ -312,7 +359,7 @@ def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User
                 # The Student may see the direction of their own warning, but
                 # not model confidences, evidence frames or teacher review notes.
                 **({'direction_label': row.message}
-                   if row.provider == 'local_gaze' and row.event_type in ('gaze_away', 'head_turned')
+                   if row.provider == 'local_gaze' and row.event_type in ('gaze_away', 'head_turned', 'gaze_repeated')
                    and row.message else {})}
                for row in rows])
 
@@ -328,7 +375,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
         if not exam.require_camera or not session or not session.camera_enabled:
             domain.fail(409,'CAMERA_SESSION_REQUIRED','An existing enabled camera session is required.')
         if not configured_models(): domain.fail(503,'MODEL_DISABLED','No monitoring model is connected.')
-        context=AdapterContext(attempt.exam_id,attempt.id,attempt.student_id)
+        context=AdapterContext(attempt.exam_id,attempt.id,attempt.student_id,load_baseline(db, attempt.id))
         db.rollback()  # No transaction/connection while awaiting inference.
         return context
     try: context=await run_in_threadpool(prepare)
@@ -348,31 +395,55 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     except Exception:
         domain.fail(422,'INVALID_FRAME','Invalid monitoring image.')
     diagnostic('frame_received', trace=trace, content_type=frame.content_type, bytes=len(content))
-    events,states=await runtime.process_frame(context,MonitoringFrame(content,frame.content_type,datetime.now(timezone.utc),trace))
+    observed_at = datetime.now(timezone.utc)
+    events,states=await runtime.process_frame(context,MonitoringFrame(content,frame.content_type,observed_at,trace))
+    # Copy attempt-local references before leaving the inference task. For a
+    # delayed rolling alert, a neutral frame now is not evidence of earlier gaze.
+    gaze_frames = runtime.gaze_evidence(attempt_id, observed_at)
     def save():
-        changes=[]
+        changes=[]; created_files=[]; accepted=False
         try:
             _,exam=student_attempt(db,attempt_id,user)  # Recheck submit/expiry during inference.
+            if context.gaze_baseline is None:
+                freeze_baseline(db, attempt_id, runtime.gaze_baseline(attempt_id))
             for event in events[:32]:
                 result=domain.ingest(db,event)
                 diagnostic('event_persistence', trace=trace, event_type=event.event_type, created=result.created,
                     duplicate=result.duplicate, suppressed=result.suppressed)
                 if result.event and not result.duplicate:
-                    changes.append(realtime.change(db,result.event,'proctor_event_created' if result.created else 'proctor_event_updated'))
+                    accepted=True
+                    if event.provider == 'local_gaze' and event.event_type == 'gaze_repeated':
+                        evidence_frames = gaze_frames
+                    else:
+                        evidence_frames = [EvidenceFrame(content, observed_at,
+                            (event.metadata.label,) if event.provider == 'local_gaze' and event.metadata.label else (),
+                            tuple(event.evidence.bounding_boxes) if event.evidence else ())]
+                    proctor_evidence.attach(result.event, evidence_frames, created_files)
+                    changes.append(realtime.change(db, result.event, 'proctor_event_created' if result.created else 'proctor_event_updated',
+                        notification_changed=result.notification_changed))
             for provider,state,code in states:
                 if provider and domain.touch_health(db,provider,state,code): changes.append(realtime.health_change(db,provider,exam))
+            if accepted:
+                proctor_lock.enforce(db, attempt_id)
             db.commit()
             diagnostic('frame_committed', trace=trace, changes=len(changes))
-            return changes
+            return changes, db.get(ExamAttempt, attempt_id).status.value
         except Exception:
-            db.rollback(); raise
-    try: changes=await run_in_threadpool(save)
+            db.rollback(); proctor_evidence.discard(created_files); raise
+    try: changes, attempt_status=await run_in_threadpool(save)
     except HTTPException as error:
         if error.status_code==409: await runtime.stop(attempt_id)
         raise
     for message in changes: await realtime.after_commit(db,message)
     # A student receives transport acknowledgement only, never alerts/confidence/review state.
     response={'processed':not states or any(state == 'ACTIVE' for _,state,_ in states)}
+    if attempt_status != 'in_progress':
+        response['attempt_status'] = attempt_status
+    progress = runtime.calibration_progress(attempt_id)
+    if any(provider == 'local_gaze' and state != 'ACTIVE' for provider, state, _ in states):
+        progress = {'status': 'UNAVAILABLE', 'valid_frames': 0, 'required_frames': 15}
+    if progress is not None:
+        response['gaze_calibration'] = progress
     diagnostic('frame_ack', trace=trace, processed=response['processed'], states=[(provider,state,code) for provider,state,code in states])
     if settings.ENVIRONMENT.lower() in {'development','dev','local'} and settings.PROCTOR_GAZE_CALIBRATION:
         response['gaze_calibration_sample']=runtime.calibration_sample(attempt_id)

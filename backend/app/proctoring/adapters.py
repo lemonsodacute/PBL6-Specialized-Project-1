@@ -15,12 +15,18 @@ from app.proctoring.contracts import EvidenceSummary, ModelConfig, NormalizedPro
 from app.models.entities import SeverityLevel
 from app.proctoring.diagnostics import diagnostic
 
+# The browser submits one frame at a time. A stalled gaze HTTP call must not
+# consume the generic 5s timeout and repeatedly break YOLO's 900ms continuity.
+# Native gaze remains single-flight in the worker; late observations are dropped.
+LOCAL_GAZE_FRAME_BUDGET_SECONDS = .4
+
 
 @dataclass(frozen=True)
 class AdapterContext:
     exam_id: UUID
     attempt_id: UUID
     student_id: UUID
+    gaze_baseline: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -89,10 +95,12 @@ class TemporalState:
     emitted_severity: SeverityLevel | None = None
     frames: int = 1
     incident_id: UUID = field(default_factory=uuid4)
+    direction: str | None = None
 
 
 # Display labels for trusted gaze observations; other model providers remain unchanged.
 GAZE_DIRECTION_MESSAGES = {
+    'LIEC_LAP_LAI': 'Nhìn lệch lặp lại trong 30 giây',
     'LIEC_SANG_TRAI': 'Liếc mắt sang trái',
     'LIEC_SANG_PHAI': 'Liếc mắt sang phải',
     'LIEC_LEN_TREN': 'Nhìn lên trên',
@@ -102,12 +110,26 @@ GAZE_DIRECTION_MESSAGES = {
     'CUI_XUONG_BAN': 'Cúi đầu xuống',
     'NGUA_LEN_TREN': 'Ngẩng đầu lên',
     'NGHIENG_DAU': 'Nghiêng đầu',
+    'NGHIENG_TRAI': 'Nghiêng đầu sang trái',
+    'NGHIENG_PHAI': 'Nghiêng đầu sang phải',
 }
+
+
+def gaze_message(prediction):
+    summary = prediction.metadata.gaze_window
+    if prediction.label == 'LIEC_LAP_LAI' and summary:
+        reason = {'total_away': 'Nhiều lần nhìn lệch',
+                  'frequent_glances': 'Liếc ngắn nhiều lần',
+                  'repeated_direction': 'Nhìn lệch lặp lại cùng hướng'}[summary.reason]
+        direction = GAZE_DIRECTION_MESSAGES.get(summary.dominant_direction, '')
+        return (f'{reason}: {summary.away_seconds:.1f} giây, {summary.glance_count} lượt trong 30 giây.'
+                + (f' Hướng nổi bật: {direction.lower()}.' if direction else ''))
+    return GAZE_DIRECTION_MESSAGES.get(prediction.label, '')
 
 
 class TemporalPolicy:
     def __init__(self):
-        self.states: dict[str,TemporalState] = {}
+        self.states: dict[str | tuple[str, str],TemporalState] = {}
 
     def normalize(self, context, provider, config, predictions, *, trace=None, observed_at=None):
         output, present = [], set()
@@ -119,14 +141,18 @@ class TemporalPolicy:
                 (prediction.confidence is None or prediction.confidence<policy.confidence_threshold)):
                 # One weak/missing frame is not proof the object was removed.
                 continue
-            present.add(kind)
+            key = (kind, prediction.label) if provider == 'local_gaze' else kind
+            present.add(key)
             stamp = prediction.occurred_at
-            state = self.states.get(kind)
+            state = self.states.get(key)
             if state and stamp <= state.last: continue
-            if not state or (stamp-state.last).total_seconds()*1000>policy.maximum_gap_ms:
+            direction = prediction.label if provider == 'local_gaze' else None
+            if (not state or (stamp-state.last).total_seconds()*1000>policy.maximum_gap_ms
+                    or state.direction != direction):
                 if state: diagnostic('temporal_reset', trace=trace, provider=provider, event_type=kind,
-                    reason='observation_gap', gap_ms=round((stamp-state.last).total_seconds()*1000), maximum_gap_ms=policy.maximum_gap_ms)
-                state = TemporalState(stamp,stamp); self.states[kind]=state
+                    reason='direction_change' if state.direction != direction else 'observation_gap',
+                    gap_ms=round((stamp-state.last).total_seconds()*1000), maximum_gap_ms=policy.maximum_gap_ms)
+                state = TemporalState(stamp,stamp,direction=direction); self.states[key]=state
             else:
                 state.last=stamp; state.frames+=1
             if (stamp-state.first).total_seconds()*1000<policy.minimum_duration_ms: continue
@@ -142,16 +168,17 @@ class TemporalPolicy:
             output.append(NormalizedProctorEvent(external_id=uuid4(),provider=provider,exam_id=context.exam_id,
                 attempt_id=context.attempt_id,student_id=context.student_id,source=config.source,event_type=kind,
                 severity=proposed_severity,confidence=prediction.confidence,occurred_at=stamp,first_seen=state.first,last_seen=stamp,
-                message=GAZE_DIRECTION_MESSAGES.get(prediction.label, '') if provider == 'local_gaze' else '',
+                message=gaze_message(prediction) if provider == 'local_gaze' else '',
                 metadata=prediction.metadata.model_copy(update={'frame_count':state.frames, 'incident_id':state.incident_id}),evidence=prediction.evidence))
-        for kind in set(self.states)-present:
-            state = self.states[kind]
+        for key in set(self.states)-present:
+            kind = key[0] if isinstance(key, tuple) else key
+            state = self.states[key]
             policy = config.policies.get(kind)
             if (policy and policy.absence_reset_ms and observed_at is not None
                     and (observed_at-state.last).total_seconds()*1000 < policy.absence_reset_ms):
                 continue
             # Only a confirmed absence ends the ongoing observation episode.
-            self.states.pop(kind,None)
+            self.states.pop(key,None)
         return output
 
 
@@ -212,6 +239,25 @@ class AdapterRuntime:
         record = self.sessions.get((attempt_id, 'local_gaze'))
         return getattr(record[0], 'latest_calibration_sample', None) if record else None
 
+    def gaze_baseline(self, attempt_id):
+        record = self.sessions.get((attempt_id, 'local_gaze'))
+        return record[0].baseline_snapshot() if record and hasattr(record[0], 'baseline_snapshot') else None
+
+    def gaze_evidence(self, attempt_id, stamp):
+        record = self.sessions.get((attempt_id, 'local_gaze'))
+        buffer = getattr(record[0], 'evidence_buffer', None) if record else None
+        window = getattr(record[0], 'gaze_window', None) if record else None
+        if not buffer or not window:
+            return []
+        glances = list(window.completed)
+        if window.current and not window.current.sustained:
+            glances.append(window.current)
+        return buffer.select(stamp, intervals=[interval for glance in glances for interval in glance.intervals])
+
+    def calibration_progress(self, attempt_id):
+        record = self.sessions.get((attempt_id, 'local_gaze'))
+        return record[0].calibration_progress() if record and hasattr(record[0], 'calibration_progress') else None
+
     async def process_frame(self, context: AdapterContext, frame: MonitoringFrame):
         if context.attempt_id in self.busy or len(self.busy)>=32:
             return [],[(None,'DEGRADED','BACKPRESSURE')]
@@ -233,8 +279,11 @@ class AdapterRuntime:
                         record=(adapter,TemporalPolicy(),None)
                         self.sessions[key]=record
                     adapter,policy,previous=record
+                    if provider == 'local_gaze' and hasattr(adapter, 'restore_baseline'):
+                        adapter.restore_baseline(context.gaze_baseline)
                     if previous and (frame.occurred_at-previous).total_seconds()*1000<config.frame_interval_ms: continue
-                    predictions=await asyncio.wait_for(adapter.process_frame(frame),timeout=settings.PROCTOR_MODEL_TIMEOUT)
+                    timeout = min(settings.PROCTOR_MODEL_TIMEOUT, LOCAL_GAZE_FRAME_BUDGET_SECONDS) if provider == 'local_gaze' else settings.PROCTOR_MODEL_TIMEOUT
+                    predictions=await asyncio.wait_for(adapter.process_frame(frame),timeout=timeout)
                     if len(predictions)>32: raise ValueError('Too many predictions')
                     predictions=[RawPrediction.model_validate(item) for item in predictions]
                     if any(abs((item.occurred_at-frame.occurred_at).total_seconds())>30 for item in predictions):

@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type CSSProperties,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {usePathname,useRouter} from 'next/navigation';
 import {useAuth} from '@/components/auth/AuthContext';
@@ -15,13 +15,21 @@ export function NotificationBell(){
   const {user}=useAuth();const router=useRouter(),pathname=usePathname();
   const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null);
   const id=useId();const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('');
-  const [position,setPosition]=useState({left:16,top:72,maxHeight:520});
+  const [position,setPosition]=useState({left:16,top:72});
   const inbox=useNotifications();const feed=useNotificationFeed({page:1,limit:8},open);
   function close(restore=false){setOpen(false);if(restore)trigger.current?.focus();}
   useEffect(()=>setOpen(false),[pathname]);
   useLayoutEffect(()=>{
     if(!open)return;
-    const place=()=>{const anchor=trigger.current?.getBoundingClientRect();if(!anchor)return;const width=Math.min(400,window.innerWidth-32),top=anchor.bottom+10;setPosition({left:Math.max(16,Math.min(anchor.right-width,window.innerWidth-width-16)),top,maxHeight:Math.max(120,Math.min(520,window.innerHeight-top-16))});};
+    const place=()=>{
+      const anchor=trigger.current?.getBoundingClientRect();
+      const popup=panel.current;
+      if(!anchor||!popup)return;
+      const width=popup.getBoundingClientRect().width;
+      const viewportWidth=document.documentElement.clientWidth;
+      const left=Math.max(16,Math.min(anchor.right-width,viewportWidth-width-16));
+      setPosition({left,top:anchor.bottom+10});
+    };
     const scroll=(event:Event)=>{if(!(event.target instanceof Node)||!panel.current?.contains(event.target))place();};
     place();window.addEventListener('resize',place);window.addEventListener('scroll',scroll,true);
     return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',scroll,true);};
@@ -57,7 +65,8 @@ export function NotificationBell(){
     <button ref={trigger} type="button" className="notification-bell" aria-label={`Thông báo${inbox.count?`, ${inbox.count} chưa đọc`:''}`} aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>{setActionError('');setOpen(value=>!value);if(!open)void inbox.refreshCount();}}>
       <NotificationIcon/>{inbox.count!==null&&inbox.count>0&&<span className="notification-count">{inbox.count>99?'99+':inbox.count}</span>}
     </button>
-    {open&&createPortal(<div ref={panel} id={id} role="region" aria-label="Thông báo" className={`${styles.panel} ui-card notification-panel`} style={position} onKeyDown={tab}>
+    {open&&createPortal(<div ref={panel} id={id} role="region" aria-label="Thông báo" className={`${styles.panel} ui-card notification-panel`}
+      style={{left:position.left,'--notification-panel-top':`${position.top}px`} as CSSProperties} onKeyDown={tab}>
       <div className={styles.header}><h2 ref={heading} tabIndex={-1}>Thông báo</h2><button className={styles.markAll} type="button" disabled={busy||!inbox.count} aria-busy={busy||undefined} onClick={()=>void markAll()}>Đánh dấu tất cả đã đọc</button></div>
       {actionError&&<div className={styles.feedback} role="alert"><p>{actionError}</p></div>}
       <div className={styles.list} data-notification-list>

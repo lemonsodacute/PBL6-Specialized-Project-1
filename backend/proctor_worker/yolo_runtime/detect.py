@@ -5,6 +5,10 @@ from pathlib import Path
 import struct
 import sys
 
+# This child runs as a standalone script in its existing YOLO environment.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from proctor_worker.yolo_model import CHECKPOINT, LABELS
+
 def serve():
     # Libraries may log to stdout (including native code). Reserve an independent protocol fd.
     wire = os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', buffering=1)
@@ -13,12 +17,12 @@ def serve():
     import cv2
     import numpy as np
     from ultralytics import YOLO
-    weights = Path(__file__).resolve().parents[2] / 'models/proctoring/multitier/yolo26_results/yolo26n_7cls/weights/best.pt'
+    weights = CHECKPOINT
     if not weights.is_file():
         raise FileNotFoundError(weights.name)
     model = YOLO(str(weights), task='detect')
-    names = list(model.names.values())
-    if names != ['person', 'book', 'cell phone', 'laptop', 'tv', 'headphone', 'smartwatch']:
+    names = model.names
+    if names != dict(enumerate(LABELS)):
         raise ValueError('Unexpected checkpoint classes')
     model.predict(np.zeros((640, 640, 3), dtype=np.uint8), imgsz=640, device='cpu', verbose=False, save=False)
     print('{"ready":true}', file=wire)

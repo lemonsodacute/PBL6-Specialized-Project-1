@@ -11,7 +11,7 @@ import { eventLabel, eventLabels, eventTime, proctorApi, statusLabels, connectPr
   type ProctorEvent, type ProctorFeed, type ProctorHealth } from '@/lib/proctoring';
 import { useProctorRealtime } from './ProctoringProvider';
 import { ProctorEventDetail, SeverityBadge } from './ProctorEventDetail';
-import { CallPanel } from './CallPanel';
+import { ExamCameraMonitor } from './ExamCameraMonitor';
 import styles from './ProctorConsole.module.css';
 
 type SessionRow = { id: string; status: string; student: { id?: string; full_name: string; student_code?: string | null } | null };
@@ -32,7 +32,10 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
   const linkedEventId = search.get('event');
   const [selected, setSelected] = useState<string | null>(linkedEventId), [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(linkedAttemptId ?? null);
   const [camera, setCamera] = useState<{ id: string; name: string } | null>(null), [busy, setBusy] = useState<string | null>(null), [toast, setToast] = useState<ProctorEvent | null>(null), [revision, setRevision] = useState(0);
+  const [updates, setUpdates] = useState({ feed: 0, sessions: 0, health: 0 });
+  const [examConnected, setExamConnected] = useState(false);
   const epoch = useRef(0), seen = useRef(new Set<string>()), currentScope = useRef('');
+  const inFlight = useRef({ feed: 0, sessions: 0, health: 0 });
   currentScope.current = `${examId}|${simulated}`;
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => { setData(null); setHealth(null); setSessions([]); setSessionTotal(null); setToast(null); setPage(1); setLoading(true); }, [examId, simulated]);
@@ -43,41 +46,69 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
   useEffect(() => {
     if (!valid) { setLoading(false); setError('Mã đề thi không hợp lệ. Hãy chọn một đề thi từ danh sách giám sát.'); return; }
     const version = ++epoch.current;
+    inFlight.current.feed++;
     setError('');
     void proctorApi.feed(examId, { q: term, simulated, page, limit: 30, event_type: eventType,
       status: filter === 'new' ? 'NEW' : filter === 'reviewed' ? 'REVIEWED' : filter === 'dismissed' ? 'DISMISSED' : filter === 'confirmed' ? 'CONFIRMED' : undefined,
       priority: filter === 'priority', attempt_id: selectedAttemptId ?? undefined }).then(result => { if (version === epoch.current) setData(result); })
       .catch(cause => { if (version === epoch.current) setError(cause instanceof ApiError && [403, 404].includes(cause.status) ? 'Bạn không có quyền truy cập đề thi này hoặc đề thi không còn tồn tại.' : 'Không thể cập nhật cảnh báo. Dữ liệu đã tải được giữ lại; vui lòng thử lại.'); })
-      .finally(() => { if (version === epoch.current) setLoading(false); });
+      .finally(() => { inFlight.current.feed--; if (version === epoch.current) setLoading(false); });
     return () => { if (epoch.current === version) epoch.current = version + 1; };
-  }, [valid, examId, simulated, term, filter, eventType, selectedAttemptId, page, revision, realtime.revision]);
+  }, [valid, examId, simulated, term, filter, eventType, selectedAttemptId, page, revision, updates.feed]);
   useEffect(() => {
     if (!valid) return;
     let active = true; setSessionsError(false);
-    void api.attempts.list(examId, { q: term, sort: 'name', page: sessionPage, limit: 30 }).then(response => {
+    inFlight.current.sessions++;
+    void api.attempts.list(examId, { q: term, sort: 'name', page: sessionPage, limit: 30, compact: true }).then(response => {
       const result = readCollection<SessionRow>(response);
       if (active) { setSessions(result.data); setSessionTotal(result.meta?.total ?? null); }
-    }).catch(() => { if (active) setSessionsError(true); });
+    }).catch(() => { if (active) setSessionsError(true); }).finally(() => { inFlight.current.sessions--; });
     return () => { active = false; };
-  }, [valid, examId, term, sessionPage, revision, realtime.revision]);
+  }, [valid, examId, term, sessionPage, revision, updates.sessions]);
   useEffect(() => {
     if (!valid) return;
     let active = true;
-    void proctorApi.health(examId).then(result => { if (active) { setHealth(result); setHealthError(false); } }).catch(() => { if (active) setHealthError(true); });
+    inFlight.current.health++;
+    void proctorApi.health(examId).then(result => { if (active) { setHealth(result); setHealthError(false); } }).catch(() => { if (active) setHealthError(true); }).finally(() => { inFlight.current.health--; });
     return () => { active = false; };
-  }, [valid, examId, revision, realtime.revision, healthRevision]);
+  }, [valid, examId, revision, updates.health, healthRevision]);
   useEffect(() => { const timer = setInterval(() => { if (document.visibilityState === 'visible') setHealthRevision(value => value + 1); }, 30000); return () => clearInterval(timer); }, []);
   useEffect(() => {
-    if (!userId || !valid || !realtime.connected) return;
-    return connectProctorSocket(userId, { state: () => {}, change: message => {
-      if (['attempt_update', 'attempt_started', 'attempt_submitted', 'violation', 'ready', 'resync'].includes(message.type)) refresh();
+    if (!userId || !valid) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending = { feed: false, sessions: false, health: false };
+    const flush = () => {
+      timer = undefined;
+      const batch = { feed: false, sessions: false, health: false };
+      for (const key of ['feed', 'sessions', 'health'] as const) {
+        if (pending[key] && inFlight.current[key] === 0) { batch[key] = true; pending[key] = false; }
+      }
+      if (Object.values(batch).some(Boolean)) setUpdates(value => ({ feed: value.feed + Number(batch.feed), sessions: value.sessions + Number(batch.sessions), health: value.health + Number(batch.health) }));
+      // Keep one pending refresh during a slow response; never cancel and
+      // restart the same snapshot continuously as more AI updates arrive.
+      if (Object.values(pending).some(Boolean)) timer = setTimeout(flush, 750);
+    };
+    const disconnect = connectProctorSocket(userId, { state: setExamConnected, change: message => {
+      // Subscribe to this exam only, and coalesce bursts without postponing
+      // indefinitely when AI continues reporting. Manual actions stay immediate.
+      const snapshot = ['ready', 'resync'].includes(message.type);
+      pending.health ||= snapshot || message.type === 'proctor_module_health';
+      pending.feed ||= snapshot || message.type !== 'proctor_module_health';
+      pending.sessions ||= snapshot || ['attempt_update', 'attempt_started', 'attempt_submitted', 'violation', 'proctor_event_created', 'proctor_event_updated'].includes(message.type);
+      if (timer) return;
+      timer = setTimeout(flush, 750);
     } }, examId);
-  }, [userId, valid, examId, realtime.connected, refresh]);
+    return () => { clearTimeout(timer); disconnect(); };
+  }, [userId, valid, examId]);
   useEffect(() => {
-    if (!valid || realtime.connected) return;
+    const message = realtime.change;
+    if (message?.type === 'proctor_module_health' && !message.data?.exam_id) setHealthRevision(value => value + 1);
+  }, [realtime.change, examId]);
+  useEffect(() => {
+    if (!valid || examConnected) return;
     const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 15000);
     return () => clearInterval(timer);
-  }, [valid, realtime.connected, refresh]);
+  }, [valid, examConnected, refresh]);
   useEffect(() => { const focus = () => { if (document.visibilityState === 'visible') refresh(); }; window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus); }, [refresh]);
   useEffect(() => {
     const change = realtime.change, id = change?.data?.id;
@@ -107,7 +138,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
     <header className={styles.header}><div><Link className={styles.back} href="/dashboard/monitor">← Danh sách giám sát</Link><h1>{exam?.title ?? 'Giám sát phiên thi'}</h1>
       {exam && <p>{live ? 'Kết thúc lúc ' : 'Thời gian kết thúc: '}<time dateTime={exam.end_time}>{new Date(exam.end_time).toLocaleString('vi-VN')}</time></p>}</div>
       <div className={styles.connection}><span className={live ? styles.live : styles.muted}>{live ? '● LIVE' : 'Xem xét phiên thi'}</span>
-        <span role="status">{realtime.connected ? <Wifi size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}{realtime.connected ? 'Realtime đã kết nối' : 'Realtime đang kết nối lại'}</span>
+        <span role="status">{examConnected ? <Wifi size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}{examConnected ? 'Realtime đã kết nối' : 'Realtime đang kết nối lại'}</span>
         <Button variant="outline" onClick={refresh} aria-label="Làm mới giám sát"><RefreshCw size={16} aria-hidden="true" /></Button></div>
     </header>
     {simulated && <p className={styles.simulation}>MÔ PHỎNG · Luồng kiểm thử riêng. Số liệu này không nằm trong cảnh báo thực tế.</p>}
@@ -120,6 +151,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
       ['Sinh viên', summary.total_students], ['Đang thi', summary.taking], ['Chưa xem', summary.new], ['Ưu tiên cao', summary.high_priority], ['Đã nộp', summary.submitted],
     ].map(([label, value]) => <Card key={label} className={styles.metric}><span>{label}</span><strong>{value}</strong></Card>)}</section>}
     {error && <div className={styles.error} role="alert">{error}<Button variant="outline" onClick={refresh}>Thử lại</Button></div>}
+    {valid && <ExamCameraMonitor key={examId} examId={examId} revision={revision + updates.sessions} request={camera} />}
     <div className={styles.layout}>
       <section className={styles.feed} aria-labelledby="alert-feed-title">
         <div className={styles.sectionHeading}><div><h2 id="alert-feed-title">Luồng cảnh báo</h2><p>Mới nhất trước · Tín hiệu cần xem xét, không phải kết luận vi phạm.</p></div>{data && <span>{data.meta.total} cảnh báo{selectedAttemptId ? ' trong phiên' : ''}</span>}</div>
@@ -166,8 +198,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
         <p className={styles.disclaimer}><CheckCircle2 size={16} aria-hidden="true" />Quyết định của giám thị được lưu cùng thời gian và lịch sử xem xét.</p>
       </aside>
     </div>
-    {selected && <ProctorEventDetail key={selected} id={selected} revision={revision + realtime.revision} onClose={close} onReviewed={refresh} onStudent={selectAttempt} />}
-    {camera && <CallPanel attemptId={camera.id} studentName={camera.name} mode="monitor" onClose={() => setCamera(null)} />}
+    {selected && <ProctorEventDetail key={selected} id={selected} revision={revision + updates.feed} onClose={close} onReviewed={refresh} onStudent={selectAttempt} />}
     {toast && <aside className={styles.toast} role="status" aria-label="Cảnh báo mới"><ShieldAlert size={20} aria-hidden="true" /><div><strong>{toast.is_simulated ? 'Cảnh báo mô phỏng mới' : 'Cảnh báo mới'}</strong><p>{toast.student.full_name} · {eventLabel(toast)}</p><Button variant="outline" size="sm" onClick={() => { openEvent(toast.id); setToast(null); }}>Xem ngay</Button></div><button type="button" aria-label="Đóng thông báo cảnh báo" className="icon-button" onClick={() => setToast(null)}><X size={16} aria-hidden="true" /></button></aside>}
   </div>;
 }

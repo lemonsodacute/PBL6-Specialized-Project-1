@@ -2,6 +2,19 @@
 
 Nền tảng thi trực tuyến cho Student, Teacher và Admin: quản lý lớp/ngân hàng câu hỏi, tạo đề từ tài liệu bằng Gemini, làm bài và chấm điểm, giám sát, xác minh thẻ/khuôn mặt, AI Support và lớp học LiveKit.
 
+## Ôn tập, phúc khảo và tóm tắt buổi học
+
+- **Sổ tay câu sai** (`/student/notebook`): tổng hợp câu trắc nghiệm sai/bỏ trống từ bài đã nộp, cho phép xem lại và đã công bố đáp án. Sinh viên lọc chủ đề, ghi chú, đánh dấu nắm vững và tạo lượt luyện tập riêng. Lịch sử luyện tập không thay đổi điểm thi; mỗi lần đọc/nộp đều kiểm tra lại quyền công bố câu hỏi.
+- **Phúc khảo điểm**: gửi từ từng câu trong trang kết quả; theo dõi ở `/student/reviews`. Giảng viên chủ đề thi và Admin xử lý tại `/dashboard/reviews`, có điểm cũ, điểm mới, phản hồi và nhật ký. Mỗi câu trong một bài làm có một yêu cầu; điểm đã chấp nhận được giữ khi tính lại tổng điểm.
+- **Giải trình cảnh báo**: sinh viên mở “Cảnh báo của tôi” trong trang yêu cầu, gửi giải thích cho từng sự kiện thật. Giảng viên xem bằng chứng từ màn hình giám sát rồi xử lý; chấp nhận giải trình sẽ bỏ qua cảnh báo, không tự mở lại bài thi. Cơ chế kiểm tra phiên bản ngăn ghi đè quyết định của người khác.
+- **Tóm tắt bản ghi**: nằm dưới trình phát bản ghi buổi học. Giảng viên tạo bản nháp từ âm thanh hoặc bản chép lời, sửa nội dung, duyệt/chia sẻ và ẩn lại. Bản nháp, bản chép lời nguồn và lỗi xử lý chỉ dành cho người quản lý. Sinh viên phải còn quyền xem bản ghi đã công bố để đọc tóm tắt.
+
+Tóm tắt dùng cấu hình AI hiện có (`QUESTION_GENERATION_*`); nguồn âm thanh cần model/provider hỗ trợ `input_audio` theo [giao thức Gemini tương thích OpenAI](https://ai.google.dev/gemini-api/docs/openai#audio-understanding). `imageio-ffmpeg` trong requirements cung cấp bộ FFmpeg cho các nền tảng phổ biến; có thể chỉ định binary riêng bằng `RECORDING_SUMMARY_FFMPEG`. Không cần đổi provider hoặc đưa khóa API ra trình duyệt.
+
+Xử lý âm thanh chia thành đoạn tối đa 5 phút; mặc định bản ghi tối đa 4 giờ, một tác vụ tối đa 30 phút. Tác vụ lưu trạng thái trong DB và chạy nền trong tiến trình API; nếu API khởi động lại giữa chừng, giao diện cho thử lại sau khi tác vụ quá hạn. Lỗi AI không tạo nội dung thay thế. Tóm tắt có trích dẫn nguyên văn để đối chiếu; giảng viên vẫn cần kiểm tra độ chính xác trước khi duyệt. Thao tác tạo/tạo lại gọi provider thật và sử dụng quota.
+
+Sau khi cập nhật mã, cài `backend/requirements.txt`, chạy `python -m alembic upgrade head` trong backend và khởi động lại API nếu không dùng reload. Kiểm thử: `python -m unittest tests.test_learning_extensions tests.test_lesson_summaries tests.test_teacher_results -q`; giao diện: `npx playwright test tests/e2e/learning-extensions.spec.ts` (cần dependencies backend để tạo video kiểm thử).
+
 UI dùng Modern Academic, navbar/sidebar `#006D77`, light/dark mode và responsive. API và PostgreSQL là nguồn dữ liệu nghiệp vụ; frontend không chuyển sang dữ liệu mẫu khi API lỗi.
 
 ## Kiến trúc
@@ -66,7 +79,7 @@ Từ `backend/`, với database rỗng:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Head: `0022_support_session_lifecycle`. Database legacy đã có bảng nhưng chưa có `alembic_version` cần kiểm tra/tiếp nhận bằng `python -m scripts.migrate_identity` trước; không tự stamp head hoặc import lại `schema.sql` lên database có dữ liệu. Sao lưu trước khi nâng cấp môi trường đang sử dụng.
+Head: `0029_learning_extensions`. Database legacy đã có bảng nhưng chưa có `alembic_version` cần kiểm tra/tiếp nhận bằng `python -m scripts.migrate_identity` trước; không tự stamp head hoặc import lại `schema.sql` lên database có dữ liệu. Sao lưu trước khi nâng cấp môi trường đang sử dụng.
 
 Từ thư mục gốc, terminal khác:
 
@@ -199,3 +212,7 @@ npx playwright test tests/e2e/support-chat.spec.ts --workers=1
 [Demo 10–15 phút](docs/demo-script.md) · [Release checklist](docs/release-checklist.md) · [Known limitations](docs/known-limitations.md).
 
 Private biometric data, uploads, local credentials và QA artifacts phải được giữ ngoài source distribution. Workspace hiện không có Git metadata; kiểm tra secret scan không thay thế kiểm tra lịch sử commit trước khi publish.
+
+## YOLO26n Train 4
+
+Active object detection uses six classes and the Train 4 checkpoint. Supplied evaluation metrics are mAP50 = 95.07% and mAP50-95 = 70.00%. See [integration, testing and rollback](docs/yolo-train4-integration.md).

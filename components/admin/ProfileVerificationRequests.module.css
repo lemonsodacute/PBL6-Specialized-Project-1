@@ -1,0 +1,16 @@
+.compact:global(.ui-card) { padding:16px 20px; border-radius:14px; }
+.summary { display:flex; align-items:center; gap:12px; min-width:0; }
+.icon { display:grid; place-items:center; width:36px; height:36px; flex-shrink:0; border-radius:10px; color:var(--primary); background:color-mix(in srgb,var(--primary) 8%,var(--surface)); }
+.copy { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; flex:1; min-width:0; }
+.compact .copy h2 { margin:0; font-size:14px; font-weight:600; line-height:1.5; }
+.copy p { margin:0; color:var(--text-secondary); font-size:12px; line-height:1.6; }
+.summary .reload { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:6px 10px; border-radius:8px; color:var(--text-secondary); font-size:12px; background:transparent; }
+.reload svg { flex-shrink:0; }
+.compact > :is(p,button) { margin-top:12px; margin-bottom:0; }
+@media (max-width:767px) {
+  .compact:global(.ui-card) { padding:14px 16px; }
+  .summary { flex-wrap:wrap; gap:10px; }
+  .copy { flex-basis:calc(100% - 46px); display:block; }
+  .copy p { margin-top:3px; }
+  .summary .reload { margin-left:46px; min-height:44px; padding-inline:0; }
+}

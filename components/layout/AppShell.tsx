@@ -31,6 +31,7 @@ export const teacherNavigation: NavItem[] = [
   { label: 'Lớp học', href: '/dashboard/classes' },
   { label: 'Lớp học trực tuyến', href: '/dashboard/live-classes' }, { label: 'Báo cáo', href: '/dashboard/reports' },
   { label: 'Hồ sơ giảng viên', href: '/teacher/profile' },
+  { label: 'Phúc khảo & giải trình', href: '/dashboard/reviews' },
 ];
 
 type ShellUser = AvatarUser & { email: string; role: string };
@@ -118,13 +119,15 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
     {open && !examFocus && <button type="button" className="sidebar-backdrop" aria-label="Đóng menu bên ngoài" tabIndex={-1} onClick={() => setOpen(false)} />}
     {!examFocus && <aside ref={sidebar} id="workspace-sidebar" className={`sidebar ${teacher ? teacherStyles.sidebar : ''} ${student ? 'student-sidebar' : ''} ${open ? 'open' : ''}`}
       role={open ? 'dialog' : undefined} aria-modal={open || undefined} aria-label="Menu điều hướng" tabIndex={-1}>
-      <button type="button" className="icon-button shell-close-button" aria-label="Đóng menu" onClick={() => setOpen(false)}><X size={20} aria-hidden="true" /></button>
-      <Link href={student ? '/student' : '/dashboard'} className="brand" aria-label="ProctoOwl — Trang chủ">ProctoOwl</Link>
-      <SidebarHint enabled={compact} label="Hiện thanh điều hướng">
-        <button type="button" className={`icon-button ${sidebarStyles.collapseToggle}`} disabled={!preferenceReady} aria-label={collapsed ? 'Hiện thanh điều hướng' : 'Thu gọn thanh điều hướng'} title={collapsed ? 'Hiện thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={toggleCollapsed}>
-          {collapsed ? <PanelLeftOpen size={21} aria-hidden="true" /> : <PanelLeftClose size={21} aria-hidden="true" />}
-        </button>
-      </SidebarHint>
+      <div className={sidebarStyles.sidebarHeader}>
+        <Link href={student ? '/student' : '/dashboard'} className="brand" aria-label="ProctoOwl — Trang chủ">ProctoOwl</Link>
+        <button type="button" className={`icon-button shell-close-button ${sidebarStyles.drawerClose}`} aria-label="Đóng menu" onClick={() => setOpen(false)}><X size={18} aria-hidden="true" /></button>
+        <SidebarHint enabled={compact} label="Hiện thanh điều hướng">
+          <button type="button" className={`icon-button ${sidebarStyles.collapseToggle}`} disabled={!preferenceReady} aria-label={collapsed ? 'Hiện thanh điều hướng' : 'Thu gọn thanh điều hướng'} title={collapsed ? 'Hiện thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={toggleCollapsed}>
+            {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
+          </button>
+        </SidebarHint>
+      </div>
       {student ? <SidebarHint enabled={compact} label={`${user.full_name} · Sinh viên`}><div className="student-profile" tabIndex={compact ? 0 : undefined} aria-label={compact ? `${user.full_name} · Sinh viên` : undefined}><ProfileAvatar user={user} className="student-avatar" decorative /><span><strong>{user.full_name}</strong><small>Sinh viên</small></span></div></SidebarHint>
         : <div className="role-label">{area}</div>}
       <nav aria-label={student ? 'Điều hướng sinh viên' : 'Điều hướng hệ thống'}>
@@ -134,6 +137,8 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
             {navLink('/student/exams', 'Làm kiểm tra', pathname.startsWith('/student/exams') || pathname.startsWith('/student/attempts'), false)}{navLink('/student/history', 'Lịch sử làm bài', undefined, false)}
           </SidebarNavGroup>
           {navLink('/student/grades', 'Điểm số / Kết quả')}
+          {navLink('/student/notebook', 'Sổ tay câu sai')}
+          {navLink('/student/reviews', 'Phúc khảo & giải trình')}
         </> : items.filter(item=>item.href!==settingsRoute(user.role)).map(item => 'disabled' in item && item.disabled
           ? <span key={item.label} className="sidebar-disabled" aria-disabled="true">{item.label}</span>
           : 'children' in item ? <SidebarNavGroup key={item.label} label={item.label} active={isAdminNavItemActive(item, pathname)} pathname={pathname} compact={compact}>

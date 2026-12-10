@@ -93,7 +93,7 @@
 @media (max-width: 767px) {
   .button { width: 48px; height: 48px; }
   .close { width: 42px; height: 42px; }
-  .floating { right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .floating { right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom) + var(--workspace-docked-action-height, 0px)); }
   :global(body:has(.student-app-shell [data-student-online-classes])) .floating { width: 56px; height: 56px; }
   .tooltip { display: none; }
 }

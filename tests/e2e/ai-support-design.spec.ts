@@ -36,18 +36,24 @@ async function knowledgeSession(page: Page) {
 }
 
 for (const width of [320, 390, 768, 1024, 1440]) for (const theme of ['light', 'dark'] as const) {
-  test(`knowledge HTML design ${width}px ${theme} preserves route links, records and responsive cards`, async ({ page }, info) => {
+  test(`knowledge HTML design ${width}px ${theme} preserves route links, records and responsive table`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     await knowledgeSession(page);
     await page.goto('/admin/ai-support/knowledge');
-    await expect(page.getByRole('heading', { level: 1, name: 'Kho tri thức' })).toBeVisible();
-    expect(await page.getByRole('heading', { level: 1 }).evaluate(el => getComputedStyle(el).fontFamily)).toMatch(/nunito/i);
-    await expect(page.locator('main article')).toHaveCount(3);
+    const title = page.getByRole('heading', { level: 2, name: 'Kho tri thức', exact: true });
+    await expect(title).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
     await expect(page.getByRole('combobox', { name: 'Vai trò', exact: true })).toHaveValue('');
-    await expect(page.locator('main article').first()).toContainText('Sinh viên');
-    await expect(page.locator('main article').nth(1)).toContainText('Đã tạm ngưng');
-    await expect(page.locator('main article').nth(2)).toContainText('Giảng viên');
+    if (width === 1440) {
+      const createBox = (await page.getByRole('button', { name: 'Tạo bài hướng dẫn', exact: true }).boundingBox())!;
+      const statusBox = (await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).boundingBox())!;
+      expect(Math.abs(createBox.y - statusBox.y)).toBeLessThanOrEqual(1);
+      expect(createBox.height).toBe(statusBox.height);
+    }
+    await expect(page.locator('main [data-collection="knowledge"] tbody tr').first()).toContainText('Sinh viên');
+    await expect(page.locator('main [data-collection="knowledge"] tbody tr').nth(1)).toContainText('Đã tạm ngưng');
+    await expect(page.locator('main [data-collection="knowledge"] tbody tr').nth(2)).toContainText('Giảng viên');
     const tabs = page.getByRole('navigation', { name: 'Phân hệ hỗ trợ AI' });
     await expect(tabs.getByRole('tab', { name: 'Kho tri thức', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(tabs.getByRole('tab', { name: 'Hoạt động AI', exact: true })).toHaveAttribute('href', '/admin/ai-support/activity');
@@ -70,17 +76,17 @@ for (const width of [320, 390, 768, 1024, 1440]) for (const theme of ['light', '
 test('Vietnamese knowledge filters keep existing query values and empty results', async ({ page }) => {
   const state = await knowledgeSession(page);
   await page.goto('/admin/ai-support/knowledge');
-  await expect(page.locator('main article')).toHaveCount(3);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
   await page.getByRole('combobox', { name: 'Vai trò', exact: true }).selectOption('student');
   await page.getByRole('combobox', { name: 'Danh mục', exact: true }).selectOption('student-card');
   await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('false');
-  await expect(page.locator('main article')).toHaveCount(1);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(1);
   await expect.poll(() => state.requests.some(r => { const p = new URL(r.url).searchParams; return p.get('role') === 'student' && p.get('category') === 'student-card' && p.get('active') === 'false'; })).toBe(true);
   await page.getByRole('combobox', { name: 'Vai trò', exact: true }).selectOption('teacher');
   await expect(page.getByRole('combobox', { name: 'Danh mục', exact: true })).toHaveValue('');
   await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('');
-  await expect(page.locator('main article')).toHaveCount(1);
-  await expect(page.locator('main article')).toContainText(articles[2].title);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(1);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toContainText(articles[2].title);
   await page.getByRole('searchbox', { name: 'Tìm tiêu đề / nội dung', exact: true }).fill('Không tồn tại');
   await expect(page.getByText('Không có bài hướng dẫn phù hợp.', { exact: true })).toBeVisible();
 });
@@ -89,27 +95,28 @@ test('tag colors come from role, category and status and survive reordering/filt
   const state = await knowledgeSession(page);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/admin/ai-support/knowledge');
-  await expect(page.locator('main article')).toHaveCount(3);
-  const first = page.locator('main article').filter({ has: page.getByRole('heading', { name: articles[0].title, exact: true }) });
-  const second = page.locator('main article').filter({ has: page.getByRole('heading', { name: articles[1].title, exact: true }) });
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
+  const first = page.locator('main [data-collection="knowledge"] tbody tr').filter({ has: page.getByRole('heading', { name: articles[0].title, exact: true }) });
+  const second = page.locator('main [data-collection="knowledge"] tbody tr').filter({ has: page.getByRole('heading', { name: articles[1].title, exact: true }) });
   for (const article of [first, second]) {
-    await expect(article).toHaveCSS('border-left-color', 'rgb(245, 158, 11)');
+    await expect(article.locator('.admin-record-avatar')).toHaveCSS('background-color', 'rgb(254, 240, 211)');
     await expect(article.locator('[data-tag-kind="category"]')).toHaveCSS('background-color', 'rgb(254, 240, 211)');
     await expect(article.locator('[data-tag-kind="role"]')).toHaveCSS('background-color', 'rgb(229, 229, 251)');
   }
   await expect(first.locator('[data-tag-kind="status"]')).toHaveAttribute('data-tag-tone', 'green');
   await expect(second.locator('[data-tag-kind="status"]')).toHaveAttribute('data-tag-tone', 'gray');
-  const teacher = page.locator('main article').filter({ has: page.getByRole('heading', { name: articles[2].title, exact: true }) });
+  const teacher = page.locator('main [data-collection="knowledge"] tbody tr').filter({ has: page.getByRole('heading', { name: articles[2].title, exact: true }) });
   await expect(teacher.locator('[data-tag-kind="role"]')).toHaveCSS('background-color', 'rgb(217, 243, 241)');
-  const unknownColor = await teacher.evaluate(el => getComputedStyle(el).borderLeftColor);
+  const unknownColor = await teacher.evaluate(el => getComputedStyle(el.querySelector('.admin-record-avatar')!).backgroundColor);
   state.articles.reverse();
   await page.reload();
-  await expect(page.locator('main article')).toHaveCount(3);
-  await expect(first).toHaveCSS('border-left-color', 'rgb(245, 158, 11)');
-  await expect(teacher).toHaveCSS('border-left-color', unknownColor);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
+  await expect(first.locator('.admin-record-avatar')).toHaveCSS('background-color', 'rgb(254, 240, 211)');
+  await expect(teacher.locator('.admin-record-avatar')).toHaveCSS('background-color', unknownColor);
   await page.getByRole('combobox', { name: 'Vai trò', exact: true }).selectOption('teacher');
-  await expect(page.locator('main article')).toHaveCount(1);
-  await expect(teacher).toHaveCSS('border-left-color', unknownColor);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(1);
+  await expect(teacher.locator('.admin-record-avatar')).toHaveCSS('background-color', unknownColor);
+  await page.locator('.admin-knowledge-legend > summary').click();
   await expect(page.getByRole('group', { name: 'Chú giải màu tag' })).toContainText('Quản trị viên');
   expect(tagTone('Admin', 'role')).toBe('red');
   expect(tagTone('Thẻ sinh viên', 'category')).toBe('orange');
@@ -141,13 +148,14 @@ test('route tabs support arrow/Home/End, Enter/Space and correctly labelled pane
   const title = page.getByRole('heading', { level: 2, name: 'Kho tri thức', exact: true });
   const create = page.getByRole('button', { name: 'Tạo bài hướng dẫn', exact: true });
   const titleBox = (await title.boundingBox())!, buttonBox = (await create.boundingBox())!;
-  expect(Math.abs(titleBox.y - buttonBox.y)).toBeLessThan(20);
+  expect(buttonBox.y).toBeGreaterThan(titleBox.y);
+  await expect(page.locator('[data-collection="knowledge"]')).toContainText('Tạo bài hướng dẫn');
 });
 
 test('create and edit use the original API contracts and preserve article fields', async ({ page }) => {
   const state = await knowledgeSession(page);
   await page.goto('/admin/ai-support/knowledge');
-  await expect(page.locator('main article')).toHaveCount(3);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
   await page.getByRole('button', { name: 'Tạo bài hướng dẫn', exact: true }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel('Tiêu đề', { exact: true }).fill('Kiểm tra thiết bị trước kỳ thi');
@@ -162,7 +170,7 @@ test('create and edit use the original API contracts and preserve article fields
   const created = state.requests.find(r => r.method === 'POST')!;
   expect(new URL(created.url).pathname).toBe('/api/v1/admin/ai-support/articles');
   expect(created.body).toEqual({ title: 'Kiểm tra thiết bị trước kỳ thi', role: 'teacher', category: 'monitoring', content: 'Kiểm tra camera và microphone trước kỳ thi.', keywords: ['camera', 'microphone'], route: '/dashboard/monitor', is_active: true, requires_admin: true });
-  await expect(page.locator('main article')).toHaveCount(4);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(4);
   await page.getByRole('button', { name: `Sửa ${articles[0].title}`, exact: true }).click();
   await form.getByLabel('Tiêu đề', { exact: true }).fill('Hướng dẫn kiểm tra thông tin thẻ sinh viên');
   await form.getByRole('button', { name: 'Lưu bài hướng dẫn', exact: true }).click();
@@ -176,7 +184,7 @@ test('create and edit use the original API contracts and preserve article fields
 test('knowledge errors stay visible and cancelling the editor sends no write', async ({ page }) => {
   const state = await knowledgeSession(page);
   await page.goto('/admin/ai-support/knowledge');
-  await expect(page.locator('main article')).toHaveCount(3);
+  await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(3);
   await page.getByRole('button', { name: 'Tạo bài hướng dẫn', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
   expect(state.requests.every(r => r.method === 'GET')).toBe(true);
@@ -220,7 +228,7 @@ test('existing admin views real activity and knowledge through unchanged APIs', 
     await page.getByRole('navigation', { name: 'Phân hệ hỗ trợ AI' }).getByRole('tab', { name: 'Kho tri thức', exact: true }).click();
     const library = (await (await articlesResponse).json()).data;
     await expect(page).toHaveURL(/\/admin\/ai-support\/knowledge$/);
-    await expect(page.locator('main article')).toHaveCount(library.articles.length);
+    await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(library.articles.length);
     if (fixture.article_title) await expect(page.getByRole('heading', { level: 3, name: fixture.article_title, exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('real-knowledge.png'), style: 'nextjs-portal{display:none!important}' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);

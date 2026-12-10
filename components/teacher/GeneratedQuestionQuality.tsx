@@ -3,7 +3,7 @@ import { qualityReasons, type DraftQualityCheck } from '@/lib/question-quality';
 import { difficultyLabels } from '@/lib/question-selection';
 
 export function GeneratedQuestionQuality({ check, selectedDifficulty }: { check?: DraftQualityCheck | null; selectedDifficulty?: string | null }) {
-  if (!check) return <p className="field-helper">Chưa kiểm tra tự động. Giảng viên cần review câu hỏi và đáp án.</p>;
+  if (!check) return <div className="document-quality-check"><Badge>Chưa kiểm tra tự động</Badge></div>;
   const reasons = check.flags.map(flag => qualityReasons[flag]);
   return <div className="document-quality-check" role="note" aria-label="Kiểm tra tự động">
     <Badge tone={check.status === 'pass' ? 'success' : 'warning'}>Kiểm tra tự động: {check.status === 'pass' ? 'Đạt' : 'Cần xem lại'}</Badge>

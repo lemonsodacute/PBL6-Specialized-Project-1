@@ -38,7 +38,7 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
   // Transition state only: validation, API calls, session and role-based redirects are unchanged.
   const [sliding, setSliding] = useState(false);
   const slideLocked = useRef(false);
-  const slideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slideTimer = useRef<number | null>(null);
   useEffect(() => () => { if (slideTimer.current) window.clearTimeout(slideTimer.current); }, []);
   useEffect(() => {
     if (!focusTarget || pending || sliding) return;

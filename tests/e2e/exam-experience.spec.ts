@@ -1,9 +1,10 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route, type WebSocketRoute } from '@playwright/test';
 import { uiSession } from './ui-fixtures';
 
 test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
 declare global {
   interface Window {
+    monitorTrackAudit: MediaStreamTrack[];
     examMediaAudit: { tracks: MediaStreamTrack[]; requests: MediaStreamConstraints[]; denied: string; wait: boolean; release: (() => void) | null;
       permissions: { camera: PermissionState; microphone: PermissionState }; permissionTargets: { camera: EventTarget; microphone: EventTarget } };
   }
@@ -129,8 +130,101 @@ async function stopped(page: Page) {
   await expect.poll(() => page.evaluate(() => window.examMediaAudit.tracks.every(track => track.readyState === 'ended'))).toBe(true);
 }
 
+test('class monitoring sends only cloned video and stopping it preserves student AI media', async ({ page }) => {
+  test.setTimeout(90_000);
+  await setup(page);
+  await page.route('**/api/v1/config/webrtc', route => respond(route, { data: { ice_servers: [] } }));
+  let signaling: WebSocketRoute | undefined;
+  const answers: unknown[] = [];
+  await page.routeWebSocket('**/api/v1/ws/call/**', socket => {
+    signaling = socket;
+    socket.onMessage(raw => { const message = JSON.parse(String(raw)); if (message.type === 'answer') answers.push(message); });
+  });
+  await page.addInitScript(() => {
+    window.monitorTrackAudit = [];
+    const addTrack = RTCPeerConnection.prototype.addTrack;
+    RTCPeerConnection.prototype.addTrack = function (track, ...streams) {
+      window.monitorTrackAudit.push(track);
+      return addTrack.call(this, track, ...streams);
+    };
+  });
+  await enter(page);
+  await expect.poll(() => Boolean(signaling)).toBe(true);
+  const offer = await page.evaluate(async () => {
+    const peer = new RTCPeerConnection({ iceServers: [] });
+    peer.addTransceiver('video', { direction: 'recvonly' });
+    const description = await peer.createOffer();
+    peer.close();
+    return description;
+  });
+  signaling!.send(JSON.stringify({ type: 'offer', payload: offer, purpose: 'monitor' }));
+  await expect.poll(() => answers.length).toBe(1);
+  expect(await page.evaluate(() => window.monitorTrackAudit.map(track => track.kind))).toEqual(['video']);
+  expect(await page.evaluate(() => window.monitorTrackAudit.every(track => track.readyState === 'live' && !window.examMediaAudit.tracks.includes(track)))).toBe(true);
+  await expect(page.locator('.student-call-banner')).toHaveCount(0);
+  signaling!.send(JSON.stringify({ type: 'call-end' }));
+  await expect.poll(() => page.evaluate(() => window.monitorTrackAudit.every(track => track.readyState === 'ended'))).toBe(true);
+  expect(await page.evaluate(() => window.examMediaAudit.tracks.filter(track => track.readyState === 'live').map(track => track.kind).sort())).toEqual(['audio', 'video']);
+});
+
+test('AI lock acknowledgement stops camera and teacher reopening returns student to saved attempt', async ({ page }) => {
+  const state = await setup(page);
+  let lock = false;
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route, { data: { enabled: true, frame_interval_ms: 200 } }));
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/frame', route => {
+    if (lock && route.request().method() !== 'OPTIONS') state.status = 'terminated';
+    return respond(route, { data: { processed: true, ...(lock ? { attempt_status: 'terminated' } : {}) } });
+  });
+  await page.route('**/api/v1/attempts/attempt-ux/result', route => respond(route, { data: {
+    id: attemptId, exam_id: examId, exam_title: 'Bài thi kiểm tra trải nghiệm', status: 'terminated',
+    score: null, max_score: 2, questions: [], show_answers: false,
+    attempt_lock: { locked_by_policy: true, threshold: 3, warning_count: 3 },
+  } }));
+  await enter(page);
+  lock = true;
+  await expect(page).toHaveURL(new RegExp(`${resultPath}$`));
+  await expect(page.getByRole('heading', { name: 'Bài thi đang tạm khóa để giám thị kiểm tra' })).toBeVisible();
+  await expect(page.getByText('Điểm tổng', { exact: true })).toHaveCount(0);
+  await stopped(page);
+  state.status = 'in_progress'; lock = false;
+  await expect(page).toHaveURL(new RegExp(`${attemptPath}$`), { timeout: 10_000 });
+  await expect(page.getByRole('dialog', { name: 'Cài đặt thiết bị trước khi thi' })).toBeVisible();
+});
+
 // Synthetic live MediaStreamTracks and mocked HTTP responses test the production exam hook.
 // These regressions do not establish physical-webcam/model accuracy.
+test('neutral gaze calibration status is visible in production and recovers without blocking the exam', async ({ page }, testInfo) => {
+  await setup(page);
+  let status = 'COLLECTING';
+  const progress = () => ({ status, valid_frames: status === 'READY' ? 15 : 0, required_frames: 15 });
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route, {
+    data: { enabled: true, frame_interval_ms: 200, gaze_calibration_enabled: false, gaze_calibration: progress() },
+  }));
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/frame', route => respond(route, {
+    data: { processed: true, gaze_calibration: progress() },
+  }));
+  await enter(page);
+  const banner = page.getByRole('status', { name: 'Hiệu chuẩn hướng nhìn' });
+  await expect(banner).toContainText('Đang hiệu chuẩn hướng nhìn');
+  await expect(page.getByRole('region', { name: 'Developer gaze calibration' })).toHaveCount(0);
+  status = 'NEEDS_NEUTRAL';
+  await expect(banner).toContainText('Không thể hiệu chuẩn');
+  await expect(page.getByRole('button', { name: 'Nộp bài', exact: true })).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(banner).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('calibration-mobile.png'), fullPage: true });
+  status = 'READY';
+  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  status = 'UNAVAILABLE';
+  await expect(banner).toContainText('tạm thời gián đoạn');
+  status = 'READY';
+  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.reload();
+  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  await page.screenshot({ path: testInfo.outputPath('calibration-desktop.png'), fullPage: true });
+});
+
 test('repeated AI incident reopens warning with count, but acknowledgements survive reload', async ({ page }) => {
   test.setTimeout(90000);
   await setup(page, false);
@@ -187,12 +281,39 @@ test('phone detection and exact gaze/head directions coexist in the Student warn
     ['gaze-up', 'gaze_away', 'Nhìn lên trên'],
     ['gaze-down', 'gaze_away', 'Nhìn xuống dưới'],
     ['head-right', 'head_turned', 'Quay đầu sang phải'],
+    ['repeated-gaze', 'gaze_repeated', 'Nhìn lệch lặp lại cùng hướng: 4.2 giây, 3 lượt trong 30 giây. Hướng nổi bật: liếc mắt sang trái.'],
   ]) {
     direction = { ...direction, id: `synthetic-${id}`, event_type, direction_label };
     await expect(dialog).toContainText(direction_label);
     await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
     await expect(dialog).toHaveCount(0);
   }
+});
+
+test('different recorded gaze directions remain visible and acknowledged history stays silent', async ({ page }) => {
+  await setup(page, false);
+  const now = new Date().toISOString();
+  let records = [
+    { id: 'new-right', event_type: 'gaze_away', occurred_at: now, occurrence_count: 1, direction_label: 'Liếc mắt sang phải' },
+    { id: 'older-left', event_type: 'gaze_away', occurred_at: now, occurrence_count: 1, direction_label: 'Liếc mắt sang trái' },
+    { id: 'book', event_type: 'object_book', occurred_at: now, occurrence_count: 1, direction_label: '' },
+    { id: 'head-up', event_type: 'head_turned', occurred_at: now, occurrence_count: 1, direction_label: 'Ngẩng đầu lên' },
+  ];
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/warnings', route => respond(route, { data: records }));
+  await page.goto(attemptPath);
+  const dialog = page.getByRole('dialog', { name: 'Cảnh báo giám sát' });
+  for (const text of ['Liếc mắt sang phải', 'Liếc mắt sang trái', 'Phát hiện sách', 'Ngẩng đầu lên']) {
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+  }
+  await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Câu hỏi 1' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  records = [{ ...records[0], id: 'new-down', direction_label: 'Nhìn xuống dưới' }, ...records];
+  await expect(dialog).toContainText('Nhìn xuống dưới');
+  await expect(dialog).not.toContainText('Ngẩng đầu lên');
+  await expect(dialog).not.toContainText('Liếc mắt sang trái');
 });
 
 test('Student warnings: browser violations appear immediately and report delivery failures honestly', async ({ page }) => {
@@ -208,15 +329,17 @@ test('Student warnings: browser violations appear immediately and report deliver
   await page.goto(attemptPath);
   await expect(page.getByRole('heading', { name: 'Câu hỏi 1' })).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('copy')));
-  const warning = page.getByRole('alert', { name: 'Cảnh báo trong bài thi' });
+  const warning = page.getByRole('dialog', { name: 'Cảnh báo giám sát' });
   await expect(warning).toContainText('Sao chép');
   await expect(warning).toContainText('Đang gửi cảnh báo');
   release();
   await expect(warning).toContainText('Đã ghi nhận để giáo viên xem xét.');
+  await warning.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await page.route('**/attempts/attempt-ux/violations', route => respond(route, { error: { message: 'offline' } }, 503));
   await page.evaluate(() => document.dispatchEvent(new Event('paste')));
   await expect(warning).toContainText('Dán nội dung');
   await expect(warning).toContainText('Chưa gửi được cảnh báo tới máy chủ');
+  await warning.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await page.getByRole('radio').first().check();
   await expect.poll(() => state.answers.length).toBe(1);
   await page.getByRole('button', { name: 'Câu tiếp theo' }).click();
@@ -234,18 +357,18 @@ test('Student warnings: AI alerts persist, dismiss without reopening, recover an
     return respond(route, failed ? { error: { message: 'unavailable' } } : { data: items }, failed ? 503 : 200);
   });
   await page.goto(attemptPath);
-  const alerts = page.getByRole('alert', { name: 'Cảnh báo trong bài thi' });
+  const alerts = page.getByRole('dialog', { name: 'Cảnh báo giám sát' });
   await expect(alerts).toContainText('Phát hiện điện thoại');
-  await expect(alerts).toContainText('Không thấy khuôn mặt');
+  await expect(alerts).toContainText('Không phát hiện khuôn mặt');
   await expect(alerts).toContainText('Vui lòng cất điện thoại');
   await page.screenshot({ path: 'artifacts/student-warnings/desktop.png', fullPage: true });
-  await page.getByRole('button', { name: 'Đóng cảnh báo Phát hiện điện thoại', exact: true }).click();
+  await alerts.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   const previous = reads;
   await expect.poll(() => reads).toBeGreaterThan(previous);
-  await expect(alerts).not.toContainText('Phát hiện điện thoại');
+  await expect(alerts).toHaveCount(0);
   items = [{ ...warning, occurrence_count: 2 }];
   await expect(alerts).toContainText('Phát hiện điện thoại');
-  await expect(alerts).not.toContainText('Không thấy khuôn mặt');
+  await expect(alerts).not.toContainText('Không phát hiện khuôn mặt');
   failed = true;
   await expect(page.getByRole('status').filter({ hasText: 'Chưa cập nhật được cảnh báo' })).toBeVisible();
   failed = false;

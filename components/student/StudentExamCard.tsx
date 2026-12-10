@@ -50,6 +50,7 @@ export function StudentExamCard({
 
   const attempt = state.attempt;
   const finalScore = attempt ? getStudentFinalScore(attempt) : null;
+  const compact = playful && state.group === 'completed';
   const soft = playful && (
     state.status === 'open' || state.status === 'upcoming'
   );
@@ -71,12 +72,90 @@ export function StudentExamCard({
     <StatusBadge status={state.status} label={state.label} />
   );
 
+  const metadata = (
+    <div className="student-exam-meta">
+      {soft && state.status === 'upcoming' && statusBadge}
+
+      <span>
+        {playful && <Clock size={16} aria-hidden="true" />}
+        {!soft && 'Thời lượng làm bài: '}
+        {exam.duration_minutes} phút
+      </span>
+
+      {exam.questions_count !== undefined && (
+        <span>
+          {playful && <CircleHelp size={16} aria-hidden="true" />}
+          {exam.questions_count} câu
+        </span>
+      )}
+
+      {exam.require_camera && (
+        <Badge>
+          {playful && <Camera size={16} aria-hidden="true" />}
+          Camera
+        </Badge>
+      )}
+
+      {exam.require_mic && (
+        <Badge>
+          {playful && <Mic size={16} aria-hidden="true" />}
+          Microphone
+        </Badge>
+      )}
+    </div>
+  );
+
+  const schedule = playful ? (
+    <dl className={styles.schedule}>
+      <div>
+        <dt>Thời gian mở</dt>
+        <dd>
+          <time dateTime={exam.start_time}>{formatCalendarDateTime(exam.start_time)}</time>
+        </dd>
+      </div>
+      <div>
+        <dt>Hạn làm bài</dt>
+        <dd>
+          <time dateTime={exam.end_time}>{formatCalendarDateTime(exam.end_time)}</time>
+        </dd>
+      </div>
+    </dl>
+  ) : (
+    <p className="student-exam-note">
+      Thời gian mở: {formatCalendarDateTime(exam.start_time)}
+      <br />
+      Hạn làm bài: {formatCalendarDateTime(exam.end_time)}
+    </p>
+  );
+
+  const score = state.action === 'result' && attempt && (
+    <p className="student-exam-score">
+      {finalScore === null ? 'Đang chờ chấm' : (
+        <>Điểm: <strong>{finalScore} / {attempt.max_score ?? '—'}</strong></>
+      )}
+    </p>
+  );
+
+  const attemptNotes = (
+    <>
+      <p className="student-exam-note">
+        Bài thi cho phép tối đa{' '}
+        <strong>{allowedAttempts} lần làm</strong>.
+        {' '}Đã dùng {attemptsUsed}/{allowedAttempts} lượt.
+        {state.canRetry && ` Còn ${remainingAttempts} lượt làm bài.`}
+      </p>
+      {state.action === 'result' && !state.canRetry && (
+        <p className="student-exam-note">{retryUnavailableReason}</p>
+      )}
+    </>
+  );
+
   return (
     <Card
       borderRole="exams"
       className={`student-exam-card ${playful ? styles.card : ''} ${
         soft ? styles.softCard : ''
-      }`}
+      } ${compact ? styles.completedCard : ''}`}
       data-exam-status={state.status}
       data-chat-avoid
     >
@@ -102,100 +181,29 @@ export function StudentExamCard({
         </div>
       </div>
 
-      <div className="student-exam-meta">
-        {soft && state.status === 'upcoming' && statusBadge}
-
-        <span>
-          {playful && <Clock size={16} aria-hidden="true" />}
-          {!soft && 'Thời lượng làm bài: '}
-          {exam.duration_minutes} phút
-        </span>
-
-        {exam.questions_count !== undefined && (
-          <span>
-            {playful && <CircleHelp size={16} aria-hidden="true" />}
-            {exam.questions_count} câu
-          </span>
-        )}
-
-        {exam.require_camera && (
-          <Badge>
-            {playful && <Camera size={16} aria-hidden="true" />}
-            Camera
-          </Badge>
-        )}
-
-        {exam.require_mic && (
-          <Badge>
-            {playful && <Mic size={16} aria-hidden="true" />}
-            Microphone
-          </Badge>
-        )}
-      </div>
-
-      {(!soft || state.status !== 'upcoming') && statusBadge}
-
-      {playful ? (
-        <dl className={styles.schedule}>
-          <div>
-            <dt>Thời gian mở</dt>
-            <dd>
-              <time dateTime={exam.start_time}>
-                {formatCalendarDateTime(exam.start_time)}
-              </time>
-            </dd>
-          </div>
-          <div>
-            <dt>Hạn làm bài</dt>
-            <dd>
-              <time dateTime={exam.end_time}>
-                {formatCalendarDateTime(exam.end_time)}
-              </time>
-            </dd>
-          </div>
-        </dl>
+      {compact ? (
+        <div className={styles.completedSummary}>{statusBadge}{score}</div>
       ) : (
-        <p className="student-exam-note">
-          Thời gian mở: {formatCalendarDateTime(exam.start_time)}
-          <br />
-          Hạn làm bài: {formatCalendarDateTime(exam.end_time)}
-        </p>
-      )}
-
-      {state.status === 'in_progress' && (
-        <p className="student-exam-note">
-          Còn lại khoảng{' '}
-          {attempt?.server_deadline_at
-            ? `${Math.floor(
-                Math.max(
-                  0,
-                  (Date.parse(attempt.server_deadline_at) - Date.now()) / 60000
-                )
-              )} phút`
-            : '—'}
-        </p>
-      )}
-
-      {state.action === 'result' && attempt && (
-        <p className="student-exam-score">
-          {finalScore === null ? (
-            'Đang chờ chấm'
-          ) : (
-            <>
-              Điểm: <strong>{finalScore} / {attempt.max_score ?? '—'}</strong>
-            </>
+        <>
+          {metadata}
+          {(!soft || state.status !== 'upcoming') && statusBadge}
+          {schedule}
+          {state.status === 'in_progress' && (
+            <p className="student-exam-note">
+              Còn lại khoảng{' '}
+              {attempt?.server_deadline_at
+                ? `${Math.floor(
+                    Math.max(
+                      0,
+                      (Date.parse(attempt.server_deadline_at) - Date.now()) / 60000
+                    )
+                  )} phút`
+                : '—'}
+            </p>
           )}
-        </p>
-      )}
-
-      <p className="student-exam-note">
-        Bài thi cho phép tối đa{' '}
-        <strong>{allowedAttempts} lần làm</strong>.
-        {' '}Đã dùng {attemptsUsed}/{allowedAttempts} lượt.
-        {state.canRetry && ` Còn ${remainingAttempts} lượt làm bài.`}
-      </p>
-      {state.action === 'result' && !state.canRetry && (
-        <p className="student-exam-note">{retryUnavailableReason}</p>
+          {score}
+          {attemptNotes}
+        </>
       )}
 
       <div className="student-exam-actions">
@@ -226,6 +234,17 @@ export function StudentExamCard({
           </Button>
         )}
       </div>
+
+      {compact && (
+        <details className={styles.completedDetails}>
+          <summary>Chi tiết đề thi</summary>
+          <div className={styles.completedDetailsBody}>
+            {metadata}
+            {schedule}
+            {attemptNotes}
+          </div>
+        </details>
+      )}
 
       <Modal
         open={retryConfirmationOpen && state.canRetry}

@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from unittest import TestCase
 from sqlalchemy import select
-from app.models.entities import (AttemptStatus, AuditLog, Exam, ExamAttempt, ExamStatus)
+from app.models.entities import (AttemptStatus, AuditLog, Exam, ExamAttempt, ExamStatus, SystemSettings, UserSettings)
 from tests import test_teacher_results as fixtures
 
 
@@ -12,6 +12,10 @@ class TeacherApprovedExamDeletionTests(TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.db = self.fixture.db
+        SystemSettings.__table__.create(self.db.get_bind())
+        UserSettings.__table__.create(self.db.get_bind())
+        self.db.add(SystemSettings(id=1, support_text='QA support'))
+        self.db.commit()
         self.client = self.fixture.client
         self.f = self.fixture
         self.url = f'/api/v1/exams/{self.f.exam.id}'

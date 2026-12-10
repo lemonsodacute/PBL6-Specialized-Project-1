@@ -23,7 +23,12 @@ for(const role of ['student','teacher','admin']) for(const theme of ['light','da
       expect(new Set(colors).size).toBe(4);
       await expect(page.locator('.sidebar')).toHaveCSS('background-color','rgb(11, 24, 31)');
       if(role==='student'){
-        if(width===1440)await expect(page.locator('.student-nav-group')).toHaveCSS('color','rgb(181, 203, 208)');
+        if(width===1440){
+          await expect(page.locator('.student-nav-group')).toHaveCSS('color','rgb(181, 203, 208)');
+          const today=page.locator('.calendar-day.today');
+          await expect(today).toHaveCSS('background-color','rgb(28, 52, 59)');
+          await expect(today.locator('[data-marker="ongoing"]')).toBeVisible();
+        }
         const hero=page.getByRole('region',{name:'Kỳ thi ưu tiên'});
         await expect(hero).toBeVisible();
         await expect(hero.getByRole('complementary',{name:'Chuẩn bị trước giờ thi'})).toHaveCSS('background-color','rgb(33, 61, 68)');

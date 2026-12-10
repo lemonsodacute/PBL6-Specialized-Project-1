@@ -184,62 +184,49 @@ html[data-theme='dark'] {
   --student-background: var(--background);
 }
 
-/* Workspace control sizing, taken from the rendered Student shell. Paint stays role-specific. */
+/* Shared workspace control sizes. */
 :root {
-  --shell-topbar-height: 80px;
-  --shell-topbar-padding-block: 12px;
-  --shell-topbar-padding-inline: 32px;
-  --shell-topbar-gap: 16px;
-  --shell-role-height: 40px;
-  --shell-role-padding-block: 8px;
-  --shell-role-padding-inline: 16px;
-  --shell-role-gap: 9px;
-  --shell-role-font-size: 14px;
-  --shell-action-gap: 14px;
-  --shell-control-size: 48px;
-  --shell-control-icon-size: 20px;
-  --shell-profile-min-height: 52px;
-  /* Student's two text lines, 2px text gap, 10px padding and 4px border. */
-  --shell-profile-height: calc(var(--shell-name-font-size) * 1.6 + var(--shell-meta-font-size) * 1.6 + 2px + 10px + 4px);
-  --shell-profile-padding: 5px 14px 5px 6px;
-  --shell-profile-gap: 10px;
-  --shell-avatar-size: 38px;
-  --shell-avatar-font-size: 14px;
-  --shell-name-font-size: 14px;
-  --shell-meta-font-size: 12px;
-  --shell-unread-size: 22px;
-  --shell-unread-font-size: 11px;
-  --shell-unread-offset: -7px;
-  --shell-nav-item-height: 44px;
-  --shell-nav-padding-block: 11px;
-  --shell-nav-padding-inline: 14px;
-  --shell-nav-item-gap: 12px;
-  --shell-nav-gap: 4px;
-  --shell-nav-font-size: 14px;
-  --shell-nav-icon-size: 20px;
-  --shell-nav-group-gap: 8px;
-  --shell-collapsed-item-height: 48px;
-  --shell-collapsed-icon-size: 22px;
-}
-@media (max-width: 1199px) {
-  :root { --shell-topbar-padding-inline: 24px; --shell-topbar-gap: 12px; }
+  --shell-topbar-height: 58px;
+  --shell-topbar-padding-block: 5px;
+  --shell-topbar-padding-inline: 16px;
+  --shell-topbar-gap: 10px;
+  --shell-role-height: 36px;
+  --shell-role-padding-block: 4px;
+  --shell-role-padding-inline: 12px;
+  --shell-role-gap: 7px;
+  --shell-role-font-size: 13px;
+  --shell-action-gap: 8px;
+  --shell-control-size: 44px;
+  --shell-control-icon-size: 18px;
+  --shell-profile-padding: 3px 9px 3px 4px;
+  --shell-profile-gap: 7px;
+  --shell-avatar-size: 32px;
+  --shell-avatar-font-size: 12px;
+  --shell-name-font-size: 13px;
+  --shell-meta-font-size: 11px;
+  --shell-unread-size: 18px;
+  --shell-unread-font-size: 10px;
+  --shell-unread-offset: -4px;
+  --shell-nav-item-height: 40px;
+  --shell-nav-padding-block: 5px;
+  --shell-nav-padding-inline: 8px;
+  --shell-nav-item-gap: 8px;
+  --shell-nav-gap: 3px;
+  --shell-nav-font-size: 13px;
+  --shell-nav-icon-size: 18px;
+  --shell-collapsed-item-height: 44px;
+  --shell-collapsed-icon-size: 20px;
 }
 @media (max-width: 639px) {
   :root {
-    --shell-topbar-height: 76px;
-    --shell-topbar-padding-inline: 12px;
+    --shell-topbar-height: 56px;
+    --shell-topbar-padding-inline: 8px;
     --shell-topbar-gap: 8px;
     --shell-role-padding-inline: 10px;
-    --shell-role-gap: 7px;
     --shell-role-font-size: 12px;
-    --shell-action-gap: 10px;
-    --shell-control-size: 44px;
-    --shell-profile-min-height: 44px;
-    --shell-profile-height: 44px;
-    --shell-profile-padding: 4px 8px 4px 4px;
+    --shell-profile-padding: 3px 5px 3px 4px;
     --shell-profile-gap: 4px;
-    --shell-avatar-size: 32px;
-    --shell-avatar-font-size: 12px;
+    --shell-avatar-size: 30px;
   }
 }
 
@@ -247,7 +234,7 @@ html[data-theme='dark'] {
 :root {
   --workspace-nav-radius: 32px;
   --workspace-nav-inset: 16px;
-  --workspace-topbar-radius: 28px;
+  --workspace-topbar-radius: 18px;
   --workspace-topbar-gutter: 24px;
   --workspace-topbar-bg: #fff9f0;
   --workspace-topbar-divider: #e7dcca;

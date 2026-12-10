@@ -11,6 +11,7 @@ import { MeetingRoom } from '@/components/live-class/MeetingRoom';
 import { ClassroomSessionCard } from '@/components/live-class/ClassroomSessionCard';
 import { StudentPageHeader } from '@/components/student/StudentPageHeader';
 import { ClassRecordingsSection } from '@/components/live-class/ClassRecordingsSection';
+import { ClassroomChatArchive } from '@/components/live-class/ClassroomChatArchive';
 import { classroomDate, classroomDuration, classroomListPath, createClassroomTransport, type AttendanceRow, type ClassroomSession, type ClassroomTransport, type ClassroomDevices, type ConnectionState } from '@/lib/classroom';
 import { classroomError, ClassroomError, traceClassroom, type ClassroomErrorCode } from '@/lib/classroom-errors';
 import { friendlyError } from '@/lib/uiErrors';
@@ -301,7 +302,7 @@ function LiveClassRoom({ id }: { id: string }) {
       {phase === 'waiting' && <ClassroomSessionCard session={session} waiting classHref={classHref} returnLabel={returnLabel} onLeave={() => leave()} />}
       {inRoom && engine && <MeetingRoom id={id} session={session} engine={engine} manager={manager} connection={connection} busy={busy} error={setError} onSession={setSession} onMedia={media} onLeave={() => leave()} onEnd={() => setConfirmEnd(true)} attendance={<AttendanceTable rows={attendance} error={attendanceError} compact />} onAttendance={() => setPanel('attendance')} />}
     </>}
-    {finished && <ClassRecordingsSection id={id} manager={Boolean(manager)} />}
+    {finished && <><ClassroomChatArchive id={id}/><ClassRecordingsSection id={id} manager={Boolean(manager)} /></>}
     <ConfirmDialog open={confirmEnd} title="Kết thúc buổi học?" description="Tất cả người tham gia sẽ rời khỏi phòng." confirmLabel="Kết thúc buổi học" busy={busy} error={error} onCancel={()=>setConfirmEnd(false)} onConfirm={()=>void end()}/>
   </div>;
 }

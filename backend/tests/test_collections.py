@@ -11,8 +11,8 @@ class CollectionQueryTests(TestCase):
     def setUp(self):
         self.fixture=fixtures.TeacherResultsTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.db=self.fixture.db;self.client=self.fixture.client
-        from app.models.entities import StudentCardPreview, SupportConversation
-        for model in (UserSettings,SupportConversation,Notification,LiveClass,StudentCardPreview): model.__table__.create(self.db.get_bind())
+        from app.models.entities import ClassRecording, StudentCardPreview, SupportConversation
+        for model in (UserSettings,SupportConversation,Notification,LiveClass,ClassRecording,StudentCardPreview): model.__table__.create(self.db.get_bind())
         self.students=[]
         for index in range(45):
             student=User(id=uuid4(),full_name=f'Nguyễn Thiên Đức {index:02}',email=f'collection-{index}@example.test',

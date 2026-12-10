@@ -15,7 +15,7 @@ export function ProctoringProvider({ children }: { children: ReactNode }) {
       state: connected => setState(value => ({ ...value, connected })),
       change: message => {
         setState(value => ({ ...value, revision: value.revision + 1, change: message }));
-        if (['proctor_event_created', 'proctor_event_reviewed', 'ready', 'resync'].includes(message.type))
+        if (message.data?.notification_changed || ['proctor_event_created', 'proctor_event_reviewed', 'ready', 'resync'].includes(message.type))
           window.dispatchEvent(new Event('proctor-notifications-updated'));
       },
     });

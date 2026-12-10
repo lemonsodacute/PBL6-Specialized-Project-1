@@ -2,6 +2,8 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -16,6 +18,7 @@ from app.main import app
 from app.models.entities import DetectionEvent, Notification, ProctorEventReceipt, ProctorModelHealth, SupportConversation, UserSettings
 from app.proctoring.adapters import AdapterRuntime
 from app.proctoring.local_policy import local_models
+from app.proctoring.baseline_store import load_baseline, freeze_baseline
 from proctor_worker import main as worker
 from proctor_worker.protocol import Detection, Gaze, Objects
 from tests import test_teacher_results as fixtures
@@ -42,6 +45,7 @@ class LiveProctorPipelineTests(TestCase):
         self.enterContext(patch.object(settings, 'PROCTOR_MODELS', local_models()))
         self.enterContext(patch.object(settings, 'PROCTOR_GAZE_CALIBRATION', False))
         self.enterContext(patch.object(settings, 'ENVIRONMENT', 'test'))
+        self.enterContext(patch.object(settings, 'PROCTOR_EVIDENCE_ROOT', Path(self.enterContext(TemporaryDirectory()))))
         self.runtime = AdapterRuntime()
         self.enterContext(patch('app.api.v1.proctor_alerts.runtime', self.runtime))
         self.base = f'/api/v1/proctoring/sessions/{self.fixture.progress.id}'
@@ -62,6 +66,140 @@ class LiveProctorPipelineTests(TestCase):
     def capabilities(self):
         return self.client.get(self.base + '/input-capabilities', headers=self.headers)
 
+    def test_repeated_short_iris_glances_reach_db_student_teacher_and_keep_yolo(self):
+        self.install_worker(phone=True,face=True,eye_features=True)
+        self.iris_source=True; self.book=True
+        self.start()
+        for ms in range(0,3200,200): self.frame(ms)
+        baseline=self.runtime.gaze_baseline(self.fixture.progress.id)
+        ms=3200
+        with self.client.websocket_connect('/api/v1/proctoring/ws') as socket:
+            socket.send_json({'type':'auth','token':create_access_token(str(self.fixture.teacher.id),'teacher')})
+            self.assertEqual(socket.receive_json()['type'],'ready')
+            for _ in range(3):
+                self.eye_h=-.6
+                for _ in range(8):
+                    self.assertEqual(self.frame(ms).status_code,200); ms+=200
+                self.eye_h=0
+                for _ in range(6):
+                    self.assertEqual(self.frame(ms).status_code,200); ms+=200
+            socket.send_text('ping'); messages=[]
+            while True:
+                message=socket.receive_json()
+                if message['type']=='ping': break
+                messages.append(message)
+        rows=list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({r.event_type for r in rows},{'object_phone','object_book','gaze_repeated'})
+        pattern=next(r for r in rows if r.event_type=='gaze_repeated')
+        self.assertEqual(pattern.severity.value,'medium')
+        self.assertEqual(pattern.metadata_json['gaze_window']['glance_count'],3)
+        self.assertEqual(pattern.metadata_json['gaze_window']['reason'],'repeated_direction')
+        self.assertIn('liếc mắt sang trái',pattern.message)
+        samples = pattern.evidence_json['snapshots']
+        self.assertGreaterEqual(len(samples), 3)
+        self.assertTrue(all(sample['directions'] for sample in samples))
+        self.assertTrue(all(datetime.fromisoformat(sample['timestamp']) < pattern.occurred_at.replace(tzinfo=timezone.utc) for sample in samples))
+        self.assertTrue(any(m.get('data',{}).get('id')==str(pattern.id) for m in messages))
+        warnings=self.client.get(self.base+'/warnings',headers=self.headers).json()['data']
+        self.assertEqual(next(w for w in warnings if w['event_type']=='gaze_repeated')['direction_label'],pattern.message)
+        feed=self.client.get(f'/api/v1/proctoring/exams/{self.fixture.exam.id}/events',
+                             headers=self.fixture.headers(self.fixture.teacher)).json()['data']
+        self.assertEqual(next(e for e in feed if e['id']==str(pattern.id))['severity'],'medium')
+        for _ in range(55): self.frame(ms); ms+=200
+        self.db.refresh(pattern)
+        self.assertEqual(pattern.occurrence_count,1)
+        self.assertEqual(len(list(self.db.scalars(select(DetectionEvent)))),3)
+        self.assertEqual(self.runtime.gaze_baseline(self.fixture.progress.id),baseline)
+
+    def test_frozen_baseline_survives_timeout_input_stop_and_new_runtime(self):
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.iris_source = True
+        self.start()
+        for ms in range(0,3200,200):
+            response=self.frame(ms)
+            self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['data']['gaze_calibration']['status'],'READY')
+        snapshot=load_baseline(self.db,self.fixture.progress.id)
+        self.assertIsNotNone(snapshot)
+        self.mode='gaze_timeout'
+        self.assertEqual(self.frame(3400).json()['data']['gaze_calibration']['status'],'UNAVAILABLE')
+        self.mode='ok'; self.eye_h=-.7
+        for ms in range(3600,6600,200): self.frame(ms)
+        self.assertEqual(load_baseline(self.db,self.fixture.progress.id),snapshot)
+        self.assertEqual(self.runtime.calibration_progress(self.fixture.progress.id)['status'],'READY')
+        self.assertEqual(self.client.delete(self.base+'/input',headers=self.headers).status_code,200)
+        self.runtime=AdapterRuntime()
+        self.enterContext(patch('app.api.v1.proctor_alerts.runtime',self.runtime))
+        self.assertEqual(self.capabilities().json()['data']['gaze_calibration']['status'],'READY')
+        self.eye_h=.7
+        for ms in range(6800,9800,200): self.frame(ms)
+        labels=[row.metadata_json.get('label') for row in self.db.scalars(select(DetectionEvent)).all()]
+        self.assertIn('LIEC_SANG_TRAI',labels)
+        self.assertIn('LIEC_SANG_PHAI',labels)
+        self.assertEqual(load_baseline(self.db,self.fixture.progress.id),snapshot)
+        self.assertEqual(self.runtime.gaze_baseline(self.fixture.progress.id),snapshot)
+        # Stored numerical coordinates do not leak from the generic session endpoint.
+        body=self.client.get(self.base,headers=self.headers).json()
+        self.assertNotIn('values_json',str(body))
+        self.assertNotIn('gaze_baseline',str(body))
+
+    def test_ai_frame_saves_all_evidence_before_threshold_lock_and_acknowledges_student(self):
+        self.fixture.exam.violation_auto_lock_threshold = 1; self.db.commit()
+        self.install_worker(phone=True, face=True, eye_features=True); self.book=True
+        self.start()
+        locked = False
+        for ms in range(0, 2400, 200):
+            response = self.frame(ms)
+            self.assertEqual(response.status_code, 200, response.text)
+            if response.json()['data'].get('attempt_status') == 'terminated':
+                locked = True; break
+        self.assertTrue(locked)
+        rows = list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({row.event_type for row in rows}, {'object_phone', 'object_book'})
+        for row in rows:
+            self.assertTrue(row.evidence_json['snapshots'])
+            self.assertTrue(row.evidence_json['snapshots'][0]['bounding_boxes'])
+            image = self.client.get(f'/api/v1/proctoring/events/{row.id}/evidence', headers=self.fixture.headers(self.fixture.teacher))
+            self.assertEqual(image.status_code, 200)
+        self.assertEqual(self.frame(2600).status_code, 409)
+
+    def test_failed_event_commit_removes_new_evidence_files(self):
+        self.install_worker(phone=True, face=True, eye_features=True); self.start()
+        for ms in range(0, 800, 200): self.frame(ms)
+        with self.assertLogs('app.api', level='ERROR'), patch.object(self.db, 'commit', side_effect=RuntimeError('Synthetic commit failure')):
+            with self.assertRaises(RuntimeError): self.frame(800)
+        self.assertEqual(list(settings.PROCTOR_EVIDENCE_ROOT.glob('*.jpg')), [])
+        self.assertEqual(list(self.db.scalars(select(DetectionEvent))), [])
+
+    def test_baseline_first_write_wins_and_is_scoped_to_attempt(self):
+        from app.proctoring.local_worker import LocalWorkerAdapter
+        self.install_worker(phone=False,face=True,eye_features=True)
+        self.start()
+        for ms in range(0,3200,200): self.frame(ms)
+        snapshot=load_baseline(self.db,self.fixture.progress.id)
+        changed={**snapshot,'values':{**snapshot['values'],'yaw':15.}}
+        freeze_baseline(self.db,self.fixture.progress.id,changed)
+        self.db.commit()
+        self.assertEqual(load_baseline(self.db,self.fixture.progress.id),snapshot)
+        self.assertIsNone(load_baseline(self.db,self.fixture.submitted.id))
+        adapter=LocalWorkerAdapter('gaze')
+        adapter.restore_baseline(snapshot)
+        self.assertEqual(adapter.baseline_snapshot(),snapshot)
+
+    def test_production_calibration_timeout_and_recovery_emit_only_public_status(self):
+        self.install_worker(phone=True,face=True,eye_features=True)
+        self.iris_source = True
+        self.start(); self.eye_h=.7
+        for ms in range(0,16200,200): response=self.frame(ms)
+        data=response.json()['data']
+        self.assertEqual(data['gaze_calibration']['status'],'NEEDS_NEUTRAL')
+        self.assertEqual(set(data),{'processed','gaze_calibration'})
+        self.eye_h=0
+        for ms in range(16200,19800,200): response=self.frame(ms)
+        self.assertEqual(response.json()['data']['gaze_calibration']['status'],'READY')
+        rows=list(self.db.scalars(select(DetectionEvent)).all())
+        self.assertEqual([row.event_type for row in rows],['object_phone'])
+
     def start(self):
         self.assertEqual(self.client.post(self.base, headers=self.headers).status_code, 200)
 
@@ -81,18 +219,30 @@ class LiveProctorPipelineTests(TestCase):
         self.requests = []
         self.phone, self.face = phone, face
         self.eye_features, self.eye_h, self.eye_v = eye_features, 0.0, 0.0
+        self.iris_source = False
         self.phone_confidence = .81
+        self.book = False
+        self.yaw = self.pitch = self.roll = 0.0
+        self.tracking_valid = True
+        self.blink = False
         owner = self
 
         class Detector:
             async def detect(self, data):
-                return Objects(status='OK', detections=[Detection(class_id=2, class_name='cell phone',
-                    confidence=owner.phone_confidence, bbox=(.1, .2, .8, .9))] if owner.phone else [])
+                detections = [Detection(class_id=2, class_name='cell phone',
+                    confidence=owner.phone_confidence, bbox=(.1, .2, .8, .9))] if owner.phone else []
+                if owner.book:
+                    detections.append(Detection(class_id=1, class_name='book', confidence=.8, bbox=(.1,.2,.8,.9)))
+                return Objects(status='OK', detections=detections)
 
         def gaze(_tracker, _data):
             measurements = {'yaw': 0 if owner.eye_features else -30, 'pitch': 0, 'roll': 0, 'gaze_ratio': .5}
             if owner.eye_features:
-                measurements.update(eye_h=owner.eye_h, eye_v=owner.eye_v, blink=False)
+                measurements.update(eye_h=owner.eye_h, eye_v=owner.eye_v, blink=owner.blink,
+                    yaw=owner.yaw, pitch=owner.pitch, roll=owner.roll, tracking_valid=owner.tracking_valid)
+                if owner.iris_source:
+                    measurements.update(measurement_source='iris_pnp', iris_left_x=owner.eye_h+.02,
+                        iris_right_x=owner.eye_h-.02, iris_left_y=owner.eye_v-.01, iris_right_y=owner.eye_v+.01)
             return Gaze(status='OK', face_detected=owner.face,
                 raw_status='BINH_THUONG' if owner.eye_features else 'QUAY_SANG_TRAI' if owner.face else 'KHONG_THAY_MAT',
                 **(measurements if owner.face else {}))
@@ -108,6 +258,8 @@ class LiveProctorPipelineTests(TestCase):
 
         async def transport(request):
             self.requests.append(request)
+            if self.mode == 'gaze_timeout' and request.url.params['module'] == 'gaze':
+                raise httpx.ReadTimeout('Synthetic gaze timeout', request=request)
             if self.mode == 'timeout':
                 raise httpx.ReadTimeout('Test-only failure', request=request)
             if self.mode == 'unavailable':
@@ -129,7 +281,9 @@ class LiveProctorPipelineTests(TestCase):
     def test_capabilities_enable_both_profiles_without_direction_calibration(self):
         response = self.capabilities()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['data'], {'enabled': True, 'frame_interval_ms': 200, 'gaze_calibration_enabled': False})
+        self.assertEqual(response.json()['data'], {'enabled': True, 'frame_interval_ms': 200,
+            'gaze_calibration_enabled': False, 'gaze_calibration': {
+                'status': 'COLLECTING', 'valid_frames': 0, 'required_frames': 15}})
         for flag in ('PROCTOR_MODEL_ENABLED',):
             with patch.object(settings, flag, False):
                 data = self.capabilities().json()['data']
@@ -145,7 +299,9 @@ class LiveProctorPipelineTests(TestCase):
             for tick in range(0, 2401, 100):
                 response = self.frame(tick)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()['data'], {'processed': True})
+                self.assertTrue(response.json()['data']['processed'])
+                self.assertEqual(set(response.json()['data']['gaze_calibration']),
+                                 {'status', 'valid_frames', 'required_frames'})
                 if tick < 600:
                     self.assertEqual(len(self.db.scalars(select(DetectionEvent)).all()), 0)
                 elif tick < 2000:
@@ -194,9 +350,14 @@ class LiveProctorPipelineTests(TestCase):
         self.eye_v = .8
         for tick in range(7100, 10300, 100):
             self.assertEqual(self.frame(tick).status_code, 200)
-        self.assertEqual(self.db.get(DetectionEvent, event.id).occurrence_count, 2)
+        self.assertEqual(self.db.get(DetectionEvent, event.id).occurrence_count, 1)
+        self.assertEqual(self.db.get(DetectionEvent, event.id).message, 'Liếc mắt sang trái')
+        rows = list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({row.message for row in rows}, {'Liếc mắt sang trái', 'Nhìn lên trên'})
+        self.assertEqual(len(rows), 2)
         warnings = self.client.get(self.base + '/warnings', headers=self.headers).json()['data']
-        self.assertEqual(len(warnings), 1)
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual({w['direction_label'] for w in warnings}, {'Liếc mắt sang trái', 'Nhìn lên trên'})
         self.assertEqual((warnings[0]['event_type'], warnings[0]['type_occurrence_count']), ('gaze_away', 2))
         feed = self.client.get(f'/api/v1/proctoring/exams/{self.fixture.exam.id}/events',
                                headers=self.fixture.headers(self.fixture.teacher)).json()['data']
@@ -371,7 +532,7 @@ class LiveProctorPipelineTests(TestCase):
         self.assertEqual(response.json()['error']['code'], 'CAMERA_SESSION_REQUIRED')
         self.assertFalse(self.requests)
         self.start()
-        self.assertEqual(self.frame().json()['data'], {'processed': True})
+        self.assertTrue(self.frame().json()['data']['processed'])
         self.assertEqual(self.client.post(self.base + '/frame', files={'frame': ('camera.jpg', self.image, 'image/jpeg')}).status_code, 401)
         self.assertEqual(self.client.post(self.base + '/frame', headers=self.fixture.headers(), files={'frame': ('camera.jpg', self.image, 'image/jpeg')}).status_code, 403)
 
@@ -383,7 +544,8 @@ class LiveProctorPipelineTests(TestCase):
                 self.mode = mode
                 response = self.frame()
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()['data'], {'processed': False})
+                self.assertFalse(response.json()['data']['processed'])
+                self.assertEqual(response.json()['data']['gaze_calibration']['status'], 'UNAVAILABLE')
                 self.assertFalse(self.db.scalars(select(DetectionEvent)).all())
                 self.assertFalse(self.runtime.sessions)
         self.mode = 'ok'
@@ -402,8 +564,11 @@ class LiveProctorPipelineTests(TestCase):
             self.assertFalse(self.db.scalars(select(DetectionEvent)).all())
         self.frame(4000)
         self.assertEqual([row.event_type for row in self.db.scalars(select(DetectionEvent))], ['face_not_detected'])
-        self.face = True
-        for tick in range(4500, 8001, 500):
+        self.face = self.eye_features = True
+        for tick in range(4500, 8001, 200):
+            self.frame(tick)
+        self.yaw = -30
+        for tick in range(8200, 12201, 200):
             self.frame(tick)
         self.assertEqual({row.event_type: row.severity.value for row in self.db.scalars(select(DetectionEvent))},
                          {'face_not_detected': 'low', 'head_turned': 'high'})
@@ -427,3 +592,78 @@ class LiveProctorPipelineTests(TestCase):
         traces = {entry['trace'] for entry in entries if entry.get('trace')}
         self.assertEqual(len(traces), 1)
         self.assertTrue(all(request.headers.get('X-Proctor-Trace') in traces for request in self.requests[-2:]))
+
+    def test_phone_and_book_never_invent_gaze_during_neutral_or_invalid_pose(self):
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.book = True
+        self.start()
+        for tick in range(0, 4200, 200):
+            self.assertTrue(self.frame(tick).json()['data']['processed'])
+        self.pitch, self.tracking_valid = 45, False  # Simulated partial-face occlusion.
+        for tick in range(4200, 8000, 200):
+            self.assertTrue(self.frame(tick).json()['data']['processed'])
+        rows = list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({row.event_type for row in rows}, {'object_phone', 'object_book'})
+        self.assertTrue(all(row.occurrence_count == 1 for row in rows))
+        warnings = self.client.get(self.base + '/warnings', headers=self.headers).json()['data']
+        self.assertEqual({w['event_type'] for w in warnings}, {'object_phone', 'object_book'})
+
+    def test_phone_alone_and_neutral_eyes_produce_only_phone(self):
+        self.assert_neutral_object_only(phone=True)
+
+    def test_book_alone_and_neutral_eyes_produce_only_book(self):
+        self.assert_neutral_object_only(phone=False)
+
+    def assert_neutral_object_only(self, *, phone):
+        self.install_worker(phone=phone, face=True, eye_features=True)
+        self.book = not phone
+        self.start()
+        for tick in range(0, 6400, 200):
+            self.assertTrue(self.frame(tick).json()['data']['processed'])
+        expected = 'object_phone' if phone else 'object_book'
+        self.assertEqual(list(self.db.scalars(select(DetectionEvent.event_type))), [expected])
+        warnings = self.client.get(self.base + '/warnings', headers=self.headers).json()['data']
+        self.assertEqual([w['event_type'] for w in warnings], [expected])
+
+    def test_downward_eyes_then_true_head_up_keep_separate_exact_directions(self):
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.start()
+        for tick in range(0, 3200, 200): self.frame(tick)
+        self.eye_v, self.pitch = -.4, 6  # Eye/head compensation must not cancel downward eyes.
+        for tick in range(3200, 7400, 200): self.frame(tick)
+        self.eye_v, self.pitch = 0, 22
+        for tick in range(7400, 11600, 200): self.frame(tick)
+        rows = list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({row.message for row in rows}, {'Nhìn xuống dưới', 'Ngẩng đầu lên'})
+        for row in rows:
+            self.assertGreaterEqual(row.duration_ms, 2000)
+            self.assertEqual(row.occurrence_count, 1)
+        feed = self.client.get(f'/api/v1/proctoring/exams/{self.fixture.exam.id}/events',
+                              headers=self.fixture.headers(self.fixture.teacher)).json()['data']
+        self.assertEqual({r['message'] for r in feed}, {row.message for row in rows})
+
+    def test_consecutive_left_right_directions_persist_and_reach_both_apis(self):
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.start()
+        for tick in range(0, 3200, 200): self.frame(tick)
+        self.eye_h = -.65
+        for tick in range(3200, 7400, 200): self.frame(tick)
+        self.eye_h = .65
+        for tick in range(7400, 11600, 200): self.frame(tick)
+        warnings = self.client.get(self.base + '/warnings', headers=self.headers).json()['data']
+        self.assertEqual({w['direction_label'] for w in warnings}, {'Liếc mắt sang trái', 'Liếc mắt sang phải'})
+        self.assertTrue(all(w['type_occurrence_count'] == 2 and w['occurrence_count'] == 1 for w in warnings))
+        feed = self.client.get(f'/api/v1/proctoring/exams/{self.fixture.exam.id}/events',
+                              headers=self.fixture.headers(self.fixture.teacher)).json()['data']
+        self.assertEqual({r['message'] for r in feed}, {w['direction_label'] for w in warnings})
+
+    def test_gaze_timeout_keeps_phone_and_book_transport_and_persistence(self):
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.book = True
+        self.mode = 'gaze_timeout'
+        self.start()
+        for tick in range(0, 1500, 300):
+            self.assertTrue(self.frame(tick).json()['data']['processed'])
+        self.assertEqual(set(self.db.scalars(select(DetectionEvent.event_type))), {'object_phone', 'object_book'})
+        self.assertEqual(self.db.get(ProctorModelHealth, 'local_yolo').status, 'ACTIVE')
+        self.assertEqual(self.db.get(ProctorModelHealth, 'local_gaze').status, 'DEGRADED')

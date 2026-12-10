@@ -12,6 +12,7 @@ import { friendlyError } from '@/lib/uiErrors';
 import { readCollection, useCollectionState } from '@/lib/collections';
 import { CollectionToolbar, CollectionPagination, EmptySearchState, commonSorts } from '@/components/collections/CollectionToolbar';
 import styles from './Exams.module.css';
+import { AdminExamList } from '@/components/admin/AdminExamList';
 
 const statusLabels: Record<string, string> = { draft: 'Bản nháp', published: 'Đã xuất bản', ongoing: 'Đang diễn ra', closed: 'Đã đóng' };
 const formatDate = (value: string) => new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
@@ -86,15 +87,17 @@ export default function ExamsPage() {
         : friendlyError(cause, 'Không thể thực hiện thao tác. Vui lòng thử lại.'));
     } finally { working.current = false; setActionSaving(false); }
   }
-  return <div className={`workspace-page ${styles.page}`}>
-    {error && <Card role="alert"><p>{error}</p><Button variant="warning" onClick={() => void load()}>Thử lại</Button></Card>}
-    <Card><CollectionToolbar mascot actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại danh sách</Button><Button onClick={() => { setEditingId(undefined); setInitialSelection(undefined); setOpen(true); }}>+ Tạo đề thi</Button></>} state={collection} placeholder="Tìm đề thi..." sorts={[...commonSorts,{value:'start_time',label:'Thời gian bắt đầu'}]} filters={[
+  const toolbar = <CollectionToolbar mascot inlineActions={user?.role==='admin'} primaryFilterCount={user?.role==='admin'?2:undefined} actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại danh sách</Button><Button onClick={() => { setEditingId(undefined); setInitialSelection(undefined); setOpen(true); }}>+ Tạo đề thi</Button></>} state={collection} placeholder="Tìm đề thi..." sorts={[...commonSorts,{value:'start_time',label:'Thời gian bắt đầu'}]} filters={[
       {key:'status',label:'Trạng thái',options:Object.entries(statusLabels).map(([value,label])=>({value,label}))},
       {key:'class_id',label:'Lớp được giao',source:'classes',options:[]},
       ...(user?.role==='admin'?[{key:'teacher_id',label:'Giảng viên',source:'teachers' as const,options:[]}]:[]),
       {key:'require_camera',label:'Camera',options:[{value:'true',label:'Yêu cầu'},{value:'false',label:'Không yêu cầu'}]},
       {key:'require_mic',label:'Microphone',options:[{value:'true',label:'Yêu cầu'},{value:'false',label:'Không yêu cầu'}]},
-    ]}/></Card>
+    ]}/>;
+  return <div className={`workspace-page ${styles.page} ${user?.role === 'admin' ? 'admin-management-page' : ''}`}>
+    {error && <Card role="alert"><p>{error}</p><Button variant="warning" onClick={() => void load()}>Thử lại</Button></Card>}
+    {user?.role === 'admin' ? <AdminExamList state={collection} items={items} total={total} loading={loading} error={error} toolbar={toolbar} attempts={attemptStates} actorId={user.id} onAction={(exam, selected) => void action(exam, selected)} /> : <>
+    <Card>{toolbar}</Card>
     <h1 className={styles.srOnlyTitle}>Đề thi</h1>
     <div className={styles.listHeading}><h2>Danh sách đề thi</h2>{!loading && !error && <p>{items.length} / {total ?? items.length} đề thi</p>}</div>
     {loading ? <LoadingSkeleton rows={5} /> : !error && (items.length ? <div className={styles.examList}>{items.map(item => <Card key={item.id} role="article" aria-labelledby={`exam-title-${item.id}`} borderRole="exams" className={styles.examCard}>
@@ -125,6 +128,7 @@ export default function ExamsPage() {
       </dl>
     </Card>)}</div> : <Card borderRole="exams"><EmptySearchState state={collection}/></Card>)}
     {!error && <CollectionPagination state={collection} total={total} count={items.length} loading={loading}/>}
+    </>}
     <ConfirmDialog open={!!confirm}
       title={confirm?.action === 'request_delete' ? 'Yêu cầu Admin xóa đề?' : confirm?.action === 'approve_delete' ? 'Phê duyệt xóa đề đã có bài làm?'
         : confirm?.action === 'reject_delete' ? 'Từ chối yêu cầu xóa?' : confirm?.action === 'cancel_delete' ? 'Hủy yêu cầu xóa?'

@@ -7,6 +7,8 @@ from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Enum as S
 from sqlalchemy.dialects.postgresql import INET, JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
+from app.models.learning import NotebookNote, PracticeSession, RecordingSummary, ReviewRequest
+from app.models.classroom_chat import ClassroomChatMessage
 
 class UserRole(str, Enum): admin = 'admin'; teacher = 'teacher'; student = 'student'
 class ExamStatus(str, Enum): draft = 'draft'; published = 'published'; ongoing = 'ongoing'; closed = 'closed'
@@ -280,6 +282,14 @@ class ProctoringSession(Base):
     __tablename__ = 'proctoring_sessions'
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=text('gen_random_uuid()')); attempt_id: Mapped[UUID] = mapped_column(ForeignKey('exam_attempts.id', ondelete='CASCADE'), nullable=False, unique=True); camera_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('FALSE')); mic_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('FALSE')); full_recording_url: Mapped[str | None] = mapped_column(Text); started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); overall_risk_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2)); reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey('users.id')); reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); review_notes: Mapped[str | None] = mapped_column(Text); deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now()); updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
+class ProctorGazeBaseline(Base):
+    """Server-only, immutable numerical baseline; never serialized as session data."""
+    __tablename__ = 'proctor_gaze_baselines'
+    attempt_id: Mapped[UUID] = mapped_column(ForeignKey('exam_attempts.id', ondelete='CASCADE'), primary_key=True)
+    values_json: Mapped[Any] = mapped_column(JSONB().with_variant(JSON(), 'sqlite'), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class DetectionEvent(Base):
     """Existing detector history, extended with model-independent triage/review."""
     __tablename__ = 'detection_events'
@@ -305,7 +315,7 @@ class DetectionEvent(Base):
     confidence_score: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
     severity: Mapped[SeverityLevel] = mapped_column(enum_type(SeverityLevel, 'severity_level'), nullable=False, server_default='low')
     message: Mapped[str] = mapped_column(String(500), nullable=False, server_default='')
-    snapshot_url: Mapped[str | None] = mapped_column(Text)  # Read-only legacy evidence. New ingestion is metadata-only.
+    snapshot_url: Mapped[str | None] = mapped_column(Text)  # Legacy URL; new private camera samples are server-owned evidence_json IDs.
     metadata_json: Mapped[Any | None] = mapped_column(JSONB().with_variant(JSON(), 'sqlite'))
     evidence_json: Mapped[Any | None] = mapped_column(JSONB().with_variant(JSON(), 'sqlite'))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -377,7 +387,13 @@ class ProfileVerificationRequest(Base):
 
 
 class Notification(Base):
-    __tablename__ = 'notifications'; __table_args__ = (Index('idx_notifications_recipient_read_created', 'recipient_user_id', 'is_read', 'created_at'),)
+    __tablename__ = 'notifications'
+    __table_args__ = (
+        Index('idx_notifications_recipient_read_created', 'recipient_user_id', 'is_read', 'created_at'),
+        Index('uq_notifications_proctor_group', 'recipient_user_id', 'related_exam_id', 'related_student_id',
+              unique=True, postgresql_where=text('proctor_updated_at IS NOT NULL'),
+              sqlite_where=text('proctor_updated_at IS NOT NULL')),
+    )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=text('gen_random_uuid()'))
     recipient_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     related_student_id: Mapped[UUID | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
@@ -388,6 +404,8 @@ class Notification(Base):
     related_attempt_id: Mapped[UUID | None] = mapped_column(ForeignKey('exam_attempts.id', ondelete='SET NULL'))
     related_proctor_event_id: Mapped[UUID | None] = mapped_column(ForeignKey('detection_events.id', ondelete='SET NULL'))
     proctor_event_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
+    proctor_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    proctor_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     severity: Mapped[str | None] = mapped_column(String(20))
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('FALSE'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

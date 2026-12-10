@@ -3,8 +3,9 @@ import logging
 import json
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import and_, select, text
 from sqlalchemy import func, case
 from app.schemas.collections import CollectionParams
@@ -16,13 +17,13 @@ from app.api.deps import roles
 from app.api.responses import ok
 from app.core.database import get_db
 from app.core.config import get_settings
-from app.models.entities import Class, ClassAttendance, ClassEnrollment, LiveClass, LiveClassStatus, User, UserRole
+from app.models.entities import Class, ClassAttendance, ClassEnrollment, ClassroomChatMessage, LiveClass, LiveClassStatus, User, UserRole
 from app.schemas.live_classes import ClassroomConnection, LiveClassCreate, ClassroomPolicyPatch, ClassroomAction, ClassroomHand, ClassroomMessage
 from app.services.classroom_controls import state, project
 from app.services.notifications import create_notification
 from app.services.classroom_attendance import close_interval, connected, disconnected, utc
 from app.services.classroom_provider import ClassroomProvider, get_classroom_provider, room_name
-from app.services import class_recordings
+from app.services import class_recordings, classroom_chat
 
 router = APIRouter()
 member = roles(UserRole.admin, UserRole.teacher, UserRole.student)
@@ -439,8 +440,7 @@ async def raise_hand(live_class_id: UUID, payload: ClassroomHand, db: Session = 
     return ok({'raised_at': own['hand']})
 
 
-@router.post('/{live_class_id}/chat')
-async def send_chat(live_class_id: UUID, payload: ClassroomMessage, db: Session = Depends(get_db), user: User = Depends(member), provider: ClassroomProvider = Depends(get_classroom_provider)):
+async def _chat_write_access(db, live_class_id, user, provider):
     item = await asyncio.to_thread(_get_live_class, db, live_class_id, lock=True)
     host = _managed(db, item, user)
     _access(db, item, user, live=True)
@@ -449,11 +449,87 @@ async def send_chat(live_class_id: UUID, payload: ClassroomMessage, db: Session 
         fail(409, 'CHAT_DISABLED', 'Giảng viên đã tắt trò chuyện.')
     if not await provider.participant(room_name(item.id), str(user.id)):
         fail(409, 'PARTICIPANT_NOT_CONNECTED', 'Bạn cần kết nối phòng học trước.')
+    return item
+
+
+def _chat_read_access(db, live_class_id, user):
+    item = _get_live_class(db, live_class_id)
+    _access(db, item, user)
+    host = _managed(db, item, user)
+    if item.status == LiveClassStatus.ongoing:
+        _entry(item, user, host)
+    elif not host and state(item)['members'].get(str(user.id), {}).get('admission') in ('removed', 'rejected'):
+        fail(403, 'CLASSROOM_CHAT_FORBIDDEN', 'Bạn không còn quyền truy cập trò chuyện của buổi học này.')
+    return item
+
+
+async def _broadcast_chat(provider, item, message):
+    # Saving succeeds even during a transient data-channel outage. Clients also
+    # reconcile from SQL, and client_id makes an HTTP retry idempotent.
+    try:
+        await provider.send(room_name(item.id), 'classroom-chat', message)
+    except HTTPException:
+        logger.warning('Classroom chat saved; realtime delivery deferred')
+
+
+@router.get('/{live_class_id}/chat')
+def chat_history(live_class_id: UUID, response: Response, before: int | None = Query(None, ge=1), after: int | None = Query(None, ge=0),
+                 limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db), user: User = Depends(member)):
+    _chat_read_access(db, live_class_id, user)
+    if before is not None and after is not None:
+        fail(422, 'INVALID_CHAT_CURSOR', 'Chỉ chọn một hướng đọc tin nhắn.')
+    query = select(ClassroomChatMessage).where(ClassroomChatMessage.live_class_id == live_class_id)
+    if before is not None:
+        query = query.where(ClassroomChatMessage.sequence < before)
+    if after is not None:
+        query = query.where(ClassroomChatMessage.sequence > after).order_by(ClassroomChatMessage.sequence)
+    else:
+        query = query.order_by(ClassroomChatMessage.sequence.desc())
+    rows = list(db.scalars(query.limit(limit + 1)))
+    more = len(rows) > limit
+    rows = rows[:limit]
+    if after is None:
+        rows.reverse()
+    response.headers['Cache-Control'] = 'no-store'
+    return ok({'items': [classroom_chat.serialize(row) for row in rows], 'has_more': more})
+
+
+@router.post('/{live_class_id}/chat')
+async def send_chat(live_class_id: UUID, payload: ClassroomMessage, db: Session = Depends(get_db), user: User = Depends(member), provider: ClassroomProvider = Depends(get_classroom_provider)):
+    item = await _chat_write_access(db, live_class_id, user, provider)
     if not payload.text.strip():
         fail(422, 'EMPTY_MESSAGE', 'Nhập nội dung tin nhắn.')
-    message = {'id': str(uuid4()), 'sender': str(user.id), 'name': user.full_name, 'text': payload.text.strip(), 'time': int(datetime.now(timezone.utc).timestamp() * 1000)}
-    await provider.send(room_name(item.id), 'classroom-chat', message)
+    row = await asyncio.to_thread(classroom_chat.save, db, item, user, payload.text, payload.client_id)
+    message = classroom_chat.serialize(row)
+    await _broadcast_chat(provider, item, message)
     return ok(message)
+
+
+@router.post('/{live_class_id}/chat/files')
+async def send_chat_file(live_class_id: UUID, file: UploadFile = File(...), text: str = Form('', max_length=1000), client_id: UUID | None = Form(None),
+                         db: Session = Depends(get_db), user: User = Depends(member), provider: ClassroomProvider = Depends(get_classroom_provider)):
+    try:
+        item = await _chat_write_access(db, live_class_id, user, provider)
+        row = classroom_chat.previous(db, item.id, user.id, client_id)
+        if row is None:
+            data = await file.read(classroom_chat.MAX_FILE_BYTES + 1)
+            row = await asyncio.to_thread(classroom_chat.save, db, item, user, text, client_id, filename=file.filename, data=data)
+        message = classroom_chat.serialize(row)
+        await _broadcast_chat(provider, item, message)
+        return ok(message)
+    finally:
+        await file.close()
+
+
+@router.get('/{live_class_id}/chat/{message_id}/file')
+def download_chat_file(live_class_id: UUID, message_id: UUID, db: Session = Depends(get_db), user: User = Depends(member)):
+    _chat_read_access(db, live_class_id, user)
+    row = db.scalar(select(ClassroomChatMessage).where(ClassroomChatMessage.id == message_id, ClassroomChatMessage.live_class_id == live_class_id))
+    if not row or not row.file_name:
+        fail(404, 'NOT_FOUND', 'Không tìm thấy tài liệu trong buổi học.')
+    return Response(content=row.file_data, media_type=row.file_type,
+                    headers={'Content-Disposition': "attachment; filename*=UTF-8''" + quote(row.file_name, safe=''),
+                             'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox'})
 
 
 @router.get('/{live_class_id}/attendance')

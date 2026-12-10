@@ -3,19 +3,23 @@ import { api, apiFetch, getSessionToken, setSessionToken } from './api';
 export type ProctorSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 export type ProctorStatus = 'NEW' | 'REVIEWED' | 'DISMISSED' | 'CONFIRMED';
 export type ProctorStudent = { id: string; full_name: string; student_code: string | null };
+export type ProctorSnapshot = { id: string; timestamp: string; width: number; height: number;
+  bounding_boxes: number[][]; directions: string[]; expires_at: string };
 export type ProctorEvent = {
   id: string; exam_id: string; attempt_id: string; student_id: string; student: ProctorStudent;
   source: string; provider: string; event_type: string; severity: ProctorSeverity;
   confidence: number | null; max_confidence: number | null; occurred_at: string; received_at: string;
   first_seen: string; last_seen: string; duration_ms: number; occurrence_count: number; type_occurrence_count?: number;
   message: string; metadata: Record<string, unknown> | null;
-  evidence: { kind: 'metadata'; timestamp?: string; bounding_boxes?: number[][] } | null;
+  evidence: { kind: 'metadata'; timestamp?: string; bounding_boxes?: number[][]; snapshots?: ProctorSnapshot[] } | null;
   has_snapshot?: boolean;
   status: ProctorStatus; is_simulated: boolean; reviewed_at: string | null; reviewed_by: string | null;
   review_note: string | null; review_version: number;
 };
 export type ReviewHistory = { id: string; action: string; at: string; actor: string | null; actor_id: string | null; status: ProctorStatus | null; note: string | null };
-export type ProctorDetail = ProctorEvent & { exam: { id: string; title: string }; history: ReviewHistory[] };
+export type AttemptLock = { threshold: number | null; warning_count: number; status: string; locked_by_policy: boolean;
+  can_reopen: boolean; remaining_seconds_at_lock: number; reason: string | null };
+export type ProctorDetail = ProctorEvent & { exam: { id: string; title: string }; history: ReviewHistory[]; attempt_lock?: AttemptLock };
 export type ProctorSummary = { total: number; new: number; reviewed: number; dismissed: number; confirmed: number; high_priority: number; total_students: number; taking: number; submitted: number };
 export type ProctorExam = { id: string; title: string; status: string; start_time: string; end_time: string };
 export type ProctorFeed = { data: ProctorEvent[]; meta: { total: number; page: number; limit: number; summary: ProctorSummary; exam: ProctorExam; event_types?: string[] } };
@@ -23,17 +27,20 @@ export type ProctorHealth = { modules: { provider: string; label: string; source
 export type ProctorAttemptSummary = { id: string; student: ProctorStudent; attempt_number: number; status: string; started_at: string | null; submitted_at: string | null; total: number; highest_severity: ProctorSeverity | null; new: number; reviewed: number; confirmed: number; dismissed: number };
 export type ProctorReport = { exam_id: string; exam_title: string; is_simulated: boolean; summary: ProctorSummary; types: { event_type: string; count: number }[]; students_requiring_review: (ProctorStudent & { count: number })[];
   exam: ProctorExam & { duration_minutes: number; teacher_name: string | null; classes: { id: string; name: string }[] }; attempts: ProctorAttemptSummary[]; pagination: { total: number; page: number; limit: number }; participating_students: number; total_attempts: number; students_with_alerts: number };
-export type StudentTimeline = { attempt_id: string; exam_id: string; student: ProctorStudent; status: string; started_at: string | null; submitted_at: string | null; recording_url: string | null; total_events: number; truncated: boolean;
+export type StudentTimeline = { attempt_id: string; attempt_number?: number; exam_id: string; student: ProctorStudent; status: string; started_at: string | null; submitted_at: string | null; recording_url: string | null; total_events: number; truncated: boolean;
+  attempts?: Pick<ProctorAttemptSummary, 'id' | 'attempt_number' | 'status' | 'started_at' | 'submitted_at'>[];
   summary?: { total: number; new: number; reviewed: number; confirmed: number; dismissed: number; highest_severity: ProctorSeverity | null };
   entries: { id: string; kind: 'started' | 'submitted' | 'event' | 'review'; at: string; label?: string; event?: ProctorEvent; event_id?: string; status?: ProctorStatus; actor?: string | null; note?: string | null }[] };
 export type EventFilters = { q?: string; status?: string; priority?: boolean; event_type?: string; attempt_id?: string; simulated?: boolean; page?: number; limit?: number; order?: string };
-export type ProctorChange = { type: string; data?: { id?: string; exam_id?: string; attempt_id?: string; is_simulated?: boolean; provider?: string } };
+export type ProctorChange = { type: string; data?: { id?: string; exam_id?: string; attempt_id?: string; is_simulated?: boolean; provider?: string; notification_changed?: boolean } };
 
 export const severityLabels: Record<ProctorSeverity, string> = { info: 'Thông tin', low: 'Thấp', medium: 'Trung bình', high: 'Cao', critical: 'Nghiêm trọng' };
 export const statusLabels: Record<ProctorStatus, string> = { NEW: 'Chưa xem', REVIEWED: 'Đã xem', DISMISSED: 'Đã bỏ qua', CONFIRMED: 'Đã xác nhận' };
-export const eventLabels: Record<string, string> = { person_in_background: 'Có thêm người trong khung hình', object_prohibited: 'Vật dụng cần xem xét', object_book: 'Phát hiện sách', multiple_faces: 'Nhiều khuôn mặt', face_not_detected: 'Không thấy khuôn mặt', gaze_away: 'Nhìn ra ngoài', head_turned: 'Quay đầu', person_left_frame: 'Rời khung hình', object_phone: 'Phát hiện điện thoại',
+export const eventLabels: Record<string, string> = { gaze_repeated: 'Nhìn lệch lặp lại trong 30 giây', person_in_background: 'Có thêm người trong khung hình', object_prohibited: 'Vật dụng cần xem xét', object_book: 'Phát hiện sách', multiple_faces: 'Nhiều khuôn mặt', face_not_detected: 'Không phát hiện khuôn mặt', gaze_away: 'Nhìn ra ngoài', head_turned: 'Quay đầu', person_left_frame: 'Rời khung hình', object_phone: 'Phát hiện điện thoại',
   object_headphone: 'Phát hiện tai nghe', tab_switched: 'Chuyển thẻ trình duyệt', audio_voice_detected: 'Âm thanh cần xem xét', browser_signal: 'Tín hiệu trình duyệt', window_blur: 'Cửa sổ mất tiêu điểm', copy: 'Sao chép', paste: 'Dán nội dung', fullscreen_exit: 'Thoát toàn màn hình', network_offline: 'Mất kết nối mạng', network_online: 'Kết nối mạng trở lại' };
-export const eventLabel = (event: ProctorEvent) => eventLabels[event.event_type] ?? event.message ?? event.event_type;
+export const eventLabel = (event: ProctorEvent) =>
+  event.provider === 'local_gaze' && ['gaze_away', 'head_turned', 'gaze_repeated'].includes(event.event_type) && event.message
+    ? event.message : eventLabels[event.event_type] ?? event.message ?? event.event_type;
 export function eventTime(value: string) { const date = new Date(value); return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(date) : 'Chưa rõ giờ'; }
 export function eventDate(value: string) { const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString('vi-VN') : 'Chưa rõ thời gian'; }
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,10 +56,11 @@ function validEvent(event: ProctorEvent) {
     && typeof event.is_simulated === 'boolean';
 }
 export const proctorApi = {
-  legacyEvidence: async (id: string, signal: AbortSignal) => {
+  reopen: (attemptId: string, note: string) => apiFetch(`/proctoring/sessions/${encodeURIComponent(attemptId)}/reopen`, { method: 'POST', body: { note } }),
+  evidence: async (id: string, signal: AbortSignal, sampleId?: string) => {
     const root = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
     const token = getSessionToken();
-    const response = await fetch(`${root}/api/v1/proctoring/events/${encodeURIComponent(id)}/evidence`, { signal, credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const response = await fetch(`${root}/api/v1/proctoring/events/${encodeURIComponent(id)}/evidence${sampleId ? `?sample_id=${encodeURIComponent(sampleId)}` : ''}`, { signal, credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(response.headers.get('content-type')?.split(';')[0] ?? '')) throw new Error('Evidence unavailable');
     const blob = await response.blob();
     if (blob.size > 5 * 1024 * 1024) throw new Error('Evidence too large');
@@ -75,7 +83,7 @@ export const proctorApi = {
     if (!result || !Array.isArray(result.modules) || typeof result.simulator_enabled !== 'boolean' || result.modules.some(module => !['ACTIVE', 'DEGRADED', 'UNAVAILABLE', 'DISABLED'].includes(module.status))) throw new Error('Invalid module health');
     return result;
   },
-  report: async (examId: string, simulated = false, filters: { q?: string; page?: number; limit?: number; alert_filter?: string; severity?: string } = {}) => {
+  report: async (examId: string, simulated = false, filters: { q?: string; page?: number; limit?: number; alert_filter?: string; severity?: string; student_id?: string } = {}) => {
     const result = (await apiFetch<{ data: ProctorReport }>(`/proctoring/exams/${encodeURIComponent(examId)}/report?${query({ simulated, ...filters })}`)).data;
     if (!result || result.exam_id !== examId || result.is_simulated !== simulated || !result.summary || !Array.isArray(result.types) || !Array.isArray(result.students_requiring_review)) throw new Error('Invalid monitoring report');
     return result;

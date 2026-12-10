@@ -18,6 +18,7 @@ from app.services.audit import record_audit
 from app.services.notifications import notify_teachers_of_exam
 from app.proctoring.contracts import NormalizedProctorEvent
 from app.services import proctor_events, proctor_realtime
+from app.services import proctor_lock
 import logging
 
 router = APIRouter()
@@ -30,7 +31,7 @@ def _error(code: str, message: str, status: int) -> HTTPException:
 
 
 def _attempt_for_user(attempt_id: UUID, db: Session, user: User) -> ExamAttempt:
-    attempt = db.get(ExamAttempt, attempt_id)
+    attempt = db.scalar(select(ExamAttempt).where(ExamAttempt.id == attempt_id).with_for_update())
     exam = db.get(Exam, attempt.exam_id) if attempt else None
     if not attempt or not exam:
         raise _error('NOT_FOUND', 'Attempt not found', 404)
@@ -94,14 +95,8 @@ def _record_violation(attempt_id: UUID, payload: ViolationCreate, db: Session, u
       # The review envelope cannot change existing browser recording/lock policy.
       if error.status_code not in (409,429): raise
     score = update_risk_score(db, attempt)
-    predicted_count = attempt.violation_count + 1
-    threshold = db.get(Exam, attempt.exam_id).violation_auto_lock_threshold
-    locked = threshold is not None and predicted_count >= threshold
-    if locked:
-        attempt.status = AttemptStatus.terminated
-        attempt.submitted_at = now
-        record_audit(db, action='attempt_locked', user_id=user.id, entity_type='attempt', entity_id=attempt.id, metadata={'violation_count': predicted_count})
-        logger.warning('attempt_locked_by_violations', extra={'attempt_id': str(attempt.id), 'exam_id': str(attempt.exam_id), 'violation_count': predicted_count})
+    locked = proctor_lock.enforce(db, attempt.id)
+    predicted_count = proctor_lock.warning_count(db, attempt.id)
     db.commit()
     db.refresh(row)
     db.refresh(attempt)

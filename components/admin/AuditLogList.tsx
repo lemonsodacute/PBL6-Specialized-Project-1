@@ -1,8 +1,9 @@
-﻿'use client';
+'use client';
+import { AdminCollection } from './AdminCollection';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useCollectionState, useServerCollection } from '@/lib/collections';
-import { Button, Card, LoadingSkeleton, Modal, Table } from '@/components/ui';
+import { Button, LoadingSkeleton, Modal, Table } from '@/components/ui';
 import { CollectionToolbar, CollectionPagination, EmptySearchState } from '@/components/collections/CollectionToolbar';
 import {
   type AuditRow, auditActionOptions, auditTechnicalIds, formatAuditAction, formatAuditActor,
@@ -17,15 +18,15 @@ export default function AuditLogList() {
     from_time: params.from_time ? new Date(String(params.from_time) + 'T00:00:00+07:00').toISOString() : undefined,
     to_time: params.to_time ? new Date(String(params.to_time) + 'T23:59:59.999+07:00').toISOString() : undefined,
   }), 'Không tải được nhật ký hệ thống. Vui lòng thử lại.');
-  return <div className={`workspace-page ${styles.page}`}>
-    <Card><CollectionToolbar state={state} placeholder="Tìm người thực hiện hoặc hành động..." sorts={[{ value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' }]} filters={[
+  return <div className={`workspace-page admin-management-page ${styles.page}`}>
+    <AdminCollection title="Nhật ký hệ thống" description="Theo dõi người thực hiện, hành động và các thay đổi trong hệ thống." kind="audit" count={!result.loading && !result.error && result.total != null ? `${result.total.toLocaleString('vi-VN')} hoạt động` : undefined} toolbar={<CollectionToolbar state={state} placeholder="Tìm người thực hiện hoặc hành động..." sorts={[{ value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' }]} filters={[
       { key: 'action', label: 'Hành động', options: auditActionOptions },
       { key: 'role', label: 'Vai trò người thực hiện', options: [{ value: 'admin', label: 'Quản trị viên' }, { value: 'teacher', label: 'Giảng viên' }, { value: 'student', label: 'Sinh viên' }] },
       { key: 'from_time', label: 'Từ ngày', type: 'date', options: [] }, { key: 'to_time', label: 'Đến ngày', type: 'date', options: [] },
-    ]} /></Card>
+    ]} />} pagination={!result.error && <CollectionPagination state={state} total={result.total} count={result.rows.length} loading={result.loading} />}>
     {result.loading && <LoadingSkeleton rows={4} />}
-    {result.error && <Card role="alert"><p>{result.error}</p><Button onClick={() => void result.reload()}>Thử lại</Button></Card>}
-    {!result.loading && !result.error && <Card>
+    {result.error && <div className="admin-list-error" role="alert"><p>{result.error}</p><Button onClick={() => void result.reload()}>Thử lại</Button></div>}
+    {!result.loading && !result.error && <>
       {result.rows.length ? <Table label="Nhật ký hệ thống">
         <thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>
         <tbody>{result.rows.map(row => {
@@ -39,8 +40,8 @@ export default function AuditLogList() {
           </tr>;
         })}</tbody>
       </Table> : <EmptySearchState state={state} />}
-      <CollectionPagination state={state} total={result.total} count={result.rows.length} />
-    </Card>}
+    </>}
+    </AdminCollection>
     <Modal open={!!selected} title="Chi tiết nhật ký" size="large" className={styles.modal} onClose={() => setSelected(null)}>
       {selected && <AuditDetails key={selected.id} row={selected} />}
     </Modal>

@@ -11,7 +11,7 @@ import jwt
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from livekit import api
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, delete, event, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -19,7 +19,7 @@ from app.core.config import Settings
 from app.core.database import get_db
 from app.core.security import create_access_token
 from app.main import app
-from app.models.entities import Class, ClassAttendance, ClassEnrollment, ClassRecording, LiveClass, StudentCardReference, User, UserRole
+from app.models.entities import Class, ClassAttendance, ClassEnrollment, ClassRecording, ClassroomChatMessage, LiveClass, StudentCardReference, User, UserRole
 from app.services.classroom_attendance import connected, disconnected, utc
 from app.services.classroom_provider import LiveKitProvider, get_classroom_provider, room_name
 
@@ -58,7 +58,7 @@ class LiveClassroomTests(TestCase):
         def configure(connection, _):
             connection.execute('PRAGMA foreign_keys=ON')
             connection.create_function('gen_random_uuid', 0, lambda: uuid4().hex)
-        for model in (User, StudentCardReference, Class, ClassEnrollment, LiveClass, ClassAttendance, ClassRecording): model.__table__.create(self.engine)
+        for model in (User, StudentCardReference, Class, ClassEnrollment, LiveClass, ClassAttendance, ClassRecording, ClassroomChatMessage): model.__table__.create(self.engine)
         self.db = self.enterContext(Session(self.engine, expire_on_commit=False))
         self.teacher, self.other, self.student, self.outsider = [User(id=uuid4(), full_name='Classroom Test', email=f'{uuid4()}@example.test', password_hash='unused', role=role, is_active=True) for role in (UserRole.teacher, UserRole.teacher, UserRole.student, UserRole.student)]
         self.db.add_all([self.teacher, self.other, self.student, self.outsider]); self.db.flush()
@@ -330,6 +330,107 @@ class LiveClassroomTests(TestCase):
         self.assertEqual(self.post('chat', self.student, {'text': 'Blocked'}).json()['error']['code'], 'CHAT_DISABLED')
         self.assertEqual(self.post('chat', self.outsider, {'text': 'Blocked'}).status_code, 404)
         self.assertEqual(self.post('chat', self.student, {'text': 'x' * 1001}).status_code, 422)
+
+    def chat_history(self, actor=None, **params):
+        return self.client.get(f'/api/v1/live-classes/{self.id}/chat', params=params, headers=self.headers(actor or self.student))
+
+    def upload_document(self, actor=None, name='bai-giang.txt', content=b'Lesson one', **data):
+        return self.client.post(f'/api/v1/live-classes/{self.id}/chat/files', headers=self.headers(actor or self.student),
+                                files={'file': (name, content, 'application/octet-stream')}, data=data)
+
+    def test_chat_history_is_ordered_paginated_and_survives_reconnection(self):
+        self.live(); self.connect()
+        for number in range(5):
+            self.assertEqual(self.post('chat', self.student, {'text': f'Message {number}'}).status_code, 200)
+        self.provider.current.clear()
+        latest = self.chat_history(limit=2).json()['data']
+        self.assertEqual([row['sequence'] for row in latest['items']], [4, 5])
+        self.assertTrue(latest['has_more'])
+        older = self.chat_history(before=4, limit=2).json()['data']
+        self.assertEqual([row['sequence'] for row in older['items']], [2, 3])
+        self.assertTrue(older['has_more'])
+        after = self.chat_history(after=2, limit=2).json()['data']
+        self.assertEqual([row['sequence'] for row in after['items']], [3, 4])
+        self.assertTrue(after['has_more'])
+        self.assertEqual(self.chat_history(before=3, after=1).status_code, 422)
+
+    def test_chat_retries_do_not_duplicate_persisted_messages_when_broadcast_fails(self):
+        self.live(); self.connect()
+        payload = {'text': 'Persist through outage', 'client_id': str(uuid4())}
+        with patch.object(self.provider, 'send', AsyncMock(side_effect=HTTPException(503))):
+            first = self.post('chat', self.student, payload)
+        self.assertEqual(first.status_code, 200)
+        again = self.post('chat', self.student, payload)
+        self.assertEqual(first.json()['data']['id'], again.json()['data']['id'])
+        self.assertEqual(len(self.chat_history().json()['data']['items']), 1)
+
+    def test_document_download_is_private_scoped_and_retry_safe(self):
+        self.live(); self.connect()
+        request_id = str(uuid4())
+        sent = self.upload_document(name='../bài giảng.txt', text='Tài liệu hôm nay', client_id=request_id)
+        self.assertEqual(sent.status_code, 200, sent.text)
+        message = sent.json()['data']
+        self.assertEqual(message['file']['name'], 'bài giảng.txt')
+        self.assertNotIn('file_data', message)
+        self.assertEqual(message['file']['size'], 10)
+        again = self.upload_document(client_id=request_id)
+        self.assertEqual(again.json()['data']['id'], message['id'])
+        url = f'/api/v1/live-classes/{self.id}/chat/{message["id"]}/file'
+        for actor in (self.teacher, self.student):
+            downloaded = self.client.get(url, headers=self.headers(actor))
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertEqual(downloaded.content, b'Lesson one')
+            self.assertEqual(downloaded.headers['x-content-type-options'], 'nosniff')
+            self.assertTrue(downloaded.headers['content-disposition'].startswith('attachment;'))
+        self.assertEqual(self.client.get(url, headers=self.headers(self.outsider)).status_code, 404)
+        self.assertEqual(self.client.get(url, headers=self.headers(self.other)).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 401)
+        other_id = self.create(title='Other meeting').json()['data']['id']
+        self.assertEqual(self.client.get(url.replace(self.id, other_id), headers=self.headers()).status_code, 404)
+
+    def test_documents_reject_invalid_empty_and_oversize_files(self):
+        self.live(); self.connect()
+        for name, content, status in [('bad.exe', b'MZ', 422), ('bad.pdf', b'<html>unsafe</html>', 422),
+                                      ('empty.txt', b'', 422), ('big.txt', b'x' * (10 * 1024 * 1024 + 1), 413)]:
+            response = self.upload_document(name=name, content=content)
+            self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(self.chat_history().json()['data']['items'], [])
+
+    def test_chat_and_files_obey_waiting_removed_and_teacher_policy(self):
+        self.live(); self.connect()
+        self.post('policy', body={'chat': False})
+        self.assertEqual(self.upload_document().json()['error']['code'], 'CHAT_DISABLED')
+        self.provider.current[str(self.teacher.id)] = SimpleNamespace(sid='PA_teacher', identity=str(self.teacher.id), metadata='{"host":true}', tracks=[])
+        self.assertEqual(self.upload_document(actor=self.teacher).status_code, 200)
+        self.post('policy', body={'chat': True, 'waiting_room': True})
+        value = self.db.get(LiveClass, UUID(self.id))
+        value.classroom_state = dict(value.classroom_state, members={str(self.student.id): {'admission': 'waiting'}})
+        self.db.commit()
+        self.assertEqual(self.chat_history().json()['error']['code'], 'WAITING_FOR_ADMISSION')
+        self.assertEqual(self.upload_document().json()['error']['code'], 'WAITING_FOR_ADMISSION')
+        value.classroom_state = dict(value.classroom_state, members={str(self.student.id): {'admission': 'removed'}})
+        self.db.commit()
+        self.assertEqual(self.chat_history().json()['error']['code'], 'REMOVED_BY_TEACHER')
+
+    def test_document_history_after_end_and_enrollment_revocation(self):
+        self.live(); self.connect()
+        sent = self.upload_document().json()['data']
+        self.post('end')
+        self.assertEqual(len(self.chat_history().json()['data']['items']), 1)
+        self.assertEqual(self.upload_document().json()['error']['code'], 'SESSION_ENDED')
+        self.db.execute(delete(ClassEnrollment).where(ClassEnrollment.student_id == self.student.id)); self.db.commit()
+        self.assertEqual(self.chat_history().status_code, 404)
+        url = f'/api/v1/live-classes/{self.id}/chat/{sent["id"]}/file'
+        self.assertEqual(self.client.get(url, headers=self.headers(self.student)).status_code, 404)
+
+    def test_documents_require_connected_participant_and_enforce_room_quota(self):
+        self.live()
+        self.assertEqual(self.upload_document().json()['error']['code'], 'PARTICIPANT_NOT_CONNECTED')
+        self.connect()
+        with patch('app.services.classroom_chat.MAX_ROOM_FILE_BYTES', 15):
+            self.assertEqual(self.upload_document().status_code, 200)
+            self.assertEqual(self.upload_document().json()['error']['code'], 'CLASSROOM_FILES_FULL')
+        self.assertEqual(len(self.chat_history().json()['data']['items']), 1)
 
     def test_hand_order_persists_until_lowered_by_owner_or_host(self):
         self.live(); self.connect()

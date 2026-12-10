@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from unittest import TestCase
 from uuid import uuid4
 
-from app.models.entities import Class, Exam, ExamAssignment, ExamStatus, LiveClass
+from app.models.entities import Class, ClassRecording, Exam, ExamAssignment, ExamStatus, LiveClass
 from tests import test_teacher_results as fixtures
 
 
@@ -13,6 +13,7 @@ class CalendarWindowTests(TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.db, self.client = self.fixture.db, self.fixture.client
         LiveClass.__table__.create(self.db.get_bind())
+        ClassRecording.__table__.create(self.db.get_bind())
         f = self.fixture
         other_class = Class(id=uuid4(), name='Private calendar class', homeroom_teacher_id=f.other.id)
         self.db.add(other_class)

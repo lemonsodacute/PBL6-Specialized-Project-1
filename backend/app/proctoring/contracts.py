@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.models.entities import SeverityLevel
@@ -10,6 +11,17 @@ class EventStatus(str, Enum):
     REVIEWED = 'REVIEWED'
     DISMISSED = 'DISMISSED'
     CONFIRMED = 'CONFIRMED'
+
+
+class GazeWindowSummary(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    window_seconds: float = Field(ge=1, le=30)
+    away_seconds: float = Field(ge=0, le=30)
+    glance_count: int = Field(ge=0, le=100)
+    dominant_direction: str | None = Field(default=None, max_length=64)
+    dominant_share: float = Field(ge=0, le=1)
+    dominant_glances: int = Field(ge=0, le=100)
+    reason: Literal['total_away', 'frequent_glances', 'repeated_direction']
 
 
 class SafeMetadata(BaseModel):
@@ -23,6 +35,7 @@ class SafeMetadata(BaseModel):
     browser_violation_id: UUID | None = None
     # Stable identifier for one continuous detection episode (not each frame). 
     incident_id: UUID | None = None
+    gaze_window: GazeWindowSummary | None = None
 
 
 class EvidenceSummary(BaseModel):
@@ -142,7 +155,8 @@ class ModelConfig(BaseModel):
 
 
 EVENT_LABELS = {
-    'multiple_faces': 'Nhiều khuôn mặt', 'face_not_detected': 'Không thấy khuôn mặt',
+    'gaze_repeated': 'Nhìn lệch lặp lại trong 30 giây',
+    'multiple_faces': 'Nhiều khuôn mặt', 'face_not_detected': 'Không phát hiện khuôn mặt',
     'gaze_away': 'Nhìn ra ngoài', 'head_turned': 'Quay đầu', 'person_left_frame': 'Rời khung hình',
     'object_book': 'Phát hiện sách', 'person_in_background': 'Có thêm người trong khung hình',
     'object_prohibited': 'Vật dụng cần xem xét',

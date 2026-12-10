@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     PROCTOR_MODEL_HEALTH_TIMEOUT_SECONDS: int = Field(default=60, ge=10, le=3600)
     PROCTOR_INGEST_PER_MINUTE: int = Field(default=120, ge=1, le=600)
     PROCTOR_SIMULATOR_ENABLED: bool = False
+    PROCTOR_EVIDENCE_ROOT: Path = Path(__file__).resolve().parents[2] / 'private' / 'proctor-evidence'
+    PROCTOR_EVIDENCE_RETENTION_DAYS: int = Field(default=30, ge=1, le=3650)
     COOKIE_SECURE: bool | None = None
     CORS_ORIGINS: list[str] = ['http://localhost:3000', 'http://127.0.0.1:3000']
     EMAIL_PROVIDER: str = 'console'
@@ -37,6 +39,9 @@ class Settings(BaseSettings):
     RECORDING_FRAMERATE: int = Field(default=15, ge=5, le=30)
     RECORDING_PLAYBACK_TTL_SECONDS: int = Field(default=300, ge=60, le=900)
     RECORDING_PROCESSING_TIMEOUT_SECONDS: int = Field(default=1800, ge=60, le=86400)
+    RECORDING_SUMMARY_FFMPEG: str = 'ffmpeg'
+    RECORDING_SUMMARY_TIMEOUT_SECONDS: int = Field(default=1800, ge=120, le=7200)
+    RECORDING_SUMMARY_MAX_SECONDS: int = Field(default=14400, ge=60, le=28800)
     FACE_MATCH_THRESHOLD: float = Field(default=0.363, gt=0, lt=1)
     CARD_FACE_DEBUG: bool = False
     STUDENT_CARD_OCR_AUTOSTART: bool = True

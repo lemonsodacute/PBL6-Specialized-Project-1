@@ -83,7 +83,7 @@ def student_alert_summary(db, user, exam_ids, *, student_id=None, class_id=None,
          'types': types.get(r['student_id'], [])} for r in rows]}
 
 
-def attempt_report(db, exam, simulated=False, *, page=1, limit=30, q='', alert_filter='all', severity=None):
+def attempt_report(db, exam, simulated=False, *, page=1, limit=30, q='', alert_filter='all', severity=None, student_id=None):
     scope = (DetectionEvent.exam_id == exam.id, DetectionEvent.is_simulated == simulated)
     rank, review_counts = _event_aggregates()
     grouped = select(DetectionEvent.attempt_id.label('attempt_id'), func.count().label('total'),
@@ -94,6 +94,8 @@ def attempt_report(db, exam, simulated=False, *, page=1, limit=30, q='', alert_f
     counts = [func.coalesce(getattr(grouped.c, status), 0) for status in ('new', 'reviewed', 'confirmed', 'dismissed')]
     query = select(ExamAttempt, User, total, highest, *counts).join(User, User.id == ExamAttempt.student_id).outerjoin(
         grouped, grouped.c.attempt_id == ExamAttempt.id).where(ExamAttempt.exam_id == exam.id)
+    if student_id is not None:
+        query = query.where(ExamAttempt.student_id == student_id)
     if q:
         term = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         query = query.where(or_(User.full_name.ilike(term, escape='\\'), User.student_code.ilike(term, escape='\\')))

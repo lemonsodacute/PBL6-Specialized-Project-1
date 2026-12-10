@@ -42,8 +42,8 @@ async function checkLayout(page: Page) {
       footerBottom: footer.getBoundingClientRect().bottom,
     };
   });
-  expect(geometry.top).toBe(0);
-  expect(geometry.height).toBe(page.viewportSize()!.height);
+  expect(geometry.top).toBe(16);
+  expect(geometry.height).toBe(page.viewportSize()!.height - 32);
   expect(geometry.sidebarScrollHeight).toBe(geometry.sidebarHeight);
   expect(geometry.sidebarScrollWidth).toBe(geometry.sidebarWidth);
   expect(geometry.navScrollWidth).toBe(geometry.navWidth);
@@ -69,6 +69,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1366, height: 768
     await expect(users).toHaveAttribute('aria-expanded', 'true');
     for (const name of ['Danh sách người dùng', 'Xác thực thẻ sinh viên']) {
       await expect(sidebar.getByRole('link', { name, exact: true })).toBeInViewport();
+    }
+    await sidebar.getByRole('button', { name: 'Hỗ trợ AI', exact: true }).click();
+    for (const name of ['Danh sách người dùng', 'Xác thực thẻ sinh viên', 'Kho tri thức', 'Hoạt động AI', 'Nhật ký hệ thống']) {
+      await expect(sidebar.getByRole('link', { name, exact: true })).toBeInViewport({ ratio: 1 });
     }
     await checkLayout(page);
     await page.screenshot({ path: `artifacts/sidebar-overflow/expanded-${viewport.width}x${viewport.height}.png`, animations: 'disabled' });

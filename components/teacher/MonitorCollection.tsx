@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Search, Clock, ArrowRight, TriangleAlert, Play, Check, RefreshCw } from 'lucide-react';
+import { Search, Clock, ArrowRight, TriangleAlert, Play, Check, RefreshCw, MonitorCheck, UsersRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useCollectionState, useServerCollection, type ListParams } from '@/lib/collections';
@@ -71,21 +71,26 @@ function ExamCard({ exam, phase, refreshKey }: { exam: MonitoringExam; phase: Mo
   const href = `/dashboard/monitor/${exam.id}`;
   return <Card borderRole={summary?.violations ? 'warning' : 'exams'} className={`${styles.examCard} ${phase === 'open' ? styles.activeCard : ''}`}>
     <div className={styles.cardStatus}>
-      <Badge className={`${styles.status} ${styles[phase]}`}><span className={styles.dot} />{monitoringLabels[phase]}</Badge>
+      <Badge className={`${styles.status} ${styles[phase]}`}><span className={styles.dot} aria-hidden="true" />{monitoringLabels[phase]}</Badge>
       {attempts !== undefined && <span className={styles.attempts}>{attempts} lượt làm bài</span>}
     </div>
-    <div className={styles.examInfo}>
-      <h3 title={exam.title}>{exam.title}</h3>
-      <p className={styles.className} title={classes}>{classes}</p>
-      <div className={styles.schedule}><Icon name="clock" /><span><time dateTime={exam.start_time}>{resultDate(exam.start_time)}</time><span className={styles.dateArrow}> <ArrowRight className="inline-icon" aria-hidden="true" /> </span><time dateTime={exam.end_time}>{resultDate(exam.end_time)}</time></span></div>
+    <div className={styles.cardBody}>
+      <div className={styles.examInfo}>
+        <h3 title={exam.title}>{exam.title}</h3>
+        <p className={styles.className} title={classes}><UsersRound aria-hidden="true" /><span>{classes}</span></p>
+        <div className={styles.schedule}>
+          <Icon name="clock" />
+          <span><time dateTime={exam.start_time}>{resultDate(exam.start_time)}</time><span className={styles.dateArrow}> → </span><time dateTime={exam.end_time}>{resultDate(exam.end_time)}</time></span>
+        </div>
+      </div>
+      <dl className={styles.metrics} aria-label="Số liệu theo lượt làm bài">
+        {summary?.working !== undefined && <div className={styles.working}><dt><Icon name="play" />Lượt đang thi</dt><dd>{summary.working}</dd></div>}
+        {submitted !== undefined && <div className={styles.submitted}><dt><Icon name="check" />Lượt đã nộp</dt><dd>{submitted}</dd></div>}
+        {summary?.violations !== undefined && <div className={summary.violations > 0 ? styles.warning : ''}><dt><Icon name="warning" />Lượt có cảnh báo</dt><dd>{summary.violations}</dd></div>}
+      </dl>
+      {error && <div className={styles.metricError}><span>Chưa tải được số liệu giám sát.</span><button type="button" onClick={() => setRetry(count => count + 1)}>Thử lại</button></div>}
+      <Link className={`ui-button ${phase === 'open' ? 'ui-button-primary' : 'ui-button-outline'} ${styles.cardAction}`} href={href} aria-label={`${action}: ${exam.title}`}>{action}<Icon name="arrow" /></Link>
     </div>
-    <dl className={styles.metrics} aria-label="Số liệu theo lượt làm bài">
-      {summary?.working !== undefined && <div className={styles.working}><dt><Icon name="play" />Lượt đang thi</dt><dd>{summary.working}</dd></div>}
-      {submitted !== undefined && <div className={styles.submitted}><dt><Icon name="check" />Lượt đã nộp</dt><dd>{submitted}</dd></div>}
-      {summary?.violations !== undefined && <div className={summary.violations > 0 ? styles.warning : ''}><dt><Icon name="warning" />Lượt có cảnh báo</dt><dd>{summary.violations}</dd></div>}
-    </dl>
-    {error && <div className={styles.metricError}><span>Chưa tải được số liệu giám sát.</span><button type="button" onClick={() => setRetry(count => count + 1)}>Thử lại</button></div>}
-    <Link className={`ui-button ${phase === 'open' ? 'ui-button-primary' : 'ui-button-outline'} ${styles.cardAction}`} href={href} aria-label={`${action}: ${exam.title}`}>{action}<Icon name="arrow" /></Link>
   </Card>;
 }
 
@@ -109,34 +114,41 @@ export default function MonitorCollection() {
     return monitoringPage(exams, params, snapshot);
   }
   const result = useServerCollection<MonitoringExam>(state, load);
+  const { reload } = result;
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       setNow(Date.now());
-      void result.reload(true);
+      void reload(true);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [result.reload]);
-  const refresh = () => { cache.current = undefined; setRefreshKey(count => count + 1); setNow(Date.now()); void result.reload(); };
+  }, [reload]);
+  const refresh = () => { cache.current = undefined; setRefreshKey(count => count + 1); setNow(Date.now()); void reload(); };
   const page = Number(state.values.page), limit = Number(state.values.limit), total = result.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / limit));
   const pageNumbers = [...new Set([1, page - 1, page, page + 1, pages].filter(value => value >= 1 && value <= pages))].sort((a, b) => a - b);
   return <div className={`workspace-page an-page ${styles.page}`}>
-    <div className={styles.toolbar} role="search" aria-label="Tìm kiếm và lọc đề thi giám sát">
-      <div className={styles.search}><Icon name="search" /><Input aria-label="Tìm đề thi" type="search" placeholder="Tìm đề thi..." value={state.values.q} onChange={event => state.set('q', event.target.value)} /></div>
-      <ClassFilter value={state.values.class_id} onChange={value => state.set('class_id', value)} />
-      <Select aria-label="Trạng thái" value={state.values.period} onChange={event => state.set('period', event.target.value)}><option value="">Trạng thái: Tất cả</option>{monitoringPhases.filter(phase => phase !== 'unknown').map(phase => <option key={phase} value={phase}>{monitoringLabels[phase]}</option>)}</Select>
-      <Select aria-label="Sắp xếp" value={state.values.sort} onChange={event => state.set('sort', event.target.value)}><option value="start_time">Sắp xếp: Gần nhất</option><option value="name">Tên đề: A–Z</option></Select>
-      <Button variant="outline" className={styles.refresh} aria-label="Làm mới giám sát" title="Làm mới giám sát" disabled={result.loading} onClick={refresh}><Icon name="refresh" /></Button>
+    <div className={styles.controlPanel}>
+      <header className={styles.pageHeading}>
+        <span className={styles.headingIcon}><MonitorCheck aria-hidden="true" /></span>
+        <h1>Giám sát kỳ thi</h1>
+      </header>
+      <div className={styles.toolbar} role="search" aria-label="Tìm kiếm và lọc đề thi giám sát">
+        <div className={styles.search}><Icon name="search" /><Input aria-label="Tìm đề thi" type="search" placeholder="Tìm đề thi..." value={state.values.q} onChange={event => state.set('q', event.target.value)} /></div>
+        <ClassFilter value={state.values.class_id} onChange={value => state.set('class_id', value)} />
+        <Select aria-label="Trạng thái" value={state.values.period} onChange={event => state.set('period', event.target.value)}><option value="">Mọi trạng thái</option>{monitoringPhases.filter(phase => phase !== 'unknown').map(phase => <option key={phase} value={phase}>{monitoringLabels[phase]}</option>)}</Select>
+        <Select aria-label="Sắp xếp" value={state.values.sort} onChange={event => state.set('sort', event.target.value)}><option value="start_time">Theo thời gian</option><option value="name">Tên đề: A–Z</option></Select>
+        <Button variant="outline" className={styles.refresh} aria-label="Làm mới giám sát" title="Làm mới giám sát" disabled={result.loading} onClick={refresh}><Icon name="refresh" /></Button>
+      </div>
+      {state.active && <div className={styles.filterSummary}><span>Đang áp dụng bộ lọc</span><Button variant="ghost" size="sm" onClick={state.clear}>Xóa bộ lọc</Button></div>}
     </div>
-    {state.active && <div className={styles.filterSummary}><span>Đang áp dụng bộ lọc</span><Button variant="ghost" size="sm" onClick={state.clear}>Xóa bộ lọc</Button></div>}
     {result.loading && <LoadingSkeleton rows={3} />}
     {result.error && <Card role="alert" className={styles.error}><p>{result.error}</p><Button onClick={refresh}>Thử lại</Button></Card>}
     {!result.loading && !result.error && <div className={styles.results}>
       {result.rows.length ? monitoringPhases.map(phase => {
         const exams = result.rows.filter(exam => monitoringPhase(exam, now) === phase);
         return exams.length ? <section key={phase} className={styles.section} aria-labelledby={`monitor-${phase}`}>
-          <div className={styles.sectionHeading}><h2 id={`monitor-${phase}`}>{phase === 'open' && <span className={styles.liveDot} />}{monitoringLabels[phase]}</h2><span>{exams.length} đề{pages > 1 ? ' trên trang này' : ''}</span></div>
+          <div className={`${styles.sectionHeading} ${styles[phase]}`}><h2 id={`monitor-${phase}`}>{monitoringLabels[phase]}</h2><span>{exams.length} đề{pages > 1 ? ' trên trang này' : ''}</span></div>
           <div className={styles.grid}>{exams.map(exam => <ExamCard key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</div>
         </section> : null;
       }) : <Card><EmptySearchState state={state} /></Card>}

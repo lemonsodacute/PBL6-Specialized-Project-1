@@ -4,6 +4,7 @@ import path from 'node:path';
 
 type Demo = { actors: Record<string, { email: string; password: string }>; completed_attempt_id: string; class_id: string };
 let demo: Demo;
+const apiOrigin = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000') + '/api/v1';
 test.use({ trace: 'off' });
 const liveExpect = expect.configure({ timeout: 15000 });
 test.describe('Release acceptance against real PostgreSQL and FastAPI', () => {
@@ -36,13 +37,13 @@ test.describe('Release acceptance against real PostgreSQL and FastAPI', () => {
       await liveExpect(page).toHaveURL(/\/login(?:\?|$)/);
       await page.goBack();
       await liveExpect(page).toHaveURL(/\/login(?:\?|$)/);
-      const unauthorized = await page.request.get('http://localhost:8000/api/v1/auth/me');
+      const unauthorized = await page.request.get(apiOrigin + '/auth/me');
       expect(unauthorized.status()).toBe(401);
     });
   }
   test('real Student answer survives refresh, submits and agrees with Teacher result', async ({ page, request }) => {
     test.setTimeout(150_000);
-    const origin = 'http://localhost:8000/api/v1';
+    const origin = apiOrigin;
     const signedIn = await request.post(origin + '/auth/login', { data: { email: demo.actors.teacher.email, password: demo.actors.teacher.password } });
     expect(signedIn.status()).toBe(200);
     const teacher = await signedIn.json();

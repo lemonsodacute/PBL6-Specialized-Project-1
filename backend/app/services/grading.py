@@ -61,7 +61,8 @@ def grade_attempt(db: Session, attempt: ExamAttempt) -> None:
         question = db.get(Question, link.question_id)
         if not answer or not question:
             continue
-        if question.type in (QuestionType.essay, QuestionType.oral):
+        # An accepted appeal is a deliberate teacher override, including MCQs.
+        if question.type in (QuestionType.essay, QuestionType.oral) or answer.graded_by is not None:
             if answer.points_awarded is not None:
                 score += Decimal(answer.points_awarded)
             continue

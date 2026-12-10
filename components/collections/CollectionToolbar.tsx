@@ -12,7 +12,8 @@ export type FilterSpec={key:string;label:string;options:{value:string;label:stri
 export function SearchInput({label,placeholder,value,onChange}:{label:string;placeholder:string;value:string;onChange:(value:string)=>void}) {
   return <label className={`${styles.field} ${styles.searchField}`}><span>{label}</span><div className={styles.search}><Search size={18} aria-hidden="true" /><Input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={event=>onChange(event.target.value)}/>{value&&<button className={styles.clearSearch} type="button" aria-label="Xóa từ khóa tìm kiếm" onClick={()=>onChange('')}><X size={18} aria-hidden="true" /></button>}</div></label>;
 }
-export function CollectionToolbar({state,placeholder,filters=[],sorts,search=true,searchLabel,disabled=false,actions,mascot=false}:{state:CollectionState;placeholder:string;filters?:FilterSpec[];sorts?:FilterSpec['options'];search?:boolean;searchLabel?:string;disabled?:boolean;actions?:ReactNode;mascot?:boolean}) {
+export function CollectionToolbar({state,placeholder,filters=[],sorts,search=true,searchLabel,disabled=false,actions,mascot=false,inlineActions=false,primaryFilterCount}:{state:CollectionState;placeholder:string;filters?:FilterSpec[];sorts?:FilterSpec['options'];search?:boolean;searchLabel?:string;disabled?:boolean;actions?:ReactNode;mascot?:boolean;inlineActions?:boolean;primaryFilterCount?:number}) {
+  const inline = inlineActions && !disabled;
   const root=useRef<HTMLDivElement>(null);const [mascotHeight,setMascotHeight]=useState(0);const hasActions=Boolean(actions);
   useEffect(()=>{
     const node=root.current;if(!mascot||!node||!hasActions)return;
@@ -25,21 +26,26 @@ export function CollectionToolbar({state,placeholder,filters=[],sorts,search=tru
     };
     const observer=new ResizeObserver(measure);observer.observe(node);observer.observe(fields);observer.observe(buttons);measure();
     return()=>observer.disconnect();
-  },[mascot,hasActions]);
-  const [expanded,setExpanded]=useState(false);const primary=filters.length>4?filters.slice(0,3):filters;const extra=filters.length>4?filters.slice(3):[];
+  },[mascot,hasActions,inline]);
+  const [expanded,setExpanded]=useState(false);
+  const primaryCount=primaryFilterCount??(filters.length>4?3:filters.length);
+  const primary=filters.slice(0,primaryCount),extra=filters.slice(primaryCount);
   const extraCount=extra.filter(filter=>state.values[filter.key]).length;
   useEffect(()=>{if(extraCount)setExpanded(true);},[extraCount]);
   const field=(filter:FilterSpec)=>filter.source?<RemoteFilterSelect key={filter.key} source={filter.source} label={filter.label} value={state.values[filter.key]??''} onChange={value=>state.set(filter.key,value)}/>:<label key={filter.key} className={styles.field}><span>{filter.label}</span>{filter.type?<Input type={filter.type} aria-label={filter.label} value={String(state.values[filter.key]??'')} onChange={event=>state.set(filter.key,event.target.value)}/>:<Select aria-label={filter.label} value={String(state.values[filter.key]??'')} onChange={event=>state.set(filter.key,event.target.value)}><option value="">Tất cả</option>{filter.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</Select>}</label>;
+  const actionGroup = actions && <div className={`${styles.actions} ${mascot&&!inline?styles.mascotActions:''}`} data-collection-actions={inline||undefined}>
+    {mascot&&!inline&&<span className={styles.toolbarMascot} hidden={!mascotHeight} style={{height:mascotHeight}} aria-hidden="true"><ProctoOwlMascot variant="peek" direction="left" /></span>}{actions}
+  </div>;
   const fields=<fieldset disabled={disabled} className={styles.toolbar} role="search" aria-label="Tìm kiếm và lọc danh sách">
     {search&&<SearchInput label={searchLabel??placeholder} placeholder={placeholder} value={state.values.q} onChange={value=>state.set('q',value)}/>}
     {primary.map(field)}
     {sorts&&<label className={styles.field}><span>Sắp xếp</span><Select aria-label="Sắp xếp" value={state.values.sort} onChange={event=>state.set('sort',event.target.value)}>{sorts.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>}
     {extra.length>0&&<Button variant="outline" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>Thêm bộ lọc{extraCount?` (${extraCount})`:''}</Button>}
     {state.active&&<Button variant="ghost" onClick={state.clear}>Xóa bộ lọc</Button>}
+    {inline&&actionGroup}
     {expanded&&extra.length>0&&<div className={styles.extraFilters}>{extra.map(field)}</div>}
   </fieldset>;
-  return actions?<div ref={root} className={styles.toolbarWithActions}>{fields}<div className={`${styles.actions} ${mascot?styles.mascotActions:''}`}>
-    {mascot&&<span className={styles.toolbarMascot} hidden={!mascotHeight} style={{height:mascotHeight}} aria-hidden="true"><ProctoOwlMascot variant="peek" direction="left" /></span>}{actions}</div></div>:fields;
+  return actions&&!inline?<div ref={root} className={styles.toolbarWithActions}>{fields}{actionGroup}</div>:fields;
 }
 export function CollectionPagination({state,total,count,loading=false}:{state:CollectionState;total:number|null;count:number;loading?:boolean}) {
   const page=Number(state.values.page),limit=Number(state.values.limit);const pages=Math.max(1,Math.ceil((total??count)/limit));

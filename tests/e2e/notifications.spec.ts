@@ -1,5 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {uiSession} from './ui-fixtures';
+import type {ProctorNotificationSummary} from '../../types';
 const headers={'access-control-allow-origin':'http://localhost:3000','access-control-allow-credentials':'true','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,PATCH,OPTIONS'};
 const exam='33333333-3333-4333-8333-333333333333',attempt='22222222-2222-4222-8222-222222222222';
 async function setup(page:Page,role='student',size=18){
@@ -64,4 +65,40 @@ test('student termination notification opens the owned result route instead of t
 for(const role of ['student','teacher','admin'])test(`${role} navigates through the real role-appropriate target metadata`,async({page})=>{
   const {state,session}=await setup(page,role);const row=state.rows[1];row.type=role==='student'?'student_card_update':role==='teacher'?'violation_alert':'profile_verification_request';row.related_exam_id=exam;row.related_attempt_id=attempt;row.related_student_id=session.user.id;
   await page.goto(role==='student'?'/student':'/dashboard');await page.getByRole('button',{name:'Thông báo, 12 chưa đọc'}).click();await panel(page).getByRole('button',{name:/Thông báo 02/}).click();await expect(page).toHaveURL(role==='student'?/\/student\/profile#identity-heading$/:role==='teacher'?new RegExp(`/dashboard/monitor/${exam}/${attempt}$`):new RegExp(`/dashboard/users\\?student_id=${session.user.id}`),{timeout:45_000});expect(state.reads).toEqual([row.id]);
+});
+
+test('grouped AI notification shows incident totals and opens the exact student history', async ({page}) => {
+  const {state} = await setup(page, 'teacher', 2);
+  const student = {id:'44444444-4444-4444-8444-444444444444',full_name:'Nguyễn An',student_code:'SV001'};
+  const timestamp = new Date(Date.now()-90_000).toISOString();
+  const summary: ProctorNotificationSummary = {student_name:student.full_name,exam_title:'Kiểm thử phần mềm',
+    total:3,by_type:{object_phone:2,face_not_detected:1},highest_severity:'high',last_seen:timestamp};
+  const row = state.rows[1];
+  Object.assign(row, {type:'violation_alert',related_exam_id:exam,related_attempt_id:attempt,
+    related_student_id:student.id,proctor_updated_at:timestamp,proctor_summary:summary});
+  const examData = {id:exam,status:'ongoing',end_time:new Date(Date.now()+3_600_000).toISOString()};
+  await page.route(`**/api/v1/exams/${exam}`, route=>route.fulfill({headers,json:{data:examData}}));
+  await page.route(`**/api/v1/proctoring/attempts/${attempt}/timeline?**`, route=>route.fulfill({headers,json:{data:{
+    exam_id:exam,attempt_id:attempt,student,status:'in_progress',entries:[],total_events:0,truncated:false,
+  }}}));
+  let studentFilter = '';
+  await page.route(`**/api/v1/proctoring/exams/${exam}/report?**`, route=>{
+    studentFilter = new URL(route.request().url()).searchParams.get('student_id') ?? '';
+    return route.fulfill({headers,json:{data:{
+      exam_id:exam,exam_title:summary.exam_title,is_simulated:false,exam:{...examData,classes:[]},
+      summary:{total:0},types:[],students_requiring_review:[],attempts:[],total_attempts:0,
+    }}});
+  });
+  await page.goto('/notifications');
+  const item = page.getByRole('button', {name:/Nguyễn An.*3 cảnh báo AI/});
+  await expect(item).toContainText('Phát hiện điện thoại × 2');
+  await expect(item).toContainText('Không phát hiện khuôn mặt × 1');
+  await expect(item).toContainText('Mức cao nhất · Cao');
+  await expect(item.locator('time')).toHaveAttribute('datetime', timestamp);
+  const read = page.waitForRequest(request=>request.method()==='PATCH' && request.url().includes(`${row.id}/read`));
+  await item.click();
+  expect(new URL((await read).url()).searchParams.get('seen_at')).toBe(timestamp);
+  await expect(page).toHaveURL(new RegExp(`/dashboard/monitor/${exam}/${attempt}\\?view=report&student_id=${student.id}$`));
+  await expect(page.getByRole('dialog',{name:'Dòng thời gian sinh viên'})).toContainText(student.full_name);
+  await expect.poll(()=>studentFilter).toBe(student.id);
 });

@@ -8,7 +8,7 @@ import {api} from '@/lib/api';
 import {useCollectionState,useServerCollection} from '@/lib/collections';
 import {StatusBadge,Button,Card,EmptyState,Table,LoadingSkeleton} from '@/components/ui';
 import {CollectionToolbar,CollectionPagination,EmptySearchState} from '@/components/collections/CollectionToolbar';
-import {scoreText} from '@/lib/teacher-results';
+import {resultDate,scoreText} from '@/lib/teacher-results';
 import {getStudentFinalScore,isCompletedAttempt,studentAttemptLabel,type AttemptLike} from '@/lib/studentExamStatus';
 import {useStudentExamRefresh} from './useStudentExamRefresh';
 import {StudentPageHeader} from './StudentPageHeader';
@@ -44,7 +44,7 @@ export function AttemptCollection({history=false}:{history?:boolean}){
   const rows=history?result.rows:result.rows.filter(row=>isCompletedAttempt(row.status));
   const graded=history?0:rows.filter(row=>getStudentFinalScore(row)!==null).length;
   const awaiting=history?0:rows.length-graded;
-  return <div className={`workspace-page ${history?'':styles.page}`}>
+  return <div className={`workspace-page student-attempt-collection ${history?'':styles.page}`}>
     {!history&&<>
       <StudentPageHeader title="Điểm số / Kết quả"/>
       <p className={styles.subtitle}>Các bài đã hoàn thành và điểm chính thức. Bài chưa chấm xong sẽ hiển thị đang chờ chấm.</p>

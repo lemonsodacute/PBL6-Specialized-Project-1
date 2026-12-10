@@ -53,7 +53,7 @@ class DocumentRoute(APIRoute):
                           else 429 if exc.code == 'AI_RATE_LIMITED'
                           else 502 if exc.code in {'AI_REQUEST_FAILED', 'AI_MODEL_UNSUPPORTED', 'AI_AUTH_FAILED', 'AI_INVALID_RESPONSE', 'AI_PARSE_ERROR'}
                           else 504 if exc.code in {'GENERATION_TIMEOUT', 'AI_TIMEOUT'} else 422)
-                raise HTTPException(status, detail={'code': exc.code, 'message': exc.message, 'details': None},
+                raise HTTPException(status, detail={'code': exc.code, 'message': exc.message, 'details': exc.details},
                                     headers={'Cache-Control': 'no-store'}) from None
             except Exception as exc:
                 # Keep unexpected exceptions visible with their stage/type; never
@@ -370,10 +370,22 @@ def import_drafts(bank_id: UUID, document_id: UUID, payload: ImportDrafts,
             if not expected.issubset(selected_images) or not selected_images.issubset(document_image_ids) or len(question.images) != len(selected_images):
                 raise DocumentError('INVALID_DRAFT', 'Hình ảnh đi kèm chưa khớp với câu hỏi đã review. Vui lòng tải lại phiên tài liệu.')
         normalized = [storage.normalized_content(question.content) for question in payload.questions]
-        if len(set(normalized)) != len(normalized):
-            raise DocumentError('DUPLICATE_QUESTIONS', 'Có câu hỏi trùng nhau trong danh sách chọn. Vui lòng sửa hoặc bỏ chọn câu trùng.')
-        if any(near_duplicate(question.content, old.content) for index, question in enumerate(payload.questions) for old in payload.questions[:index]):
-            raise DocumentError('DUPLICATE_QUESTIONS', 'Có câu hỏi gần trùng hoặc diễn đạt lại cùng nội dung. Vui lòng sửa hoặc bỏ chọn.')
+        exact_duplicates = len(set(normalized)) != len(normalized)
+        selected_duplicates = []
+        for index, question in enumerate(payload.questions):
+            for other_index in range(index + 1, len(payload.questions)):
+                other = payload.questions[other_index]
+                exact = normalized[index] == normalized[other_index]
+                if exact or (not exact_duplicates and near_duplicate(question.content, other.content)):
+                    selected_duplicates.append({'draft_id': str(question.id), 'other_draft_id': str(other.id),
+                                                'kind': 'exact' if exact else 'similar'})
+                    if not exact_duplicates:
+                        break
+            if selected_duplicates and not exact_duplicates:
+                break
+        if selected_duplicates:
+            raise DocumentError('DUPLICATE_QUESTIONS', 'Có câu hỏi trùng hoặc gần trùng trong danh sách chọn. Vui lòng so sánh để chọn câu muốn giữ.',
+                                {'selected_duplicates': selected_duplicates})
         committed = False
         creating = False
         try:

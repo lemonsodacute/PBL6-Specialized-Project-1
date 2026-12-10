@@ -156,12 +156,24 @@ test.describe('Online classroom over a real LiveKit SFU', () => {
       await expect(student.locator('.classroom-tile')).toHaveCount(3);
       await expect.poll(() => student.locator(`[data-participant-id="${fixture.teacher.user.id}"] video`).evaluate((video: HTMLVideoElement) => video.videoWidth > 0 && Boolean(video.srcObject))).toBeTruthy();
       await expect.poll(() => teacher.locator(`[data-audio-participant-id="${fixture.student.user.id}"] audio`).evaluate((audio: HTMLAudioElement) => Boolean(audio.srcObject) && !audio.paused)).toBeTruthy();
+      await expect.poll(() => teacher.locator(`[data-participant-id="${fixture.student.user.id}"] video`).evaluate((video: HTMLVideoElement) => video.videoWidth > 0 && Boolean(video.srcObject))).toBeTruthy();
+      await expect.poll(() => student.locator(`[data-audio-participant-id="${fixture.teacher.user.id}"] audio`).evaluate((audio: HTMLAudioElement) => Boolean(audio.srcObject) && !audio.paused)).toBeTruthy();
+      await teacher.getByRole('button', { name: 'Tắt mic', exact: true }).click();
+      await expect(student.locator(`[data-participant-id="${fixture.teacher.user.id}"] [aria-label="Mic tắt"]`)).toBeVisible();
+      await teacher.getByRole('button', { name: 'Tắt camera', exact: true }).click();
+      await expect(student.locator(`[data-participant-id="${fixture.teacher.user.id}"] .classroom-avatar`)).toBeVisible();
+      await teacher.getByRole('button', { name: 'Bật camera', exact: true }).click();
+      await teacher.getByRole('button', { name: 'Bật mic', exact: true }).click();
+      await expect.poll(() => student.locator(`[data-participant-id="${fixture.teacher.user.id}"] video`).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
+      await expect(student.locator(`[data-participant-id="${fixture.teacher.user.id}"] [aria-label="Mic bật"]`)).toBeVisible();
       await student.getByRole('button', { name: 'Tắt mic', exact: true }).click();
       await expect(teacher.locator(`[data-participant-id="${fixture.student.user.id}"] [aria-label="Mic tắt"]`)).toBeVisible();
       await student.getByRole('button', { name: 'Tắt camera', exact: true }).click();
       await expect(teacher.locator(`[data-participant-id="${fixture.student.user.id}"] .classroom-avatar`)).toBeVisible();
       await student.getByRole('button', { name: 'Bật camera', exact: true }).click();
       await student.getByRole('button', { name: 'Bật mic', exact: true }).click();
+      await expect.poll(() => teacher.locator(`[data-participant-id="${fixture.student.user.id}"] video`).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
+      await expect(teacher.locator(`[data-participant-id="${fixture.student.user.id}"] [aria-label="Mic bật"]`)).toBeVisible();
       await teacher.getByRole('button', { name: 'Chat', exact: true }).click();
       await student.getByRole('button', { name: 'Chat', exact: true }).click();
       await student.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Xin chào giảng viên');
@@ -219,6 +231,94 @@ test.describe('Online classroom over a real LiveKit SFU', () => {
     }
   });
 
+  test('meeting chat: private documents, realtime, retries, history, host policy and mobile', async ({ browser, request }) => {
+    test.setTimeout(240000);
+    const id = await createSession(request, 'E2E meeting chat and documents');
+    const contexts = await Promise.all([fixture.teacher, fixture.student, fixture.second].map(async actor => {
+      const context = await browser.newContext({ permissions: ['camera', 'microphone'], acceptDownloads: true });
+      await signIn(context, actor); return context;
+    }));
+    const [teacher, student, late] = await Promise.all(contexts.map(context => context.newPage()));
+    const lessonFile = { name: 'de-cuong-buoi-hoc.txt', mimeType: 'text/plain', buffer: Buffer.from('Đề cương buổi học\n1. Ôn tập\n2. Thảo luận', 'utf8') };
+    const policy = async (allowed: boolean) => {
+      await teacher.getByRole('button', { name: 'Điều khiển lớp học', exact: true }).click();
+      const dialog = teacher.getByRole('dialog', { name: 'Điều khiển lớp học', exact: true });
+      const response = teacher.waitForResponse(value => value.url().endsWith(`/${id}/policy`) && value.request().method() === 'POST');
+      await dialog.getByRole('checkbox', { name: 'Cho phép trò chuyện', exact: true }).setChecked(allowed);
+      expect((await response).status()).toBe(200);
+      await expect(dialog.getByRole('checkbox', { name: 'Cho phép trò chuyện', exact: true })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+    };
+    try {
+      await start(request, id); await enter(teacher, id, true); await enter(student, id, true);
+      await expect(student.getByText('Bắt đầu cuộc trò chuyện', { exact: true })).toHaveCount(1);
+      await teacher.getByRole('button', { name: 'Chat', exact: true }).click();
+      await teacher.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Chào cả lớp! Tài liệu ở ngay bên dưới.');
+      await teacher.getByRole('textbox', { name: 'Tin nhắn', exact: true }).press('Enter');
+      await expect(student.getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute('aria-description', '1 tin nhắn mới');
+      await student.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(student.getByRole('log')).toContainText('Chào cả lớp! Tài liệu ở ngay bên dưới.');
+      await expect(student.getByRole('button', { name: 'Chat', exact: true })).not.toHaveAttribute('aria-description');
+      await teacher.getByLabel('Chọn tài liệu', { exact: true }).setInputFiles(lessonFile);
+      await teacher.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Đề cương để cả lớp theo dõi.');
+      await teacher.getByRole('button', { name: 'Gửi', exact: true }).click();
+      await expect(student.getByRole('button', { name: `Tải ${lessonFile.name}`, exact: true })).toBeVisible();
+      const downloaded = student.waitForEvent('download');
+      await student.getByRole('button', { name: `Tải ${lessonFile.name}`, exact: true }).click();
+      const file = await downloaded;
+      expect(file.suggestedFilename()).toBe(lessonFile.name);
+      const stream = await file.createReadStream();
+      const chunks: Buffer[] = []; for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(chunks).equals(lessonFile.buffer)).toBeTruthy();
+      const fileUrl = `**/live-classes/${id}/chat/files`;
+      await student.route(fileUrl, async route => { await route.fetch(); await route.abort('failed'); });
+      await student.getByLabel('Chọn tài liệu', { exact: true }).setInputFiles({ name: 'bai-lam.txt', mimeType: 'text/plain', buffer: Buffer.from('Bài làm của học sinh') });
+      await student.getByRole('button', { name: 'Gửi', exact: true }).click();
+      await expect(student.getByRole('alert').filter({ hasText: 'Không thể kết nối' })).toBeVisible();
+      await expect(teacher.getByRole('button', { name: 'Tải bai-lam.txt', exact: true })).toHaveCount(1);
+      await student.unroute(fileUrl);
+      await student.getByRole('button', { name: 'Gửi', exact: true }).click();
+      await expect(student.getByRole('button', { name: 'Bỏ tài liệu đã chọn', exact: true })).toHaveCount(0);
+      await expect(teacher.getByRole('button', { name: 'Tải bai-lam.txt', exact: true })).toHaveCount(1);
+      const history = (await (await request.get(`${backend}/live-classes/${id}/chat`, { headers: headers(fixture.teacher) })).json()).data.items;
+      expect(history.filter((row: { file?: { name: string } }) => row.file?.name === 'bai-lam.txt')).toHaveLength(1);
+      const attachment = history.find((row: { file?: { name: string } }) => row.file?.name === lessonFile.name);
+      expect((await request.get(`${backend}/live-classes/${id}/chat/${attachment.id}/file`, { headers: headers(fixture.outsider) })).status()).toBe(404);
+      await student.reload();
+      await expect(student.getByRole('status').filter({ hasText: 'Đã kết nối' })).toBeVisible({ timeout: 25000 });
+      await student.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(student.getByRole('button', { name: `Tải ${lessonFile.name}`, exact: true })).toBeVisible();
+      await enter(late, id, true); await late.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(late.getByRole('button', { name: `Tải ${lessonFile.name}`, exact: true })).toBeVisible();
+      await policy(false);
+      await expect(student.getByRole('textbox', { name: 'Tin nhắn', exact: true })).toBeDisabled();
+      await expect(student.getByRole('button', { name: 'Đính kèm', exact: true })).toBeDisabled();
+      await expect(teacher.getByRole('button', { name: 'Đính kèm', exact: true })).toBeEnabled();
+      await policy(true);
+      await teacher.screenshot({ path: path.join(process.env.CLASSROOM_SCREENSHOTS || 'artifacts/classroom-chat', 'chat-documents-desktop.png'), fullPage: true });
+      await student.setViewportSize({ width: 390, height: 844 });
+      await student.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(student.getByRole('dialog', { name: 'Bảng lớp học' })).toBeVisible();
+      await student.getByRole('textbox', { name: 'Tin nhắn', exact: true }).fill('Tin nhắn trên điện thoại');
+      await student.getByRole('button', { name: 'Đóng bảng bên', exact: true }).click();
+      await student.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(student.getByRole('textbox', { name: 'Tin nhắn', exact: true })).toHaveValue('Tin nhắn trên điện thoại');
+      await student.getByRole('button', { name: 'Gửi', exact: true }).click();
+      await expect(teacher.getByRole('log')).toContainText('Tin nhắn trên điện thoại');
+      expect(await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+      await student.screenshot({ path: path.join(process.env.CLASSROOM_SCREENSHOTS || 'artifacts/classroom-chat', 'chat-documents-mobile.png'), fullPage: true });
+      await request.post(`${backend}/live-classes/${id}/end`, { headers: headers(fixture.teacher) });
+      await expect(student).toHaveURL(/notice=ended/);
+      await student.goto(`/live-class/${id}`);
+      await student.getByRole('button', { name: 'Xem trò chuyện và tài liệu', exact: true }).click();
+      await expect(student.getByRole('button', { name: `Tải ${lessonFile.name}`, exact: true })).toBeVisible();
+      await expect(student.getByRole('textbox', { name: 'Tin nhắn', exact: true })).toHaveCount(0);
+    } finally {
+      await request.post(`${backend}/live-classes/${id}/end`, { headers: headers(fixture.teacher) }).catch(() => {});
+      for (const context of contexts) await context.close();
+    }
+  });
+
   test('three roles: admission, hand, reaction, screen share, host policy, mute and removal', async ({ browser, request }) => {
     test.setTimeout(240000);
     const id = await createSession(request, 'E2E upgraded classroom controls');
@@ -271,6 +371,7 @@ test.describe('Online classroom over a real LiveKit SFU', () => {
       await expect(student.getByRole('button', { name: 'Chia sẻ màn hình', exact: true })).toBeEnabled();
       await student.getByRole('button', { name: 'Chia sẻ màn hình', exact: true }).click();
       await expect(teacher.getByText(`${fixture.student.user.full_name} đang chia sẻ màn hình`, { exact: true })).toBeVisible();
+      await expect.poll(() => teacher.locator('.meeting-shared-screen video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
       await policy('Cho phép sinh viên chia sẻ màn hình', false);
       await expect(student.getByRole('button', { name: 'Giảng viên chưa cho phép chia sẻ màn hình', exact: true })).toBeDisabled();
       await expect(teacher.locator('.meeting-shared-screen')).toHaveCount(0);

@@ -36,6 +36,10 @@ def local_models():
                                         confidence=.25, elevated_at=.70, elevated='high'),
     }
     gaze_policies = {
+        # Short-glance window already confirms its own measured-time/count
+        # criteria. Keep it distinct from continuous 2s HIGH events.
+        'gaze_repeated': dict(minimum_duration_ms=0, maximum_gap_ms=600,
+                             cooldown_ms=10000, severity='medium'),
         'face_not_detected': _policy(duration=2000, gap=600, severity='low'),
         # Match the third-training demo: 2 continuous seconds before HIGH.
         # Gaze angles require local validation; these are review signals only.
@@ -57,10 +61,12 @@ def local_models():
             frame_interval_ms=200,
             label_map={
                 'KHONG_THAY_MAT': 'face_not_detected',
+                'LIEC_LAP_LAI': 'gaze_repeated',
                 'LIEC_SANG_TRAI': 'gaze_away', 'LIEC_SANG_PHAI': 'gaze_away',
                 'LIEC_LEN_TREN': 'gaze_away', 'LIEC_XUONG_DUOI': 'gaze_away',
                 'QUAY_SANG_TRAI': 'head_turned', 'QUAY_SANG_PHAI': 'head_turned',
                 'NGHIENG_DAU': 'head_turned',
+                'NGHIENG_TRAI': 'head_turned', 'NGHIENG_PHAI': 'head_turned',
                 'CUI_XUONG_BAN': 'head_turned', 'NGUA_LEN_TREN': 'head_turned',
             }, policies=gaze_policies),
     }

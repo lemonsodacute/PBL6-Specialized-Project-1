@@ -47,7 +47,7 @@ async function setup(page: Page, role: 'teacher' | 'admin' = 'teacher') {
     await route.fulfill({ headers, json: { data: { deleted: request.method() === 'DELETE' } } });
   });
   await page.goto('/dashboard/exams');
-  await expect(page.getByRole('article').filter({ hasText: 'Đề nháp' })).toBeVisible({timeout:45_000});
+  await expect(page.getByRole(role === 'admin' ? 'row' : 'article').filter({ hasText: 'Đề nháp' })).toBeVisible({timeout:45_000});
   return state;
 }
 
@@ -190,7 +190,7 @@ test('teacher must provide a reason before requesting deletion, then can withdra
 
 test('Admin can approve only a Teacher pending request and the exam disappears without deleting attempt records', async ({ page }) => {
   const state = await setup(page, 'admin');
-  const row = page.getByRole('article').filter({ hasText: 'Đề đã có bài nộp' });
+  const row = page.getByRole('row').filter({ hasText: 'Đề đã có bài nộp' });
   await row.getByRole('button', { name: 'Thao tác đề Đề đã có bài nộp' }).click();
   await expect(page.getByRole('menuitem', { name: 'Phê duyệt yêu cầu xóa' })).toBeEnabled();
   await page.getByRole('menuitem', { name: 'Phê duyệt yêu cầu xóa' }).click();

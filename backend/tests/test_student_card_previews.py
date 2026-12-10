@@ -44,6 +44,8 @@ class PreviewStorageTests(TestCase):
         with self.engine.begin() as connection:
             connection.exec_driver_sql('CREATE TABLE exams (id CHAR(32) PRIMARY KEY)')
             connection.exec_driver_sql('CREATE TABLE exam_attempts (id CHAR(32) PRIMARY KEY)')
+            # SQLite resolves the notification table's optional foreign keys on every insert.
+            connection.exec_driver_sql('CREATE TABLE detection_events (id CHAR(32) PRIMARY KEY)')
         from app.models.entities import SupportConversation
         SupportConversation.__table__.create(self.engine)
         Notification.__table__.create(self.engine)

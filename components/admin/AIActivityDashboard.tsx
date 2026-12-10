@@ -1,4 +1,5 @@
 'use client';
+import { AdminCollection } from './AdminCollection';
 import { borderProps, type BorderRole } from '@/components/ui/Border';
 
 
@@ -8,7 +9,6 @@ import { Button, Input, Select, Table } from '@/components/ui';
 import { BarChart, ChartCard, ChartEmpty, DonutChart } from '@/components/analytics/Charts';
 import { apiFetch, downloadAPIFile } from '@/lib/api';
 import { AISupportTabs, supportPanelId, supportTabId } from './AISupportTabs';
-import { AISupportHeader } from './AISupportHeader';
 import pageStyles from './AISupportPage.module.css';
 import { codeOf, configured, count, day, divide, errorDescriptions, healthStatus, numberOf, percent, providerName, rateOf, requestFailure, timestamp, type ActivityData, type DateWindow, type Failure, type Rate, type Tone } from './ai-activity';
 import styles from './AIActivityDashboard.module.css';
@@ -99,7 +99,6 @@ export default function AIActivityDashboard() {
   const health = data ? healthStatus(data.health) : null, lastError = data ? codeOf(data.health.last_error_code) : null;
 
   return <div className={`${pageStyles.theme} ${pageStyles.page} ${styles.page} an-page`}>
-    <AISupportHeader selected="activity" />
     <AISupportTabs selected="activity" />
     <div className={pageStyles.panelContent} role="tabpanel" id={supportPanelId('activity')} aria-labelledby={supportTabId('activity')} tabIndex={0}>
     <section className={styles.filterPanel} aria-label="Bộ lọc hoạt động AI">
@@ -183,11 +182,10 @@ export default function AIActivityDashboard() {
           <p className={styles.note}><Info size={14} aria-hidden="true" />Phiên tính theo ngày tạo. Tỷ lệ truy xuất tính theo lượt có dữ liệu tìm kiếm; giải quyết dựa trên phản hồi của người dùng.</p>
         </section>
       </div>
-      <section className={styles.panel} aria-labelledby="recent-failures-title" {...borderProps('danger')}>
-        <div className={styles.panelHeader}><div><h2 id="recent-failures-title"><AlertCircle size={18} aria-hidden="true" />Sự cố gần đây</h2><p>Sự kiện lỗi gần nhất toàn hệ thống, có thể nằm ngoài khoảng lọc.</p></div></div>
+      <AdminCollection title="Sự cố gần đây" description="Sự kiện lỗi gần nhất toàn hệ thống, có thể nằm ngoài khoảng lọc." kind="ai-errors">
         {lastError ? <Table label="Lỗi dịch vụ AI gần nhất"><thead><tr><th>Thời điểm</th><th>Mã lỗi</th><th>Nội dung</th></tr></thead><tbody><tr><td><time dateTime={data.health.last_error_at ?? undefined}>{timestamp(data.health.last_error_at)}</time></td><td><code>{lastError}</code></td><td>{errorDescriptions[lastError] ?? 'Hệ thống đã ghi nhận lỗi từ dịch vụ AI.'}</td></tr></tbody></Table> : <p className={styles.noFailure}><CheckCircle2 size={18} aria-hidden="true" />Chưa ghi nhận sự cố dịch vụ AI.</p>}
-        <div className={styles.failureCounts}>{numberOf(q,'provider_failure_count') != null && <span>Tạo câu hỏi: <strong>{count(numberOf(q,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(s,'provider_failure_count') != null && <span>Hỗ trợ: <strong>{count(numberOf(s,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(q,'retry_count') != null && <span>Thử lại tạo câu hỏi: <strong>{count(numberOf(q,'retry_count')!)} lượt</strong></span>}</div>
-      </section>
+        <div className={`${styles.failureCounts} admin-ai-note`}>{numberOf(q,'provider_failure_count') != null && <span>Tạo câu hỏi: <strong>{count(numberOf(q,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(s,'provider_failure_count') != null && <span>Hỗ trợ: <strong>{count(numberOf(s,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(q,'retry_count') != null && <span>Thử lại tạo câu hỏi: <strong>{count(numberOf(q,'retry_count')!)} lượt</strong></span>}</div>
+      </AdminCollection>
     </>}
     {(data || error) && <details className={styles.technical} id="ai-technical-details"><summary><Code2 size={18} aria-hidden="true" /><span>Chi tiết kỹ thuật<small>Cấu hình và chẩn đoán dịch vụ</small></span><ChevronDown size={17} aria-hidden="true" /></summary>
       <div className={styles.technicalBody}>{data && <>

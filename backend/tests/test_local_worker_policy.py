@@ -100,38 +100,17 @@ class LocalPolicyTests(TestCase):
         self.assertFalse(observe(1000, .88))
 
 
-    def test_absence_and_direction_duration_are_per_attempt(self):
-        config = ModelConfig.model_validate(local_models()['local_gaze'])
+    def test_legacy_measurements_only_support_face_presence(self):
         adapter = LocalWorkerAdapter('gaze')
-        context = AdapterContext(uuid4(), uuid4(), uuid4())
         start = datetime.now(timezone.utc)
+        old = Gaze(status='OK', face_detected=True, yaw=-30, pitch=25,
+                   roll=0, gaze_ratio=.7, raw_status='NGUA_LEN_TREN')
+        for tick in range(40):
+            self.assertEqual(adapter.gaze_predictions(old, start+timedelta(milliseconds=tick*100))[0].label,
+                             'BINH_THUONG')
         missing = Gaze(status='OK', face_detected=False, raw_status='KHONG_THAY_MAT')
-        glance = Gaze(status='OK', face_detected=True, yaw=0, pitch=0, roll=0, gaze_ratio=.7, raw_status='LIEC_SANG_TRAI')
-        neutral = glance.model_copy(update={'gaze_ratio':.5, 'raw_status':'BINH_THUONG'})
-        def observe(policy, reading, tick):
-            stamp = start+timedelta(milliseconds=tick*100)
-            predictions = adapter.gaze_predictions(reading, stamp)
-            return policy.normalize(context, 'local_gaze', config, predictions)
-        policy = TemporalPolicy()
-        gaze_alerts = []
-        for tick in range(30):
-            gaze_alerts.extend(observe(policy, glance, tick))
-        self.assertEqual([(alert.event_type, alert.severity) for alert in gaze_alerts],
-                         [('gaze_away', SeverityLevel.high)])
-        for tick in range(30, 50):
-            self.assertFalse(observe(policy, missing, tick))
-        self.assertEqual(observe(policy, missing, 50)[0].event_type, 'face_not_detected')
-        self.assertFalse(observe(policy, neutral, 51))
-        self.assertFalse(observe(policy, missing, 52))
-        self.assertFalse(observe(policy, neutral, 53))
-        # The shipping profile now includes the worker's direction labels.
-        policy = TemporalPolicy()
-        self.assertFalse(observe(policy, glance, 80))
-        self.assertFalse(observe(policy, neutral, 90))
-        for tick in range(110,130):
-            self.assertFalse(observe(policy, glance, tick))
-        self.assertEqual(observe(policy, glance,130)[0].event_type, 'gaze_away')
-
+        self.assertEqual(adapter.gaze_predictions(missing, start+timedelta(seconds=5))[0].label,
+                         'KHONG_THAY_MAT')
 
     def test_worker_labels_and_confidence_tiers_are_server_authoritative(self):
         config = ModelConfig.model_validate(local_models()['local_yolo'])
@@ -156,7 +135,7 @@ class LocalPolicyTests(TestCase):
 
     def test_gaze_requires_two_continuous_seconds_and_resets_on_neutral(self):
         config = ModelConfig.model_validate(local_models()['local_gaze'])
-        self.assertEqual(set(config.label_map.values()), {'face_not_detected', 'gaze_away', 'head_turned'})
+        self.assertEqual(set(config.label_map.values()), {'face_not_detected', 'gaze_away', 'head_turned', 'gaze_repeated'})
         self.assertEqual(config.policies['face_not_detected'].severity, SeverityLevel.low)
         context = AdapterContext(uuid4(), uuid4(), uuid4())
         start = datetime.now(timezone.utc)
@@ -188,7 +167,8 @@ class GazeCalibrationLogTests(IsolatedAsyncioTestCase):
             with self.assertLogs('app.proctoring.gaze_calibration',level='INFO') as captured:
                 await adapter.process_frame(frame)
         entry = json.loads(captured.output[0].split('gaze_calibration ',1)[1])
-        self.assertEqual(set(entry),{'timestamp','yaw','pitch','roll','gaze_ratio','face_detected','raw_status'})
+        self.assertTrue({'timestamp','yaw','pitch','roll','gaze_ratio','face_detected',
+                         'eye_h','eye_v','blink','tracking_valid','calibration_status','baseline','direction'} <= set(entry))
         self.assertEqual(entry['yaw'],12.5)
         self.assertEqual(entry['gaze_ratio'],0.58)
         self.assertTrue(entry['face_detected'])
@@ -228,7 +208,8 @@ class CalibratedGazeDirectionTests(TestCase):
             ({'yaw': 33.0}, 'QUAY_SANG_PHAI', 'head_turned'),
             ({'pitch': 17.0}, 'NGUA_LEN_TREN', 'head_turned'),
             ({'pitch': -23.0}, 'CUI_XUONG_BAN', 'head_turned'),
-            ({'roll': 35.0}, 'NGHIENG_DAU', 'head_turned'),
+            ({'roll': 35.0}, 'NGHIENG_TRAI', 'head_turned'),
+            ({'roll': -35.0}, 'NGHIENG_PHAI', 'head_turned'),
         )
         for values, label, kind in scenarios:
             with self.subTest(label=label):

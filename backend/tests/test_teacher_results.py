@@ -17,7 +17,7 @@ from app.main import app
 from app.models.entities import (Answer, AttemptStatus, AuditLog, Class, ClassEnrollment, Exam,
                                 ExamAssignment, ExamAttempt, ExamQuestion, ExamQuestionDrawRule,
                                 ExamStatus, ProctoringSession, Question, QuestionBank, QuestionType,
-                                StudentCardReference, User, UserRole, DetectionEvent, ViolationLog)
+                                StudentCardReference, User, UserRole, DetectionEvent, ViolationLog, ProctorGazeBaseline)
 
 
 @compiles(JSONB, 'sqlite')
@@ -36,7 +36,7 @@ class TeacherResultsTests(TestCase):
             connection.create_function('gen_random_uuid', 0, lambda: uuid4().hex)
             connection.create_function('num_nonnulls', -1, lambda *args: sum(value is not None for value in args))
         for model in (User, StudentCardReference, Class, ClassEnrollment, QuestionBank, Question, Exam,
-                      ExamAssignment, ExamQuestionDrawRule, ExamQuestion, ExamAttempt, Answer, AuditLog, ProctoringSession, ViolationLog, DetectionEvent):
+                      ExamAssignment, ExamQuestionDrawRule, ExamQuestion, ExamAttempt, Answer, AuditLog, ProctoringSession, ViolationLog, DetectionEvent, ProctorGazeBaseline):
             model.__table__.create(engine)
         self.db = self.enterContext(Session(engine, expire_on_commit=False))
         self.teacher, self.other, self.student, self.active, self.waiting, self.direct, self.admin = [

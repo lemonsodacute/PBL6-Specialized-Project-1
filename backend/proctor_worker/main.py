@@ -21,6 +21,7 @@ if os.environ.get('PROCTOR_DIAGNOSTICS','').lower() in {'1','true','yes'}:
     if not logger.hasHandlers():
         logger.addHandler(logging.StreamHandler())
 MAX_BYTES = 1024 * 1024
+GAZE_TIMEOUT_SECONDS = 1.5  # Bound gaze latency below the backend's 5s timeout.
 
 
 class YoloChild:
@@ -64,7 +65,8 @@ async def lifespan(app):
     if len(key) < 32:
         raise RuntimeError('Provision the local worker key before startup')
     app.state.key = key
-    app.state.busy = False
+    app.state.object_busy = False
+    app.state.gaze_task = None
     app.state.yolo = YoloChild()
     app.state.gaze = None
     try:
@@ -81,7 +83,8 @@ async def lifespan(app):
         yield
     finally:
         await app.state.yolo.stop()
-        if app.state.gaze:
+        task = app.state.gaze_task
+        if app.state.gaze and (task is None or task.done()):
             await run_in_threadpool(app.state.gaze.close)
 
 
@@ -119,15 +122,40 @@ def gaze_infer(tracker, data):
     return tracker.analyze_frame(frame)
 
 
+async def bounded_gaze(data):
+    # Cancelling an HTTP request cannot kill native MediaPipe work. Keep its
+    # task alive and exclusive, discard its late result, and never hold YOLO's
+    # lock while waiting. A hung tracker has at most one outstanding job.
+    pending = getattr(app.state, 'gaze_task', None)
+    if not app.state.gaze or (pending is not None and not pending.done()):
+        return Gaze(status='UNAVAILABLE')
+
+    async def run():
+        try:
+            return await run_in_threadpool(gaze_infer, app.state.gaze, data)
+        except Exception:
+            return Gaze(status='UNAVAILABLE')
+
+    task = asyncio.create_task(run())
+    app.state.gaze_task = task
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), GAZE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        return Gaze(status='UNAVAILABLE')
+
+
 @app.post('/infer', response_model=Result, response_model_exclude_none=True)
 async def infer(request: Request, module: Literal['object_detection', 'gaze', 'both']='both'):
     started = perf_counter()
     try: trace=str(UUID(request.headers.get('x-proctor-trace','')))
     except ValueError: trace=str(uuid4())
     diagnostics=os.environ.get('PROCTOR_DIAGNOSTICS','').lower() in {'1','true','yes'}
-    if app.state.busy:
+    needs_objects = module in ('both', 'object_detection')
+    if needs_objects and getattr(app.state, 'object_busy', False):
         raise HTTPException(429, 'Worker busy')
-    app.state.busy = True
+    if needs_objects:
+        app.state.object_busy = True
+    object_lock_held = needs_objects
     try:
         mime = request.headers.get('content-type')
         if mime not in ('image/jpeg', 'image/png'):
@@ -149,11 +177,13 @@ async def infer(request: Request, module: Literal['object_detection', 'gaze', 'b
                 objects = await app.state.yolo.detect(data)
             except Exception:
                 objects = Objects(status='UNAVAILABLE')
+            app.state.object_busy = False
+            object_lock_held = False
             times['yolo'] = (perf_counter()-start)*1000
         if module in ('both', 'gaze'):
             start = perf_counter()
             try:
-                gaze = await run_in_threadpool(gaze_infer, app.state.gaze, data) if app.state.gaze else Gaze(status='UNAVAILABLE')
+                gaze = await bounded_gaze(data)
             except Exception:
                 gaze = Gaze(status='UNAVAILABLE')
             times['gaze'] = (perf_counter()-start)*1000
@@ -166,4 +196,5 @@ async def infer(request: Request, module: Literal['object_detection', 'gaze', 'b
                 'timings_ms':times}, separators=(',', ':')))
         return Result(object_detection=objects, gaze=gaze, timings_ms=times)
     finally:
-        app.state.busy = False
+        if object_lock_held:
+            app.state.object_busy = False

@@ -9,7 +9,7 @@ export type ExamAttemptState = { count: number; completed: number };
 export type ExamAction = 'edit' | 'publish' | 'close' | 'delete' | 'request_delete' | 'cancel_delete' | 'approve_delete' | 'reject_delete';
 type Item = { label: string; href?: string; action?: ExamAction; disabled?: boolean; tone?: 'warning' | 'danger' };
 
-export function ExamActions({ exam, attempts, onAction, role = 'teacher', actorId }: { exam: ManagedExam; attempts?: ExamAttemptState; onAction: (action: ExamAction) => void; role?: 'admin' | 'teacher'; actorId?: string }) {
+export function ExamActions({ exam, attempts, onAction, role = 'teacher', actorId, compact = false }: { exam: ManagedExam; attempts?: ExamAttemptState; onAction: (action: ExamAction) => void; role?: 'admin' | 'teacher'; actorId?: string; compact?: boolean }) {
   const known = attempts !== undefined; const hasAttempts = known && attempts.count > 0;
   const draft = exam.status === 'draft'; const closed = exam.status === 'closed';
   const published = exam.status === 'published' || exam.status === 'ongoing';
@@ -44,7 +44,7 @@ export function ExamActions({ exam, attempts, onAction, role = 'teacher', actorI
     : hasAttempts && role === 'admin' ? 'Chỉ có thể xóa đề đã có bài làm sau khi giảng viên chủ đề gửi yêu cầu.'
     : hasAttempts ? 'Đề đã có bài làm: chỉ Admin mới có thể xóa sau khi giảng viên yêu cầu, và bài nộp vẫn được lưu.' : '';
   return <div className={styles.actions}>
-    <Link className={`ui-button ui-button-outline ui-button-sm ${styles.preview}`} href={previewHref} aria-label={`Xem toàn bộ đề thi ${exam.title}`}><Eye size={16} aria-hidden="true" /><span>Xem đề</span></Link>
+    {!compact && <Link className={`ui-button ui-button-outline ui-button-sm ${styles.preview}`} href={previewHref} aria-label={`Xem toàn bộ đề thi ${exam.title}`}><Eye size={16} aria-hidden="true" /><span>Xem đề</span></Link>}
     {primary.href ? <Link className={`ui-button ui-button-outline ui-button-sm ${styles.primary}`} href={primary.href}>{primary.label}{primary.href === resultsHref && <ArrowRight size={16} aria-hidden="true" />}</Link>
       : <Button variant="outline" size="sm" className={styles.primary} onClick={() => onAction('edit')}>{primary.label}</Button>}
     <ActionMenu label={`Thao tác đề ${exam.title}`} note={note} items={items.map(item=>({label:item.label,href:item.href,disabled:item.disabled,tone:item.tone,onSelect:()=>{if(item.action)onAction(item.action);}}))}/>

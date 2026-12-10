@@ -158,25 +158,68 @@ test('stale pagination and sort parameters cannot hide actionable sections',asyn
 });
 
 test('submitted exams appear only in results while history describes individual attempts',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await setup(page);await page.goto('/student/grades');
   const row=page.getByRole('row').filter({hasText:'Đề C đã nộp'});
   await expect(row).toContainText('0 / 20');
   await expect(row.getByRole('link',{name:'Xem kết quả',exact:true})).toHaveAttribute('href','/student/attempts/attempt-C/result');
   await expect(page.getByRole('row').filter({hasText:'Đề B đang làm'})).toHaveCount(0);
   await page.goto('/student/history');
-  await expect(page.getByRole('columnheader')).toHaveText(['Đề thi','Lần làm','Bắt đầu lúc','Nộp lúc','Thời lượng','Trạng thái','Thao tác']);
-  await expect(page.getByRole('row').filter({hasText:'Đề B đang làm'}).getByRole('link',{name:'Tiếp tục làm bài'})).toBeVisible();
+  await expect(page.getByRole('columnheader')).toHaveText(['Đề thi','Lớp','Lần làm','Bắt đầu lúc','Nộp lúc','Thời lượng','Trạng thái','Thao tác']);
+  const working=page.getByRole('row').filter({hasText:'Đề B đang làm'});
+  await expect(working.getByRole('link',{name:'Tiếp tục làm bài'})).toBeVisible();
+  await expect(working.getByRole('cell').nth(3)).not.toBeEmpty();
+  await expect(working.getByRole('cell').nth(4)).toHaveText('—');
+  await expect(page.getByRole('row').filter({hasText:'Đề C đã nộp'}).getByRole('cell').nth(4)).not.toHaveText('—');
   await expect(page.getByRole('columnheader',{name:'Điểm',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Không thể tải trang',exact:true})).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
-test('pending grading never presents a partial score as final',async({page})=>{
-  await setup(page);
-  await page.route('**/api/v1/attempts/mine?**',route=>route.fulfill({headers,json:{data:[{id:'pending',exam_id:'C',exam_title:'Đề chờ chấm',status:'submitted',score:3,max_score:10,final_score:null,grading_pending:true,classes:[]}],meta:{total:1,page:1,limit:20}}}));
+test('completed exam opens the latest submitted attempt and keeps its partial score hidden', async ({ page }) => {
+  const fixture = await setup(page);
+  const exam = fixture.rows[2];
+  const first = exam.attempt!;
+  const latest = {
+    ...first, id: 'attempt-C-second', attempt_number: 2,
+    score: 3, max_score: 10, final_score: null, grading_pending: true,
+  };
+  exam.max_attempts = 2;
+  exam.attempt = latest;
+  exam.attempts = [first, latest];
+
+  const responsePath = `/api/v1/attempts/${latest.id}/result`;
+  await page.route(`**${responsePath}`, route => route.fulfill({ headers, json: { data: {
+    ...latest, exam_title: exam.title, show_answers: false,
+    questions: [{
+      question_id: 'essay-C', order_index: 0, type: 'essay', content: 'Giải thích cách làm của bạn.',
+      options_json: null, student_answer: 'Câu trả lời của lần làm thứ hai', is_correct: null,
+      points_awarded: null, points: 7, explanation: null, correct_answer: null,
+    }],
+  } } }));
+
+  await page.goto('/student/exams');
+  const completed = page.locator('[data-exam-group="completed"]');
+  await expect(completed.getByRole('heading', { name: exam.title, exact: true })).toBeVisible();
+  const examCard = card(page, exam.title);
+  await expect(examCard.getByText('Đang chờ chấm', { exact: true })).toBeVisible();
+  const [response] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === responsePath && response.request().method() === 'GET'),
+    examCard.getByRole('link', { name: 'Xem bài đã nộp', exact: true }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  await expect(page).toHaveURL(new RegExp(`/student/attempts/${latest.id}/result$`));
+  await expect(page.getByRole('heading', { name: exam.title, exact: true })).toBeVisible();
+  const totalScore = page.locator('.result-summary-grid .ui-card').filter({ hasText: 'Điểm tổng' });
+  await expect(totalScore.getByText('Đang chờ chấm', { exact: true })).toBeVisible();
+  await expect(totalScore).not.toContainText('3 / 10');
+  await expect(page.getByText('Câu trả lời của lần làm thứ hai', { exact: true })).toBeVisible();
+
   await page.goto('/student/grades');
-  const row=page.getByRole('row').filter({hasText:'Đề chờ chấm'});
+  const row = page.getByRole('row').filter({ hasText: exam.title });
   await expect(row).toContainText('Đang chờ chấm');
   await expect(row).not.toContainText('3 / 10');
-  await expect(row.getByRole('link',{name:'Xem bài đã nộp',exact:true})).toBeVisible();
+  await expect(row.getByRole('link', { name: 'Xem bài đã nộp', exact: true })).toHaveAttribute('href', `/student/attempts/${latest.id}/result`);
 });
 
 test('successful submission stops the attempt and updates exams/results without F5',async({page})=>{

@@ -20,6 +20,7 @@ const guidance: Record<string, string> = {
   multiple_faces: 'Vui lòng đảm bảo chỉ có bạn trong khung hình.',
   person_in_background: 'Vui lòng đảm bảo chỉ có bạn trong khung hình.',
   gaze_away: 'Vui lòng tập trung vào màn hình làm bài.',
+  gaze_repeated: 'Hệ thống ghi nhận nhiều lượt nhìn lệch ngắn. Vui lòng tập trung vào màn hình làm bài.',
   head_turned: 'Vui lòng quay lại nhìn màn hình làm bài.',
   tab_switch: 'Vui lòng ở lại trang làm bài, không chuyển sang thẻ khác.',
   window_blur: 'Vui lòng quay lại cửa sổ làm bài.',
@@ -93,7 +94,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   const allWarnings: StudentWarning[] = [
     ...browser.map(item => ({ key: item.id, type: item.event_type, detail: item.delivery === 'sent' ? 'Đã ghi nhận để giáo viên xem xét.' : item.delivery === 'failed' ? 'Chưa gửi được cảnh báo tới máy chủ. Vui lòng kiểm tra kết nối mạng.' : 'Đang gửi cảnh báo tới máy chủ…' })),
     ...stored.map(item => ({ key: `${item.id}:${item.occurrence_count}`, type: item.event_type, count: item.type_occurrence_count ?? item.occurrence_count,
-      title: (item.event_type === 'gaze_away' || item.event_type === 'head_turned') && item.direction_label ? item.direction_label : undefined,
+      title: ['gaze_away', 'head_turned', 'gaze_repeated'].includes(item.event_type) && item.direction_label ? item.direction_label : undefined,
       detail: 'Đã ghi nhận để giáo viên xem xét.' })),
   ];
 
@@ -104,7 +105,14 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   const pending = enabled && acknowledged?.attemptId === attemptId
     ? allWarnings.filter(item => !acknowledged.keys.includes(item.key))
     : [];
-  const warnings = [...new Map(pending.map(item => [item.type, item] as const)).values()];
+  // Preserve separate gaze directions. API rows are newest first: keep the
+  // first occurrence rather than letting an older row overwrite its title.
+  const grouped = new Map<string, StudentWarning>();
+  for (const item of pending) {
+    const group = `${item.type}:${item.title ?? ''}`;
+    if (!grouped.has(group)) grouped.set(group, item);
+  }
+  const warnings = [...grouped.values()];
 
   const acknowledge = useCallback(() => {
     if (!pending.length) return;
@@ -150,12 +158,11 @@ export function StudentWarnings({ state, visible = true }: { state: ReturnType<t
           <div className={styles.icon}><AlertTriangle size={28} strokeWidth={2} aria-hidden="true" /></div>
           <h2 id={titleId}>Cảnh báo giám sát</h2>
           <div id={descriptionId} className={styles.content}>
-            {state.warnings.slice(0, 3).map(item => <div key={item.type} className={styles.item}>
+            {state.warnings.map(item => <div key={`${item.type}:${item.title ?? ''}`} className={styles.item}>
               <strong>{item.title ?? labels[item.type] ?? 'Hoạt động cần chú ý'}</strong>
               <p>{guidance[item.type] ?? 'Vui lòng kiểm tra và tuân thủ quy định của bài thi.'}</p>
               <small>{item.count ? `Số lần ghi nhận: ${item.count} · ` : ''}{item.detail}</small>
             </div>)}
-            {state.warnings.length > 3 && <p className={styles.more}>Còn {state.warnings.length - 3} loại cảnh báo khác đã được ghi nhận.</p>}
           </div>
           <p className={styles.note}>Đây là tín hiệu cần giáo viên xem xét, chưa phải kết luận gian lận.</p>
           <button className={styles.confirm} type="button" onClick={state.acknowledge}>Đã hiểu, tiếp tục làm bài</button>
