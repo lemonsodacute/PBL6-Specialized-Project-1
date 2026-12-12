@@ -16,6 +16,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+/DEV_ACCOUNTS.md
 
 # Private biometric data and experiment outputs; retain public test fixtures.
 /data/face_verification/
