@@ -1,0 +1,4 @@
+Mô hình,Parameters (M),FLOPs (G),Top-1 Accuracy (%),Precision (%),Recall (%),F1-Score (%),Inference Time (ms)
+CustomCNN,1.21,,78.06,52.76,53.66,75.24,
+MobileNetV4s,2.5,,77.16,65.54,68.28,77.58,
+ResNet-50,,,,94.0,93.0,93.0,
