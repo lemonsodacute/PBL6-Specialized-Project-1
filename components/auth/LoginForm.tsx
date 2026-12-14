@@ -14,13 +14,14 @@ import { PublicBrand } from '@/components/public/PublicBrand';
 import { publicTypography } from '@/components/public/typography';
 import homeStyles from '@/components/public/PublicHome.module.css';
 import styles from './LoginForm.module.css';
+import { ReadingOwl } from './ReadingOwl';
 import canvasStyles from '@/components/ui/DottedCanvas.module.css';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 type FieldName = 'fullName' | 'email' | 'password' | 'confirmPassword' | 'token';
 const titles: Record<Mode, string> = { login: 'Đăng nhập', register: 'Đăng ký', forgot: 'Quên mật khẩu', reset: 'Đặt lại mật khẩu' };
 const subtitles: Record<Mode, string> = {
-  login: 'Đăng nhập để tiếp tục vào hệ thống.',
+  login: 'Tiếp tục với tài khoản ProctoOwl của bạn.',
   register: 'Tạo tài khoản để bắt đầu sử dụng ProctoOwl.',
   forgot: 'Nhập email của tài khoản cần khôi phục.',
   reset: 'Nhập mã đặt lại và chọn mật khẩu mới cho tài khoản.',
@@ -37,6 +38,10 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
   const [focusTarget, setFocusTarget] = useState<FieldName | 'form' | null>(null);
   // Transition state only: validation, API calls, session and role-based redirects are unchanged.
   const [sliding, setSliding] = useState(false);
+  // The server-rendered form can appear before its client handlers are connected.
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => { setInteractive(true); }, []);
+  const controlsDisabled = !interactive || pending || sliding;
   const slideLocked = useRef(false);
   const slideTimer = useRef<number | null>(null);
   useEffect(() => () => { if (slideTimer.current) window.clearTimeout(slideTimer.current); }, []);
@@ -125,7 +130,7 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
     } finally { submitting.current = false; setPending(false); }
   };
   const fieldProps = (field: FieldName) => ({
-    id: `auth-${field}`, name: field, value: values[field], disabled: pending || sliding,
+    id: `auth-${field}`, name: field, value: values[field], disabled: controlsDisabled,
     'aria-invalid': !!errors[field], 'aria-describedby': [errors[field] ? `auth-${field}-error` : '', field === 'password' && newPassword ? 'password-help' : ''].filter(Boolean).join(' ') || undefined,
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => update(field, event.target.value),
   });
@@ -139,12 +144,12 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
       data-auth-layout={mode === 'register' ? 'register' : 'login'}
       aria-label="Đăng nhập và đăng ký">
       <div className={styles.formPane}>
-      <div className="login-heading"><p className="eyebrow">Hệ thống thi trực tuyến</p><h1>{titles[mode]}</h1><p>{subtitles[mode]}</p></div>
+      <div className="login-heading"><h1>{titles[mode]}</h1><p>{subtitles[mode]}</p></div>
       <form ref={form} onSubmit={handleSubmit} className="login-form" noValidate aria-busy={pending}>
         {mode === 'register' && <div className="auth-field"><label htmlFor="auth-fullName">Họ và tên</label><Input {...fieldProps('fullName')} required autoComplete="name" />{fieldError('fullName')}</div>}
         {mode === 'reset' && <div className="auth-field"><label htmlFor="auth-token">Mã đặt lại</label><Input {...fieldProps('token')} required autoComplete="one-time-code" />{fieldError('token')}</div>}
         {mode !== 'reset' && <div className="auth-field"><label htmlFor="auth-email">Email</label><Input {...fieldProps('email')} required type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} placeholder="ban@example.com" />{fieldError('email')}</div>}
-        {mode === 'register' && <fieldset className="auth-role"><legend>Vai trò</legend><label><input type="radio" name="role" value="student" checked readOnly disabled={pending} />Sinh viên</label><HelperText>Tài khoản giảng viên do quản trị viên cấp.</HelperText></fieldset>}
+        {mode === 'register' && <fieldset className="auth-role"><legend>Vai trò</legend><label><input type="radio" name="role" value="student" checked readOnly disabled={controlsDisabled} />Sinh viên</label><HelperText>Tài khoản giảng viên do quản trị viên cấp.</HelperText></fieldset>}
         {mode !== 'forgot' && <div className="auth-field"><label htmlFor="auth-password">{mode === 'reset' ? 'Mật khẩu mới' : 'Mật khẩu'}</label><PasswordInput key={`${mode}-password`} {...fieldProps('password')} required autoComplete={newPassword ? 'new-password' : 'current-password'} />
           {newPassword && <HelperText id="password-help">Từ 8 đến 128 ký tự. Nên dùng mật khẩu dài và riêng cho tài khoản này.</HelperText>}{fieldError('password')}
           {newPassword && <PasswordStrength value={values.password} />}
@@ -152,26 +157,28 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
         {newPassword && <div className="auth-field"><label htmlFor="auth-confirmPassword">Xác nhận mật khẩu</label><PasswordInput {...fieldProps('confirmPassword')} required autoComplete="new-password" toggleLabel="mật khẩu xác nhận" />{fieldError('confirmPassword')}</div>}
         {error && <p role="alert" tabIndex={-1} data-form-error className="auth-message error" {...borderProps('danger')}>{error}</p>}
         {notice && <p role="status" className="auth-message success" {...borderProps('success')}>{notice}</p>}
-        <Button type="submit" size="lg" loading={pending} disabled={pending || sliding} className={`login-submit ${homeStyles.button} ${homeStyles.primaryButton}`}>{pending ? mode === 'register' ? 'Đang đăng ký…' : mode === 'login' ? 'Đang đăng nhập…' : 'Đang xử lý…' : mode === 'forgot' ? 'Yêu cầu đặt lại mật khẩu' : titles[mode]}</Button>
+        <Button type="submit" size="lg" loading={pending} disabled={controlsDisabled} className={`login-submit ${homeStyles.button} ${homeStyles.primaryButton}`}>{pending ? mode === 'register' ? 'Đang đăng ký…' : mode === 'login' ? 'Đang đăng nhập…' : 'Đang xử lý…' : mode === 'forgot' ? 'Yêu cầu đặt lại mật khẩu' : titles[mode]}</Button>
       </form>
       <div className="login-links">
-        {mode === 'login' ? <><button type="button" disabled={pending || sliding} onClick={() => changeMode('forgot')}>Quên mật khẩu?</button><button type="button" disabled={pending || sliding} onClick={() => changeMode('register')}>Tạo tài khoản</button></>
-          : <button type="button" disabled={pending || sliding} onClick={() => changeMode('login')}>Quay lại đăng nhập</button>}
-        {mode === 'forgot' && <button type="button" disabled={pending || sliding} onClick={() => changeMode('reset')}>Tôi đã có mã đặt lại</button>}
+        {mode === 'login' ? <><button type="button" disabled={controlsDisabled} onClick={() => changeMode('forgot')}>Quên mật khẩu?</button><button type="button" disabled={controlsDisabled} onClick={() => changeMode('register')}>Tạo tài khoản</button></>
+          : <button type="button" disabled={controlsDisabled} onClick={() => changeMode('login')}>Quay lại đăng nhập</button>}
+        {mode === 'forgot' && <button type="button" disabled={controlsDisabled} onClick={() => changeMode('reset')}>Tôi đã có mã đặt lại</button>}
       </div>
       </div>
       <div className={styles.overlayTrack} aria-label="Chuyển đổi giữa đăng nhập và đăng ký">
         <div className={styles.overlayPanel}>
           <div className={`${styles.overlaySide} ${styles.overlayLeft}`} aria-hidden={mode !== 'register'}>
-            <h2>Welcome Back!</h2>
+            <ReadingOwl />
+            <h2 lang="en">Welcome Back!</h2>
             <p>Đã có tài khoản ProctoOwl? Đăng nhập để tiếp tục học tập và giảng dạy.</p>
-            <button type="button" className={styles.overlayButton} disabled={pending || sliding || mode !== 'register'}
+            <button type="button" className={styles.overlayButton} disabled={controlsDisabled || mode !== 'register'}
               tabIndex={mode === 'register' ? 0 : -1} onClick={() => changeMode('login')}>Đăng nhập</button>
           </div>
           <div className={`${styles.overlaySide} ${styles.overlayRight}`} aria-hidden={mode === 'register'}>
-            <h2>Hello, Friend!</h2>
-            <p>Chào mừng đến với ProctoOwl. Tạo tài khoản sinh viên để bắt đầu.</p>
-            <button type="button" className={styles.overlayButton} disabled={pending || sliding || mode === 'register'}
+            <ReadingOwl />
+            <h2 lang="en">Hello, Friend!</h2>
+            <p>Tạo tài khoản sinh viên để tham gia lớp học và làm bài thi trên ProctoOwl.</p>
+            <button type="button" className={styles.overlayButton} disabled={controlsDisabled || mode === 'register'}
               tabIndex={mode === 'register' ? -1 : 0} onClick={() => changeMode('register')}>Đăng ký</button>
           </div>
         </div>

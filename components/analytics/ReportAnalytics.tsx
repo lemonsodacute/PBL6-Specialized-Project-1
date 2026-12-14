@@ -78,7 +78,7 @@ export function OverviewAnalytics({ refreshKey }: { refreshKey: number }) {
           onClick={() => setDemoEnabled(value => !value)} aria-pressed={demoEnabled}>
           {demoEnabled ? 'Tắt dữ liệu demo' : 'Xem dữ liệu demo'}
         </button>}
-        <Link className="ui-button ui-button-outline" href="/dashboard/reports">Mở báo cáo thật<ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <Link className="ui-button ui-button-outline" href="/dashboard/reports">{demoEnabled ? 'Mở báo cáo thật' : 'Xem báo cáo chi tiết'}<ArrowUpRight size={16} aria-hidden="true" /></Link>
       </div></div>
     {canShowDemo && demoEnabled && data && !loading && !error && <div role="status" style={{ border: '2px dashed #bd7500', borderRadius: 10, padding: 12, marginBottom: 14, fontWeight: 700 }}>DEMO — DỮ LIỆU MÔ PHỎNG · Không phải số liệu thực, không lưu vào cơ sở dữ liệu.</div>}
     {loading ? <LoadingSkeleton rows={3} /> : error ? <div className="an-inline-error" role="alert"><p>{error}</p><Button variant="outline" size="sm" onClick={() => setVersion(value => value + 1)}>Tải lại phân tích</Button></div> : shown && <>

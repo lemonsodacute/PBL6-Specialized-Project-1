@@ -10,17 +10,6 @@ import { formatCalendarDateTime } from '@/lib/calendar-date';
 import type { User } from '@/types';
 import styles from './StudentHeroExam.module.css';
 
-// The same geometric face and eyes as the public mascot, kept static in the workspace.
-function StudentOwl() {
-  return <svg className={styles.owl} viewBox="100 60 320 210" aria-hidden="true" fill="none" data-chat-avoid>
-    <path d="M133 177L108 63L193 91Q260 66 327 91L412 63L387 177Q414 249 396 314H124Q106 249 133 177Z" fill="#006D77" />
-    <path d="M198 104Q230 101 260 132Q290 101 322 104Q379 107 379 174Q379 243 315 247Q283 245 260 224Q237 245 205 247Q141 243 141 174Q141 107 198 104Z" fill="#ECF5EB" />
-    {[204,316].map(cx => <g key={cx}><circle cx={cx} cy="173" r="44" fill="#FFFDF4"/><circle cx={cx} cy="174" r="28" fill="#E9C777"/><circle cx={cx} cy="174" r="19" fill="#183D43"/><circle cx={cx+7} cy="166" r="7" fill="#FFFDF4"/></g>)}
-    <path d="M248 222Q260 215 272 222L260 240Z" fill="#DDAE50" />
-    <path d="M165 122Q191 104 217 117M303 117Q329 104 355 122" stroke="#00616B" strokeWidth="7" strokeLinecap="round"/>
-  </svg>;
-}
-
 export function StudentHeroExam({ event, user, now }: { event: CalendarEvent; user: User | null; now: number }) {
   if (!event.exam) return null;
   const exam = { ...event.exam, end_time: event.end?.toISOString() ?? '' };
@@ -36,11 +25,9 @@ export function StudentHeroExam({ event, user, now }: { event: CalendarEvent; us
     ...(requirement.require_camera ? [{ title:'Thẻ sinh viên', done:user?.student_card_status === 'VERIFIED', detail:cardKnown ? user?.student_card_status === 'VERIFIED' ? 'Đã xác thực' : 'Cần kiểm tra trong hồ sơ' : 'Xem trạng thái trong hồ sơ', href:'/student/profile' }] : []),
   ];
   return <section className={styles.hero} aria-label="Kỳ thi ưu tiên" data-chat-avoid>
-    <StudentOwl />
     <div className={styles.card} data-exam-status={state.status} {...borderProps('exams')}>
       <div className={styles.exam}>
         <span className={styles.status}>{state.canRetry ? `Có thể làm lại · Còn ${Math.max(0,(exam.max_attempts??1)-state.attempts.length)} lượt` : state.status === 'upcoming' ? days > 1 ? `Còn ${days} ngày` : 'Sắp diễn ra' : state.label}</span>
-        <p className={styles.context}>Kỳ thi trong khoảng lịch đang xem</p>
         <h2>{event.exam.title}</h2>
         {!!event.courseNames?.length && <p className={styles.course}>{event.courseNames.join(' · ')}</p>}
         <ul className={styles.meta}>

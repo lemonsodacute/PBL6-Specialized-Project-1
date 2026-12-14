@@ -69,16 +69,26 @@ for (const width of [390,1024,1440]) for (const theme of ['light','dark'] as con
       await page.getByRole('img',{name:'80–100%: 2 bài',exact:true}).focus();
       await expect(page.getByRole('region',{name:'Phân bố điểm'}).getByRole('status')).toContainText('80–100% · 2 bài');
       await expect(page.getByRole('region',{name:'Báo cáo bài thi',exact:true}).getByRole('table')).toBeVisible();
-      if(width===390) {
-        const tableRegion=page.getByRole('region',{name:'Báo cáo bài thi',exact:true});
+      const tableRegion=page.getByRole('region',{name:'Báo cáo bài thi',exact:true});
+      const firstStudent=tableRegion.getByRole('row').nth(1);
+      if (width===390) {
+        // Phone cards keep each value and its column label together without horizontal scrolling.
+        expect(await tableRegion.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+        await expect(firstStudent).toHaveCSS('display','block');
+        await expect(firstStudent.getByRole('cell')).toHaveCount(8);
+        await expect(firstStudent.locator('[data-label="MSSV"]')).toHaveText('SV000');
+        await expect(firstStudent.locator('[data-label="Họ tên"]')).toHaveText('Sinh viên 0');
+        await expect(firstStudent.getByRole('link',{name:'Xem'})).toHaveAttribute('href','/dashboard/reports/attempts/attempt-0');
+      }
+      if (width===1024) {
         expect(await tableRegion.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
-        await expect(tableRegion.getByRole('row').nth(1).getByRole('cell').nth(1)).toHaveCSS('white-space','nowrap');
+        await expect(firstStudent.getByRole('cell').nth(1)).toHaveCSS('white-space','nowrap');
       }
       await expect(page.getByRole('search',{name:'Bộ lọc báo cáo'})).not.toHaveClass(/ui-card/);
     }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(await page.locator('h1').evaluate(node=>parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(28);
-    await expect(page.locator('.sidebar')).toHaveCSS('background-color','rgb(0, 109, 119)');
+    await expect(page.locator('.sidebar')).toHaveCSS('background-color',theme==='dark'?'rgb(11, 24, 31)':'rgb(0, 109, 119)');
     await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
     await page.evaluate(()=>{(document.activeElement as HTMLElement)?.blur();window.scrollTo(0,0);});
     await page.screenshot({path:`artifacts/admin-analytics-redesign/${path==='/admin'?'dashboard':'reports'}-${width}-${theme}.png`,fullPage:true,animations:'disabled',style:'nextjs-portal{display:none!important}'});

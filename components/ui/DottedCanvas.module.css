@@ -5,10 +5,6 @@
   background: var(--login-canvas-bg) var(--login-canvas-pattern) 0 0 / var(--login-canvas-spacing) repeat;
 }
 
-:global(html[data-theme='dark']) .canvas:global(.app-shell.neo-dashboard-shell)[data-role='student'] {
-  background-image: radial-gradient(color-mix(in srgb, var(--dark-border) 30%, var(--dark-bg)) 1.5px, transparent 2px);
-}
-
 :global(html[data-theme='dark']) .canvas:global(.app-shell)[data-role='student']:has(:global(.student-attempt-collection)) {
   background: var(--dark-bg);
 }

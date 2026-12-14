@@ -80,6 +80,9 @@
 .app-shell[data-role='admin'] .admin-collection[data-collection='knowledge'] .admin-record-avatar { background:var(--tag-soft); color:var(--tag-ink); }
 .app-shell[data-role='admin'] .admin-collection[data-collection='reports'] th:first-child { width:24%; }
 .app-shell[data-role='admin'] .admin-collection[data-collection='reports'] th:last-child { width:90px; }
+@media (min-width: 768px) {
+  .app-shell[data-role='admin'] .admin-collection[data-collection='reports'] td:nth-child(2) { white-space: nowrap; }
+}
 .app-shell[data-role='admin'] .admin-collection .admin-exam-actions { display:flex; justify-content:flex-end; }
 .app-shell[data-role='admin'] .admin-collection .admin-exam-actions > div { flex-wrap:nowrap; gap:8px; }
 .app-shell[data-role='admin'] .admin-collection .admin-exam-actions .ui-button:not(.action-menu-trigger) { min-height:38px; padding:6px 10px; border:1px solid var(--border); border-radius:9px; background:var(--surface); color:var(--text-primary); font-size:11px; white-space:nowrap; }

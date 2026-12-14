@@ -13,7 +13,7 @@
   margin: var(--workspace-nav-inset) 0 var(--workspace-nav-inset) var(--workspace-nav-inset);
   padding: 12px 10px;
   border-radius: var(--workspace-nav-radius);
-  box-shadow: var(--shadow-medium);
+  box-shadow: 0 8px 24px rgb(0 62 66 / 10%);
   overflow: clip;
   transition: width var(--workspace-sidebar-motion) ease-out, flex-basis var(--workspace-sidebar-motion) ease-out;
 }
@@ -23,7 +23,7 @@
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 12px;
 }
 
 .shell:global(.app-shell) .sidebarHeader :global(.brand) {
@@ -48,15 +48,22 @@
   margin: 0 0 4px;
   padding: 4px 8px;
   font-size: 11px;
+  letter-spacing: .06em;
   font-weight: 700;
 }
 
+:global(html:not([data-theme='dark'])) .shell:global(.app-shell)[data-role='admin'] :global(.sidebar a[aria-current='page']) {
+  background: #fff;
+  color: var(--color-primary);
+  font-weight: 800;
+  box-shadow: none;
+}
 .shell:global(.app-shell) :global(.sidebar .student-profile) { padding: 6px 8px; gap: 8px; }
 .shell:global(.app-shell) :global(.sidebar .student-profile .student-avatar) { width: 32px; height: 32px; flex: 0 0 32px; }
 
 /* Keep the header and bottom actions visible while the navigation scrolls. */
 .shell:global(.app-shell) :global(.sidebar)>*{flex-shrink:0}
-.shell:global(.app-shell) :global(.sidebar nav){flex:1;min-height:0;min-width:0;margin:6px 0;gap:var(--shell-nav-gap);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+.shell:global(.app-shell) :global(.sidebar nav){flex:1;min-height:0;min-width:0;margin:10px 0;gap:var(--shell-nav-gap);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
 .shell:global(.app-shell) :global(.sidebar nav)>*{flex-shrink:0}
 .shell:global(.app-shell) :global(.sidebar nav)::-webkit-scrollbar{width:0;height:0}
 .shell:global(.app-shell) :global(.sidebar :is(nav a,.student-nav-group,.sidebar-bottom a)) {
@@ -97,7 +104,7 @@
   min-height: 44px;
   margin: 0;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / 24%);
+  border: 1px solid transparent;
   border-radius: 10px;
   background: var(--sidebar-hover);
   color: var(--sidebar-active);
@@ -145,6 +152,16 @@
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .support-nav-badge){position:absolute;top:3px;right:3px;min-width:14px;height:14px;padding:0 3px;font-size:9px;line-height:14px}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar [data-navigation-pending]){position:absolute;right:3px;bottom:3px;width:12px;height:12px}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .sidebar-disabled){justify-content:center;overflow:hidden;font-size:0}
+}
+/* Keep both Admin submenus in view on a short laptop display. */
+@media (min-width: 1024px) and (max-height: 842px) and (pointer: fine) {
+  .shell[data-role='admin'] { --shell-nav-gap: 2px; --shell-nav-subitem-height: 32px; }
+  .shell[data-role='admin'] .sidebarHeader { margin-bottom: 4px; }
+  .shell[data-role='admin'] :global(.sidebar .role-label) { display: none; }
+  .shell[data-role='admin']:global(.app-shell) :global(.sidebar nav) { margin-block: 4px; }
+  .shell[data-role='admin']:has(:global(.student-nav-children:not([hidden]))) {
+    --shell-nav-item-height: 36px;
+  }
 }
 @media(max-width:1023px){
   .shell{--workspace-nav-inset:8px}

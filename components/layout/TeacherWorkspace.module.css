@@ -1,7 +1,7 @@
 /* Teacher sidebar and shared teacher/admin topbar. The page canvas retains its existing paint. */
 .shell:global(.app-shell) {
   --teacher-nav-bg: var(--color-primary);
-  --teacher-nav-ink: #cce5e7;
+  --teacher-nav-ink: #ecf8f7;
   --teacher-nav-muted: #cce5e7;
   --teacher-nav-selected: #ffffff;
   --teacher-nav-selected-ink: #006d77;
@@ -12,11 +12,12 @@
   --teacher-bar-ink: #143943;
   --teacher-bar-muted: #597b83;
   --teacher-bar-line: var(--procto-line);
-  --teacher-bar-soft: #deecee;
-  --teacher-bar-accent: #006d77;
-  --teacher-bar-accent-hover: #005b64;
+  --teacher-bar-soft: #f6fafa;
+  --teacher-bar-accent: #e6f5f3;
+  --teacher-bar-accent-ink: #08616b;
+  --teacher-bar-accent-hover: #d5eeeb;
   --teacher-bar-hover: #edf5f5;
-  --teacher-bar-focus: var(--teacher-bar-accent);
+  --teacher-bar-focus: var(--color-primary);
   --teacher-bar-unread: #e82f45;
 }
 
@@ -35,8 +36,9 @@
   --teacher-bar-line: var(--dark-border);
   --teacher-bar-soft: var(--dark-surface-2);
   --teacher-bar-hover: var(--dark-surface-3);
-  --teacher-bar-accent: var(--dark-cta);
-  --teacher-bar-accent-hover: var(--dark-cta-hover);
+  --teacher-bar-accent: var(--dark-surface-3);
+  --teacher-bar-accent-ink: var(--dark-focus);
+  --teacher-bar-accent-hover: var(--dark-surface-2);
   --teacher-bar-focus: var(--dark-focus);
   --teacher-bar-unread: var(--workspace-topbar-unread);
 }
@@ -85,7 +87,7 @@
   gap: var(--shell-role-gap);
   border: 0;
   background: var(--teacher-bar-accent);
-  color: #ffffff;
+  color: var(--teacher-bar-accent-ink);
   font-size: var(--shell-role-font-size);
   font-weight: 800;
   text-decoration: none;
@@ -94,7 +96,7 @@
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-title)::before { display: none; }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-title:hover) { background: var(--teacher-bar-accent-hover); }
 .contextArrow { flex: 0 0 auto; color: var(--teacher-bar-muted); }
-.currentPage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--teacher-bar-ink); font-size: var(--shell-role-font-size); font-weight: 700; }
+.currentPage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--teacher-bar-ink); font-size: 15px; font-weight: 750; }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.header-actions) { flex: 0 0 auto; gap: var(--shell-action-gap); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-bell), :is(.shell, .headerShell) .bar:global(.topbar) :global(.shell-menu-button) {
   border: 1px solid var(--teacher-bar-line);
@@ -116,7 +118,7 @@
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user-name) { max-width: 196px; color: var(--teacher-bar-ink); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user-name strong) { font-size: var(--shell-name-font-size); font-weight: 700; }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user-name small) { color: var(--teacher-bar-muted); font-size: var(--shell-meta-font-size); }
-:is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-avatar) { border: 0; border-radius: 9px; background: var(--teacher-bar-accent); color: #ffffff; }
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-avatar) { border: 0; border-radius: 9px; background: var(--teacher-bar-accent); color: var(--teacher-bar-accent-ink); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user > button > svg) { margin-left: auto; color: var(--teacher-bar-muted); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(:is(a, button):focus-visible) { outline: 3px solid var(--teacher-bar-focus); outline-offset: 4px; }
 

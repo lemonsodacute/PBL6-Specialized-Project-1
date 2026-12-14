@@ -210,10 +210,10 @@ html[data-theme='dark'] {
   --shell-nav-item-height: 40px;
   --shell-nav-padding-block: 5px;
   --shell-nav-padding-inline: 8px;
-  --shell-nav-item-gap: 8px;
-  --shell-nav-gap: 3px;
-  --shell-nav-font-size: 13px;
-  --shell-nav-icon-size: 18px;
+  --shell-nav-item-gap: 10px;
+  --shell-nav-gap: 5px;
+  --shell-nav-font-size: 14px;
+  --shell-nav-icon-size: 19px;
   --shell-collapsed-item-height: 44px;
   --shell-collapsed-icon-size: 20px;
 }
@@ -245,7 +245,7 @@ html[data-theme='dark'] {
   --workspace-topbar-yellow-hover: #f7d36d;
   --student-nav-selected-bg: var(--workspace-topbar-yellow);
   --student-nav-selected-ink: var(--workspace-topbar-ink);
-  --student-nav-selected-radius: 20px;
+  --student-nav-selected-radius: 11px;
   --workspace-topbar-pink: #ffc9d6;
   --workspace-topbar-unread: #c92b46;
   --workspace-topbar-unread-ink: #ffffff;

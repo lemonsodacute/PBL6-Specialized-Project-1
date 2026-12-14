@@ -10,6 +10,7 @@ const menu = [
   { label: 'Quản lý đề thi', href: '/dashboard/exams' },
   { label: 'Tin nhắn', href: '/admin/messages' },
   { label: 'Báo cáo & thống kê', href: '/dashboard/reports' },
+  { label: 'Phúc khảo & giải trình', href: '/dashboard/reviews' },
   { label: 'Nhật ký hệ thống', href: '/dashboard/action-logs' },
 ];
 
@@ -41,7 +42,7 @@ async function checkMenu(page: Page, activeLabel: string) {
   await expect(sidebar.getByRole('link', { name: 'Cài đặt', exact: true })).toHaveCount(1);
   await expect(sidebar.getByRole('link', { name: 'Trợ giúp', exact: true })).toHaveAttribute('href', '/admin/help');
   await expect(nav.locator(':scope > a, :scope > .sidebar-nav-section > button')).toHaveText([
-    'Tổng quan hệ thống', 'Quản lý lớp học', 'Quản lý người dùng', 'Quản lý đề thi', 'Tin nhắn', 'Hỗ trợ AI', 'Báo cáo & thống kê', 'Nhật ký hệ thống',
+    'Tổng quan hệ thống', 'Quản lý lớp học', 'Quản lý người dùng', 'Quản lý đề thi', 'Tin nhắn', 'Hỗ trợ AI', 'Báo cáo & thống kê', 'Phúc khảo & giải trình', 'Nhật ký hệ thống',
   ]);
   await expect(nav.locator('a[href="/admin/student-cards"]')).toHaveCount(1);
   await expect(nav.locator(':scope > a[href="/admin/student-cards"]')).toHaveCount(0);
@@ -53,7 +54,7 @@ test('admin sidebar stays complete across client navigation, history and hard re
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/dashboard'); await checkMenu(page, 'Tổng quan hệ thống');
   // Cross both layout boundaries repeatedly, including the original failing route.
-  for (const index of [3, 4, 5, 1, 2, 6, 0, 3]) {
+  for (const index of [3, 4, 5, 1, 2, 6, 7, 0, 3]) {
     const item = menu[index];
     await page.locator('#workspace-sidebar').getByRole('link', { name: item.label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${item.href}$`));
@@ -81,7 +82,7 @@ test('mobile admin menu stays complete and closes after route selection', async 
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 375, height: 812 });
   await setup(page); await page.goto('/dashboard');
-  for (const index of [3, 4, 5, 1, 2, 6, 0]) {
+  for (const index of [3, 4, 5, 1, 2, 6, 7, 0]) {
     await page.getByRole('button', { name: 'Mở menu', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Menu điều hướng', exact: true })).toBeVisible();
     const active = menu.find(item => item.href === new URL(page.url()).pathname)!;

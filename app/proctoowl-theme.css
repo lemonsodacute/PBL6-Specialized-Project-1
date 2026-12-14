@@ -2,28 +2,28 @@
 :root {
   --procto-ink: #111b42;
   --procto-muted: #4f6b79;
-  --procto-bg: #eaf5f4;
+  --procto-bg: #f4f8f8;
   --procto-paper: #fff;
   /* Shared neutral boundaries: cards, panels and container dividers. */
-  --procto-line: #b8cdd2;
-  --procto-line-strong: #8faeb5;
+  --procto-line: #dbe5e8;
+  --procto-line-strong: #aec4cb;
   /* Functional borders: users, teaching, assessment and explicit status panels. */
-  --border-users: #4d94de;
+  --border-users: #c6d8ea;
   --border-users-hover: #347fcf;
-  --border-classes: #19a69c;
+  --border-classes: #bfdedb;
   --border-classes-hover: #148d85;
-  --border-exams: #a184df;
+  --border-exams: #d7d5ea;
   --border-exams-hover: #8b6ecc;
-  --border-warning: #e6a545;
+  --border-warning: #f1dbb9;
   --border-warning-hover: #cc8b2c;
-  --border-success: #4caf78;
+  --border-success: #c9e4d4;
   --border-success-hover: #37965f;
-  --border-danger: #dc7474;
+  --border-danger: #edb1b1;
   --border-danger-hover: #c75e5e;
   --procto-tint: #eaf5f6;
-  --procto-dot: #cce5e7;
+  --procto-dot: #dceae9;
   --procto-review: #d8f2ef;
-  --procto-dot-pattern: radial-gradient(var(--procto-dot) 1.7px, transparent 2px);
+  --procto-dot-pattern: radial-gradient(var(--procto-dot) 1px, transparent 1.3px);
   --procto-dot-spacing: 26px 26px;
   /* Resolve Login's canvas at the root, before workspace-specific theme overrides. */
   --login-canvas-bg: var(--procto-bg);
@@ -66,19 +66,19 @@
   --procto-paper: var(--dark-surface-1);
   --procto-line: var(--dark-border);
   --procto-line-strong: var(--dark-border-hover);
-  --border-users: #7eb0e8;
+  --border-users: #3f607d;
   --border-users-hover: #a4c7ef;
-  --border-classes: #62c4bb;
+  --border-classes: #32695f;
   --border-classes-hover: #8ad7d0;
-  --border-exams: #b6a0e8;
+  --border-exams: #555577;
   --border-exams-hover: #d0bff2;
-  --border-warning: #e9b96d;
+  --border-warning: #826239;
   --border-warning-hover: #f2ce98;
-  --border-success: #7cc79b;
+  --border-success: #406a56;
   --border-success-hover: #a2dbb8;
-  --border-danger: #e6a0a0;
+  --border-danger: #935858;
   --border-danger-hover: #f0bdbd;
   --procto-tint: var(--dark-surface-2);
-  --procto-dot: #28434c;
+  --procto-dot: #1a3038;
   --procto-review: var(--dark-surface-3);
 }

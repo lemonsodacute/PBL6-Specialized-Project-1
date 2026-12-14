@@ -1,4 +1,4 @@
-.page { --student-box-outline:var(--workspace-topbar-profile-outline); --student-box-shadow:3px 3px 0 var(--workspace-topbar-outline); --student-calendar-shadow:6px 6px 0 var(--workspace-topbar-outline); --student-calendar-day-border:var(--procto-line); display:grid; gap:24px; min-width:0; }
+.page { --student-box-outline:var(--procto-line); --student-box-shadow:var(--shadow-subtle); --student-calendar-shadow:var(--shadow-subtle); --student-calendar-day-border:var(--procto-line); display:grid; gap:24px; min-width:0; }
 :global(html[data-theme='dark']) .page { --student-box-shadow:var(--dark-shadow); --student-calendar-shadow:var(--dark-shadow); --student-calendar-day-border:var(--dark-border-control); }
 .page > * { min-width:0; }
 .calendarSection { scroll-margin-top:88px; }
@@ -119,10 +119,10 @@
 /* Calendar only: identity colors, endpoint markers and bounded daily stacks. */
 .eventColor{--event-bg:var(--event-light-bg);--event-border:var(--event-light-border);--event-accent:var(--event-light-accent);--event-ink:#243247}
 :global(html[data-theme='dark']) .eventColor{--event-bg:var(--event-dark-bg);--event-border:var(--event-dark-border);--event-accent:var(--event-dark-accent);--event-ink:#edf2fa}
-.page:global(.workspace-page) .refinedCalendar:global(.calendar-card){container-type:inline-size;border:3px solid var(--student-box-outline);border-radius:30px;box-shadow:var(--student-calendar-shadow);background:var(--surface)}
+.page:global(.workspace-page) .refinedCalendar:global(.calendar-card){container-type:inline-size;border:1px solid var(--student-box-outline);border-radius:20px;box-shadow:var(--student-calendar-shadow);background:var(--surface)}
 .page .refinedCalendar :global(.calendar-toolbar){gap:10px;padding:18px 16px 12px;border-bottom:0;background:var(--surface);flex-wrap:wrap}
 .page .refinedCalendar :global(.calendar-toolbar strong){font-weight:800;line-height:1.4;color:var(--text-primary)}
-.page .refinedCalendar :global(.calendar-toolbar button){display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:48px;height:48px;min-height:48px;padding:0;border:3px solid var(--student-box-outline);border-radius:50%;background:var(--surface);color:var(--text-primary);box-shadow:none}
+.page .refinedCalendar :global(.calendar-toolbar button){display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:48px;height:48px;min-height:48px;padding:0;border:1px solid var(--student-box-outline);border-radius:50%;background:var(--surface);color:var(--text-primary);box-shadow:none}
 .page .refinedCalendar :global(.calendar-toolbar) .todayButton{width:auto;padding-inline:18px;border-radius:999px;background:var(--student-yellow);color:var(--workspace-topbar-ink);font-weight:800}
 .page .refinedCalendar :global(.calendar-toolbar button):hover{background:var(--surface-muted)}
 .page .refinedCalendar :global(.calendar-toolbar) .todayButton:hover{background:var(--workspace-topbar-yellow-hover)}
@@ -134,7 +134,7 @@
 .page .refinedCalendar .desktopGrid :global(.calendar-day.outside){border-color:var(--procto-line);background:var(--surface)}
 .page .refinedCalendar .desktopGrid :global(.calendar-day > span){display:inline-block;min-width:0;height:auto;font-size:14px;font-weight:800;line-height:1.4}
 .page .refinedCalendar .desktopGrid :global(.calendar-day.outside > span){color:var(--text-placeholder)}
-.page .refinedCalendar .desktopGrid :global(.calendar-day.today){border:3px solid var(--student-box-outline);background:var(--student-yellow);color:var(--workspace-topbar-ink)}
+.page .refinedCalendar .desktopGrid :global(.calendar-day.today){border:2px solid var(--primary);background:var(--student-yellow);color:var(--workspace-topbar-ink)}
 .page .refinedCalendar .desktopGrid :global(.calendar-day.today > span){background:transparent;color:var(--workspace-topbar-ink);border-radius:0}
 :global(html[data-theme='dark']) .page .refinedCalendar .desktopGrid :global(.calendar-day.today){border-color:var(--dark-focus);background:var(--dark-surface-2);color:var(--dark-text-primary)}
 :global(html[data-theme='dark']) .page .refinedCalendar .desktopGrid :global(.calendar-day.today > span){color:var(--dark-focus)}
@@ -185,26 +185,26 @@
 :global(html[data-theme='dark']) .neoPage .upcomingList .upcomingEvent.eventColor{box-shadow:none}
 
 /* Prototype composition: an open greeting, quiet quick links and a paired calendar. */
-.neoPage{gap:28px}
+.neoPage{gap:22px}
 .welcome{padding:0 0 4px;border:0;border-radius:0;background:none;align-items:center}
 .welcome{position:relative;container-type:inline-size}
 .welcome .welcomeMascot{position:absolute;right:260px;bottom:0;display:none}
 @container(min-width:960px){.welcome .welcomeMascot{display:block}}
-.welcome h1{font-family:var(--font-display);font-weight:800;font-size:clamp(30px,3vw,42px);line-height:1.15;letter-spacing:0}
+.welcome h1{font-family:var(--font-display);font-weight:800;font-size:clamp(30px,3vw,38px);line-height:1.15;letter-spacing:0}
 .welcome p{font-size:15px;margin-bottom:8px}
-.welcome>div>span{font-size:15px;line-height:1.65}
+.welcome>div>span{font-size:15px;line-height:1.5}
 .todayNote{padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text-secondary);font-size:12px;max-width:235px}
 .noNextExam{display:flex;align-items:center;gap:14px;border:1px dashed var(--border);border-radius:22px;padding:22px;background:var(--surface);color:var(--text-primary)}
 .noNextExam>svg{flex-shrink:0;color:var(--primary)}
 .noNextExam strong{font-size:15px}.noNextExam p{font-size:14px;color:var(--text-secondary);margin:4px 0 0}
 .noNextExam a{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:auto;color:var(--primary);font-weight:800;font-size:14px;white-space:nowrap}
 .learningCards{gap:18px;margin:0 0 8px}
-.learningCard{display:grid;grid-template-columns:48px minmax(0,1fr) 18px;align-items:center;gap:12px;padding:18px;border:1px solid var(--border);border-radius:22px;box-shadow:none;--learning-tint:var(--student-coral);--learning-accent:var(--text-primary)}
-.learningCard[data-kind='live']{--learning-tint:var(--student-sky);--learning-accent:var(--text-primary)}
-.learningCard[data-kind='result']{--learning-tint:var(--student-mint);--learning-accent:var(--text-primary)}
+.learningCard{display:grid;grid-template-columns:48px minmax(0,1fr) 18px;align-items:center;gap:12px;padding:18px;border:1px solid var(--border);border-radius:17px;box-shadow:none;--learning-tint:var(--indigo-soft);--learning-accent:var(--indigo)}
+.learningCard[data-kind='live']{--learning-tint:var(--student-sky);--learning-accent:var(--info)}
+.learningCard[data-kind='result']{--learning-tint:var(--student-mint);--learning-accent:var(--success)}
 .learningIcon{width:48px;height:48px;border-radius:15px}
-.learningCard h3{font:700 18px/1.4 var(--font-body);margin:0 0 5px;display:block;overflow:visible;letter-spacing:0}
-.learningCard p{font-size:13px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.learningCard h3{font:800 16px/1.4 var(--font-body);margin:0 0 5px;display:block;overflow:visible;letter-spacing:0}
+.learningCard p{font-size:13px;font-weight:500;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .learningCard>svg{grid-column:3;color:var(--primary);width:18px}
 .neoPage .sectionHeader h2,.neoPage :global(.recent-activity-card h2){font-family:var(--font-display);font-weight:700;font-size:24px;letter-spacing:0}
 .neoPage :global(.calendar-toolbar){background:var(--surface);padding:14px}
@@ -215,7 +215,7 @@
 .entryTitle,.refinedCalendar .moreEvents,.agendaDay h3{font-family:var(--font-body)}
 .neoPage :global(.activity-row strong){font-family:var(--font-body);font-weight:800}
 @media(max-width:1199px){.learningCards{gap:12px}.learningCard{grid-template-columns:40px minmax(0,1fr) 16px;gap:10px;padding:14px}.learningIcon{width:40px;height:40px}.learningCard h3{font-size:17px}}
-@media(max-width:767px){.welcome{padding:0;align-items:flex-start}.welcome h1{font-size:32px}.welcome>div>span{font-size:14px}.learningCards{gap:12px}.learningCard{grid-template-columns:48px minmax(0,1fr) 18px;padding:18px}.learningIcon{width:48px;height:48px}.noNextExam{flex-wrap:wrap;padding:18px}.noNextExam>div{flex:1;min-width:180px}.noNextExam a{margin-left:36px}.neoPage .sectionHeader h2,.neoPage :global(.recent-activity-card h2){font-size:22px}}
+@media(max-width:767px){.welcome{padding:0;align-items:flex-start;gap:10px}.page .todayNote{padding:0;border:0;background:none;font-size:13px}.welcome>div>span{display:none}.welcome h1{font-size:32px}.welcome>div>span{font-size:14px}.learningCards{gap:12px}.learningCard{grid-template-columns:48px minmax(0,1fr) 18px;padding:18px}.learningIcon{width:48px;height:48px}.noNextExam{flex-wrap:wrap;padding:18px}.noNextExam>div{flex:1;min-width:180px}.noNextExam a{margin-left:36px}.neoPage .sectionHeader h2,.neoPage :global(.recent-activity-card h2){font-size:22px}}
 .learningCard:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 :global(html[data-theme='dark']) .learningCard{background:var(--dark-surface-1);border:1px solid var(--dark-border);box-shadow:var(--dark-highlight);transition:background-color 180ms,border-color 180ms,transform 180ms}
 :global(html[data-theme='dark']) .learningCard:is(:hover,:focus-visible){background:var(--dark-surface-2);border-color:var(--dark-border-hover);box-shadow:var(--dark-highlight),var(--dark-glow-soft);transform:translateY(-1px)}
@@ -223,9 +223,9 @@
 :global(html[data-theme='dark']) .learningIcon{background:var(--dark-surface-3);color:var(--primary);border:1px solid var(--dark-border)}
 @media(prefers-reduced-motion:reduce){:global(html[data-theme='dark']) .learningCard{transition:none;transform:none}}
 
-/* Stronger outlines for the existing overview boxes, without changing their layout. */
-.page .todayNote,.page .noNextExam,.page:global(.workspace-page) .learningCard,.page .modeSelect,.page .quickLinks>a{border:2px solid var(--student-box-outline);box-shadow:var(--student-box-shadow)}
-.page:global(.workspace-page) > :global(.recent-activity-card.ui-card){border:2px solid var(--student-box-outline);box-shadow:var(--student-box-shadow)}
-.page .upcomingList .upcomingEvent.eventColor{border:2px solid var(--student-box-outline);border-left:5px solid var(--event-accent);box-shadow:var(--student-box-shadow)}
-.eventPopover.refinedPopover{border:2px solid var(--workspace-topbar-profile-outline);border-radius:20px}
+/* Shared depth for the overview, calendar panels and shortcuts. */
+.page .noNextExam,.page:global(.workspace-page) .learningCard,.page .quickLinks>a{border:1px solid var(--student-box-outline);box-shadow:var(--student-box-shadow)}
+.page:global(.workspace-page) > :global(.recent-activity-card.ui-card){border:1px solid var(--student-box-outline);box-shadow:var(--student-box-shadow)}
+.page .upcomingList .upcomingEvent.eventColor{border:1px solid var(--student-box-outline);border-left:5px solid var(--event-accent);box-shadow:var(--student-box-shadow)}
+.eventPopover.refinedPopover{border:1px solid var(--border-strong);border-radius:20px}
 @media(max-width:767px){.page:global(.workspace-page) .refinedCalendar:global(.calendar-card){border-radius:24px}.page .refinedCalendar :global(.calendar-toolbar){padding:16px 12px 12px}}

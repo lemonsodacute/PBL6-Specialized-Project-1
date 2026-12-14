@@ -58,6 +58,11 @@ export default function AdminDashboard() {
   const stats = useRead(loadStats, version), roles = useRead(loadRoles, version), exams = useRead(loadExams, version);
   const cards = useRead(loadCards, version), audit = useRead(loadAudit, version), report = useRead(loadReport, version);
   const points = useMemo(() => report.data ? submissionTrend(report.data) : [], [report.data]);
+  const trendCaption = report.data?.submission_trend
+    ? 'Tất cả bài đã hoàn tất trong phạm vi lọc.'
+    : report.data?.meta
+      ? `${report.data.results.length} bài làm trên trang ${report.data.meta.page} / ${report.data.meta.total} kết quả phù hợp`
+      : 'Biểu đồ chỉ gồm các bài làm trên trang đang xem.';
   const refresh = () => setVersion(value => value + 1);
   const pending = stats.loading || roles.loading || exams.loading || cards.loading;
   const metrics = [
@@ -72,12 +77,12 @@ export default function AdminDashboard() {
     { label: stats.data?.recent_window_minutes != null ? `Cảnh báo / ${stats.data.recent_window_minutes} phút` : 'Cảnh báo gần đây', value: countValue(stats.data?.recent_violations) },
   ].filter((item): item is { label: string; value: number } => item.value != null);
   return <div className={`workspace-page ${styles.page}`}>
-    <header className={styles.header}><div><h1>Tổng quan hệ thống</h1><p>Theo dõi người dùng, bài thi và các hồ sơ cần quản trị viên kiểm tra.</p></div><div className={styles.headerActions}><Button variant="outline" disabled={pending} onClick={refresh}><RefreshCw size={16} aria-hidden="true" />Làm mới</Button></div></header>
+    <header className={`${styles.header} dashboard-heading`}><div><h1>Tổng quan hệ thống</h1><p>Theo dõi tài khoản, kỳ thi và hồ sơ cần duyệt.</p></div><div className={styles.headerActions}><Button variant="outline" disabled={pending} onClick={refresh}><RefreshCw size={16} aria-hidden="true" />Làm mới</Button></div></header>
     {pending ? <LoadingSkeleton rows={2} /> : <div className="an-kpis" aria-label="Chỉ số tổng quan">{metrics.filter(item => item.value != null).map(item => <KpiCard key={item.label} label={item.label} value={format(item.value!)} detail={item.detail} tone={item.tone} borderRole={item.borderRole} icon={item.icon} />)}</div>}
     {!pending && (roles.error || stats.error || exams.error || cards.error) && <ReadError retry={refresh}>Một số chỉ số chưa tải được. Các số liệu hiện có vẫn được hiển thị.</ReadError>}
     <div className={styles.mainGrid}>
       <ChartCard title={points.length >= 4 ? 'Nhịp độ nộp bài' : 'Hoạt động hệ thống'} description={points.length >= 4 ? 'Bài hoàn tất theo ngày · giờ Việt Nam' : 'Tình hình thi và các đề thi mới nhất'} action={<Link className={styles.link} href="/dashboard/reports">Báo cáo chi tiết<ArrowUpRight size={15} aria-hidden="true" /></Link>}
-        footer={points.length >= 4 ? (report.data!.submission_trend ? 'Biểu đồ tổng hợp toàn bộ các bài hoàn tất trong phạm vi lọc, không giới hạn trang kết quả.' : `${report.data!.results.length} bài làm đang hiển thị; thống kê chưa bao gồm các trang khác.`) : stats.data?.as_of && Number.isFinite(Date.parse(stats.data.as_of)) ? `Ảnh chụp số liệu lúc ${new Date(stats.data.as_of).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}.` : undefined}>
+        footer={points.length >= 4 ? trendCaption : stats.data?.as_of && Number.isFinite(Date.parse(stats.data.as_of)) ? `Ảnh chụp số liệu lúc ${new Date(stats.data.as_of).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}.` : undefined}>
         {report.loading ? <LoadingSkeleton rows={3} /> : points.length >= 4 ? <AreaChart points={points} label="Bài đã nộp" /> : <div className={styles.operational}>
           {liveMetrics.length > 0 && <dl className={styles.liveMetrics}>{liveMetrics.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}</dd></div>)}</dl>}
           <p className={styles.notice} role={report.error ? 'alert' : undefined}><Info size={16} aria-hidden="true" />{report.error ? 'Chưa tải được lịch sử bài làm. Bạn vẫn có thể xem các số liệu vận hành hiện có.' : 'Chưa có đủ dữ liệu theo ngày để hiển thị xu hướng. Số liệu vận hành được hiển thị trong khối này.'}</p>

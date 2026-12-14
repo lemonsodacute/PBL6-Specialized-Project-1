@@ -4,8 +4,9 @@ import { useId, useRef, type ReactNode } from 'react';
 import { useGSAP } from '@gsap/react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { Video, Mic, ScanFace, ArrowRight } from 'lucide-react';
+import { MonitorCheck, ScanFace, ArrowRight } from 'lucide-react';
 import styles from './PublicHome.module.css';
+import { PreviewStudents } from './PreviewStudents';
 import { ProctoOwlArtwork } from '@/components/brand/ProctoOwlMascot';
 
 gsap.registerPlugin(useGSAP);
@@ -245,22 +246,17 @@ export function PublicHero({ children }: { children: ReactNode }) {
         <ProctoOwlArtwork idPrefix={uid} eyeOrigins={origins} pupils={pupils} />
       </svg>
       <div ref={preview} className={styles.monitorPreview}>
-        <div className={styles.previewTopbar}><span>Giám sát kỳ thi</span><span className={styles.previewLabel}>Giao diện minh họa</span></div>
+        <div className={styles.previewTopbar}><span><MonitorCheck size={19} aria-hidden="true" />Giám sát kỳ thi</span><span className={styles.previewLabel}>Giao diện minh họa</span></div>
         <div className={styles.previewBody}>
-          <div className={styles.previewGrid} aria-hidden="true">
-            {'ABCDEFGH'.split('').map((letter,index)=><div key={letter} className={`${styles.previewSeat} ${index===3?styles.previewSeatSelected:''}`}>
-              <span className={styles.previewSeatDot}/><span className={styles.previewAvatar}>{letter}</span><span>Thí sinh {letter}</span>
-            </div>)}
-          </div>
+          <PreviewStudents />
           <div className={styles.previewReview}>
-            <div className={styles.previewEvent}><span className={styles.previewEventIcon}><ScanFace size={17} aria-hidden="true"/></span><h2>Lịch sử sự kiện</h2><span className={styles.previewExample}>Ví dụ minh họa</span></div>
-            <p className={styles.previewScenario}>Nhiều khuôn mặt trong khung hình.</p>
-            <p className={styles.previewNote}>Giảng viên xem xét và đưa ra quyết định.</p>
-            <div className={styles.previewReviewFooter}><span><Video size={15} aria-hidden="true"/><Mic size={13} aria-hidden="true"/>Camera & microphone</span><a href="#tinh-nang">Tìm hiểu tính năng<ArrowRight size={13} aria-hidden="true"/></a></div>
+            <div className={styles.previewEvent}><span className={styles.previewEventIcon}><ScanFace size={17} aria-hidden="true"/></span><h2>Thí sinh D</h2><span className={styles.previewExample}>Cần xem lại</span></div>
+            <p className={styles.previewScenario}>Phát hiện nhiều khuôn mặt trong khung hình.</p>
+            <div className={styles.previewReviewFooter}><span>Giảng viên xem lại sự kiện</span><a href="#tinh-nang">Tìm hiểu tính năng<ArrowRight size={13} aria-hidden="true"/></a></div>
           </div>
         </div>
       </div>
-      <figcaption id="preview-caption">Minh họa sản phẩm · Không phải dữ liệu phiên thi thực tế.</figcaption>
+      <figcaption id="preview-caption">Phòng thi mô phỏng với 8 thí sinh.</figcaption>
     </figure>
     </div>
   </section>;

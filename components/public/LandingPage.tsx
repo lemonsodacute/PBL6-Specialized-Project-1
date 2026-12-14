@@ -47,12 +47,12 @@ export function LandingPage() {
         <PublicHero>
           <div className={styles.heroCopy}>
             <h1 id="hero-title">Giám thị AI<br /><span className={styles.heroEmphasis}>không bao giờ</span><br />chớp mắt.</h1>
-            <p className={styles.heroDescription}>ProctoOwl hỗ trợ xác minh danh tính, giám sát khi thí sinh làm bài và ghi nhận sự kiện, giúp giảng viên xem lại thông tin trước khi đưa ra quyết định.</p>
+            <p className={styles.heroDescription}>Tạo đề, tổ chức thi và theo dõi phòng thi trực tuyến. ProctoOwl hỗ trợ xác minh danh tính và ghi lại những sự kiện cần xem xét.</p>
             <div className={styles.heroActions}>
               <a href={register} className={`${styles.button} ${styles.primaryButton}`}>Bắt đầu ngay<ArrowRight size={18} aria-hidden="true" /></a>
               <a href="/login" className={`${styles.button} ${styles.secondaryButton}`}>Đăng nhập</a>
             </div>
-            <p className={styles.heroTrust}><ShieldCheck size={18} aria-hidden="true" /><span>AI chỉ gợi ý. Giảng viên là người xem xét và đưa ra quyết định cuối cùng.</span></p>
+            <p className={styles.heroTrust}><ShieldCheck size={18} aria-hidden="true" /><span>AI gợi ý. Giảng viên đưa ra quyết định cuối cùng.</span></p>
           </div>
         </PublicHero>
 
