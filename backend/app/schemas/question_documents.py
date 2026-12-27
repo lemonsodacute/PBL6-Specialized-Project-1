@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class DraftConfiguration(BaseModel):
@@ -13,6 +13,31 @@ class DraftConfiguration(BaseModel):
     question_type: Literal['mcq_single', 'mcq_multi', 'essay'] = 'mcq_single'
     difficulty: Literal['easy', 'medium', 'hard'] = 'medium'
     topic: str | None = Field(default=None, max_length=255)
+    custom_instructions: str | None = Field(default=None, max_length=500)
+
+    @field_validator('custom_instructions', mode='before')
+    @classmethod
+    def clean_instructions(cls, value):
+        if value is None:
+            return None
+        cleaned = str(value).replace('\x00', '').strip()
+        return cleaned or None
+
+
+class RegenerateDraftInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: Literal['regenerate', 'improve'] = 'regenerate'
+    current_draft: 'DraftQuestion | None' = None
+    instruction: str | None = Field(default=None, max_length=400)
+    difficulty: Literal['easy', 'medium', 'hard'] | None = None
+
+    @field_validator('instruction', mode='before')
+    @classmethod
+    def clean_instruction(cls, value):
+        if value is None:
+            return None
+        cleaned = str(value).replace('\x00', '').strip()
+        return cleaned or None
 
 
 class DraftQualityCheck(BaseModel):
@@ -108,4 +133,5 @@ class DocumentImage(BaseModel):
 
 
 DraftQuestion.model_rebuild()
+RegenerateDraftInput.model_rebuild()
 ImportDrafts.model_rebuild()

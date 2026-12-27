@@ -63,7 +63,7 @@ def detect_lookup(text: str) -> Lookup | None:
     Model output is never used as an authorization decision or database command.
     """
     text = normalized(text)
-    if re.search(r'\b(lam sao|nhu the nao|o dau|huong dan|cach (?:xem|tinh|tra)|diem duoc tinh|sua diem|diem sai|sai diem)\b', text):
+    if re.search(r'\b(lam sao|nhu the nao|o dau|huong dan|cach (?:xem|tinh|tra)|diem duoc tinh|sua diem|diem sai|sai diem|khi nao (?:moi )?co diem|bao gio (?:moi )?co diem|tai sao chua co diem)\b', text):
         return None
     from app.services.support_academic_intents import extract_intent
     expanded = extract_intent(text)
@@ -72,8 +72,8 @@ def detect_lookup(text: str) -> Lookup | None:
     if not re.search(r'\b(diem|ket qua|lich su lam bai|duoc bao nhieu)\b', text):
         return None
     query = Lookup(intent='STUDENT_ATTEMPT_HISTORY' if 'lich su lam bai' in text else 'STUDENT_SCORE_LOOKUP')
-    text = re.sub(r'^(?:(?:vui long )?cho (?:toi|minh) (?:xem|biet)|vui long|tra cuu|xem)\s+', '', text)
-    text = re.sub(r'\s+(?:nhe|a|voi|giup toi|giup minh|duoc khong)$', '', text)
+    text = re.sub(r'^(?:(?:vui long )?(?:(?:cho (?:toi|minh|em)|(?:toi|minh|em) muon) (?:xem|biet)|xem giup (?:toi|minh|em)|vui long|tra cuu|xem))\s+', '', text)
+    text = re.sub(r'\s+(?:nhe|nha|a|voi|giup toi|giup minh|giup em|duoc khong)$', '', text)
     cls = re.search(r'\s+(?:(?:trong|o|thuoc)\s+)?lop\s+(.+)$', text)
     if cls:
         query.class_query = cls[1]; text = text[:cls.start()]
@@ -99,8 +99,10 @@ def detect_lookup(text: str) -> Lookup | None:
     trailing = re.search(r'\s+(?:trong\s+)?(?:mon|bai thi|ky thi)\s+(.+)$', query.student_name)
     if trailing:
         query.exam_query = trailing[1]; query.student_name = query.student_name[:trailing.start()]
-    query.exam_query = re.sub(r'^(?:mon|bai thi|ky thi)\s+', '', query.exam_query).strip()
-    if query.student_name in ('toi', 'minh', 'em', 'ban than', 'cua toi'):
+    query.exam_query = re.sub(r'^(?:mon|bai thi|ky thi|bai kiem tra|de thi)\s+', '', query.exam_query).strip()
+    if query.exam_query in ('thi', 'bai thi', 'kiem tra', 'bai kiem tra', 'ky thi', 'de thi', 'mon', 'tat ca', 'cac mon'):
+        query.exam_query = ''
+    if query.student_name in ('toi', 'minh', 'em', 'ban than', 'cua toi', 'cua minh', 'cua em'):
         query.self_requested = not bool(query.student_code); query.student_name = ''
     if query.student_code:
         query.student_name = ''

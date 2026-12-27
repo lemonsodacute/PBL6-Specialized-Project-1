@@ -50,3 +50,36 @@
   .navigation { gap: 8px; }
   .navigation button { padding-inline: 10px; }
 }
+
+.page.practicePage { padding-bottom: 100px; }
+.clock { display: inline-flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--primary); }
+.practiceOption { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; line-height: 1.55; overflow-wrap: anywhere; cursor: pointer; }
+.practiceOption input { margin: 3px 0 0; flex: 0 0 18px; width: 18px; height: 18px; accent-color: var(--primary); }
+.practiceOption:has(input:disabled) { cursor: default; }
+.practiceOption:has(input:checked), .indexGrid button[data-answered="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.practiceOption:focus-within, .practiceOption:hover { border-color: var(--primary); }
+.indexGrid button[aria-current="step"][data-answered] { background: var(--primary); color: var(--surface); border-color: var(--primary); }
+.feedback { margin: 16px 0 0; padding: 14px; border-radius: 10px; background: var(--surface-muted); overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .practicePage .navigation { padding-right: 58px; gap: 6px; }
+  .practicePage .navigation button { padding-inline: 8px; gap: 5px; }
+  .indexGrid:has([data-answered]) { display: flex; overflow-x: auto; padding: 4px; }
+  .indexGrid button[data-answered] { flex: 0 0 38px; height: 38px; }
+}
+@media (max-width: 365px) {
+  .practicePage .navigation button svg { display: none; }
+}
+
+@media (min-width: 1151px) {
+  .layout.withProctor { grid-template-columns: minmax(180px, 19%) minmax(0, 1fr) clamp(268px, 22vw, 324px); gap: 16px; }
+  .withProctor .indexPanel { padding: 14px; }
+  .withProctor .questionCard { padding: 20px; }
+}
+@media (min-width: 721px) and (max-width: 1150px) {
+  .layout.withProctor { grid-template-columns: minmax(0, 1fr) 260px; }
+  .withProctor .indexPanel { grid-column: 1 / -1; position: static; }
+  .withProctor .indexGrid { grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
+}
+@media (max-width: 720px) {
+  .withProctor > aside:last-child { order: -1; }
+}

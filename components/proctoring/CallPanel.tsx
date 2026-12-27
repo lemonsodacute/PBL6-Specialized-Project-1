@@ -1,4 +1,5 @@
 "use client";
+import { apiOrigin } from '@/lib/api-origin';
 
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,7 +9,7 @@ import { getWebRtcIceServers } from '@/lib/dataSource';
 
 type CallStatus = 'starting' | 'calling' | 'connected' | 'student-muted' | 'ended' | 'error';
 type SignalMessage = { type: 'offer' | 'answer' | 'ice-candidate' | 'call-end'; payload?: RTCSessionDescriptionInit | RTCIceCandidateInit | { audioEnabled?: boolean; videoEnabled?: boolean }; reason?: string; purpose?: 'call' | 'monitor' };
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+const API_URL = apiOrigin().replace(/\/$/, '');
 
 function websocketUrl(attemptId: string) {
   const base = API_URL.replace(/^http/, 'ws');

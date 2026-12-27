@@ -1,8 +1,8 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Button, LoadingSkeleton } from '@/components/ui';
-import { eventDate, proctorApi, type ProctorEvent } from '@/lib/proctoring';
+import { eventDate, eventLabel, proctorApi, type ProctorEvent } from '@/lib/proctoring';
 import styles from './ProctorConsole.module.css';
 
 const directionNames: Record<string, string> = {
@@ -14,14 +14,24 @@ const directionNames: Record<string, string> = {
   KHONG_THAY_MAT: 'Không phát hiện khuôn mặt',
 };
 
-export function ProctorEvidence({ event }: { event: ProctorEvent }) {
+export function ProctorEvidence({ event, onOpen }: { event: ProctorEvent; onOpen?: (id: string) => void }) {
   const samples = event.evidence?.snapshots ?? [];
+  const thumbnail = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(!onOpen);
+  useEffect(() => {
+    if (visible || !thumbnail.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+    }, { rootMargin: '200px' });
+    observer.observe(thumbnail.current);
+    return () => observer.disconnect();
+  }, [visible, event.has_snapshot]);
   const [index, setIndex] = useState(0), [retry, setRetry] = useState(0), [boxes, setBoxes] = useState(true);
   const [preview, setPreview] = useState({ key: '', url: '' }), [failed, setFailed] = useState('');
   const sample = samples[Math.min(index, Math.max(0, samples.length - 1))];
   const key = `${event.id}:${sample?.id ?? 'legacy'}`;
   useEffect(() => {
-    if (!event.has_snapshot) return;
+    if (!event.has_snapshot || !visible) return;
     const controller = new AbortController(); let url = '';
     setFailed('');
     setPreview({ key: '', url: '' });
@@ -30,9 +40,25 @@ export function ProctorEvidence({ event }: { event: ProctorEvent }) {
       url = URL.createObjectURL(blob); setPreview({ key, url });
     }).catch(() => { if (!controller.signal.aborted) setFailed(key); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [event.id, event.has_snapshot, sample?.id, key, retry]);
+  }, [event.id, event.has_snapshot, sample?.id, key, retry, visible]);
+  const browser = ['BROWSER', 'TAB_SWITCH'].includes(event.source);
+  if (onOpen && !event.has_snapshot) return <span>{browser ? 'Nhật ký trình duyệt, không có ảnh camera.' : 'Không có ảnh hoặc đã hết hạn lưu.'}</span>;
+  const stage = preview.key === key && <div className={styles.evidenceStage}>
+    <Image src={preview.url} width={sample?.width ?? 640} height={sample?.height ?? 480} unoptimized onError={() => setFailed(key)}
+      alt={`Ảnh bằng chứng: ${eventLabel(event)}${sample ? `, ${eventDate(sample.timestamp)}` : ''}`} />
+    {boxes && !!sample?.bounding_boxes.length && <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Vùng AI phát hiện" role="img">
+      {sample.bounding_boxes.map(([x1, y1, x2, y2], i) => <rect key={i} x={x1*100} y={y1*100} width={(x2-x1)*100} height={(y2-y1)*100} vectorEffect="non-scaling-stroke" />)}
+    </svg>}
+  </div>;
+  if (onOpen) return <div ref={thumbnail} className={styles.thumbnail}>
+    {failed === key ? <Button variant="outline" onClick={() => setRetry(value => value + 1)}>Thử tải ảnh lại</Button>
+      : <button type="button" onClick={() => onOpen(event.id)} aria-label={`Xem ảnh và xét duyệt · ${eventLabel(event)}`}>
+        {stage || <span className={styles.previewPlaceholder} style={{ aspectRatio: `${sample?.width ?? 640} / ${sample?.height ?? 480}` }}>Đang tải ảnh…</span>}
+        <strong>Xem {samples.length || 1} ảnh · Xét duyệt</strong>
+      </button>}
+  </div>;
   if (!event.has_snapshot) return <section><h3>Bằng chứng</h3>
-    <p className={styles.muted}>{['BROWSER', 'TAB_SWITCH'].includes(event.source)
+    <p className={styles.muted}>{browser
       ? 'Đây là nhật ký thao tác trình duyệt, không có ảnh camera đi kèm.'
       : 'Sự kiện này chưa có ảnh được lưu hoặc ảnh đã hết thời hạn lưu. Không thể khôi phục ảnh từ mô tả cảnh báo.'}</p>
     <p className={styles.disclaimer}>Cần đối chiếu thêm dòng thời gian, bản ghi hoặc quan sát của giám thị trước khi xác nhận vi phạm.</p>
@@ -43,13 +69,7 @@ export function ProctorEvidence({ event }: { event: ProctorEvent }) {
     {failed === key ? <div role="alert">Không tải được ảnh hoặc ảnh không còn được lưu.
       <Button variant="outline" onClick={() => setRetry(value => value + 1)}>Thử tải ảnh lại</Button></div>
       : preview.key !== key ? <LoadingSkeleton rows={3} /> : <>
-        <div className={styles.evidenceStage}>
-          <Image src={preview.url} width={sample?.width ?? 640} height={sample?.height ?? 480} unoptimized onError={() => setFailed(key)}
-            alt={`Ảnh bằng chứng: ${event.message || event.event_type}${sample ? `, ${eventDate(sample.timestamp)}` : ''}`} />
-          {boxes && !!sample?.bounding_boxes.length && <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Vùng AI phát hiện" role="img">
-            {sample.bounding_boxes.map(([x1, y1, x2, y2], i) => <rect key={i} x={x1*100} y={y1*100} width={(x2-x1)*100} height={(y2-y1)*100} vectorEffect="non-scaling-stroke" />)}
-          </svg>}
-        </div>
+        {stage}
         <a className={styles.timelineLink} href={preview.url} target="_blank" rel="noreferrer">Mở ảnh kích thước đầy đủ</a>
       </>}
     {sample && <div aria-live="polite" aria-atomic="true"><strong>Ảnh {Math.min(index + 1, samples.length)}/{samples.length}</strong>

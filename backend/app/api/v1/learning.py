@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -13,6 +13,8 @@ from app.models.entities import (Answer, AttemptStatus, DetectionEvent, Exam, Ex
 from app.services import learning as service
 from app.services.audit import record_audit
 from app.services.grading import _mcq_correct, grade_attempt
+from app.proctoring.contracts import ObjectCorrection, ReviewEvent
+from app.services.proctor_lock import student_visible_alert
 
 router = APIRouter(prefix='/learning')
 student = roles(UserRole.student)
@@ -164,7 +166,9 @@ def review_data(db, row):
         'target_label': question.content if question else event.message if event else 'Cảnh báo',
         'current_points': answer.points_awarded if answer else 0 if link else None,
         'max_points': link.points if link else None, 'event_version': event.review_version if event else None,
-        'event_status': event.status if event else None}
+        'event_status': event.status if event else None,
+        'object_event_type': event.event_type if event and event.provider == 'local_yolo'
+            and event.event_type in ('object_phone', 'object_book') else None}
 
 
 @router.get('/reviews')
@@ -195,10 +199,15 @@ def create_review(body: ReviewInput, db: Session = Depends(get_db), user: User =
             service.fail('Câu này đang chờ chấm. Bạn có thể phúc khảo sau khi có điểm.')
         existing = db.scalar(select(ReviewRequest).where(ReviewRequest.attempt_id == attempt.id, ReviewRequest.question_id == body.question_id))
     else:
-        event = db.get(DetectionEvent, body.event_id)
-        if not event or event.attempt_id != attempt.id or event.is_simulated:
+        event = db.scalar(select(DetectionEvent).where(DetectionEvent.id == body.event_id,
+            DetectionEvent.attempt_id == attempt.id, DetectionEvent.is_simulated.is_(False), student_visible_alert()))
+        if not event:
             service.fail('Không tìm thấy cảnh báo của bài làm.', 404)
         existing = db.scalar(select(ReviewRequest).where(ReviewRequest.event_id == event.id))
+        if existing and existing.reason == body.reason:
+            return ok(review_data(db, existing))
+        if event.status == 'DISMISSED':
+            service.fail('Giám thị đã hủy lỗi này.')
     if existing:
         service.fail('Bạn đã gửi yêu cầu cho mục này. Theo dõi phản hồi trong danh sách yêu cầu.')
     row = ReviewRequest(id=uuid4(), **body.model_dump(), status='PENDING')
@@ -215,15 +224,18 @@ class DecisionInput(Payload):
     points: Decimal | None = Field(default=None, ge=0, max_digits=6, decimal_places=2)
     expected_points: Decimal | None = None
     expected_event_version: int | None = Field(default=None, ge=0)
+    correction: ObjectCorrection | None = None
 
 
 @router.post('/reviews/{review_id}/decision')
-def decide(review_id: UUID, body: DecisionInput, db: Session = Depends(get_db), user: User = Depends(manager)):
+def decide(review_id: UUID, body: DecisionInput, background: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(manager)):
     row = db.get(ReviewRequest, review_id)
     if not row: service.fail('Không tìm thấy yêu cầu.', 404)
     attempt, exam = service.attempt_access(db, row.attempt_id, user, lock=True)
     db.refresh(row, with_for_update=True)
     if row.status != 'PENDING': service.fail('Yêu cầu đã được xử lý. Vui lòng tải lại.')
+    if body.correction and (row.kind != 'PROCTOR' or body.status != 'ACCEPTED'):
+        service.fail('Chỉ ghi nhãn sửa khi chấp nhận báo cáo nhận diện sai.', 422)
     if row.kind == 'GRADE':
         if attempt.status not in service.FINISHED: service.fail('Bài làm chưa ở trạng thái được phúc khảo.')
         link = db.scalar(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id, ExamQuestion.question_id == row.question_id))
@@ -244,13 +256,17 @@ def decide(review_id: UUID, body: DecisionInput, db: Session = Depends(get_db), 
         else:
             row.revised_points = current
     else:
-        from app.services import proctor_events
-        from app.proctoring.contracts import ReviewEvent
+        from app.services import proctor_events, proctor_realtime
         event = db.scalar(select(DetectionEvent).where(DetectionEvent.id == row.event_id).with_for_update())
         if not event or event.review_version != body.expected_event_version:
             service.fail('Cảnh báo đã thay đổi. Tải lại trước khi xử lý giải trình.')
         if body.status == 'ACCEPTED':
-            proctor_events.review(db, event.id, user, ReviewEvent(status='DISMISSED', note=body.response[:1000], expected_version=event.review_version))
+            _, changed = proctor_events.review(db, event.id, user, ReviewEvent(status='DISMISSED', correction=body.correction,
+                note=body.response[:1000], expected_version=event.review_version))
+            if changed:
+                message = proctor_realtime.change(db, event, 'proctor_event_reviewed')
+                if db.bind.dialect.name != 'postgresql':
+                    background.add_task(proctor_realtime.deliver, message)
     row.status, row.response, row.reviewed_by, row.reviewed_at = body.status, body.response, user.id, service.now()
     record_audit(db, action='learning_review_decided', user_id=user.id, entity_type='learning_review', entity_id=row.id,
                  metadata={'status': row.status, 'previous_points': str(row.previous_points), 'revised_points': str(row.revised_points), 'response': row.response})
@@ -263,7 +279,9 @@ def my_alerts(attempt_id: UUID | None = None, page: int = Query(1, ge=1), limit:
               db: Session = Depends(get_db), user: User = Depends(student)):
     query = (select(DetectionEvent, Exam.title, ReviewRequest.id).join(ExamAttempt, ExamAttempt.id == DetectionEvent.attempt_id)
         .join(Exam, Exam.id == ExamAttempt.exam_id).outerjoin(ReviewRequest, ReviewRequest.event_id == DetectionEvent.id)
-        .where(ExamAttempt.student_id == user.id, Exam.deleted_at.is_(None), DetectionEvent.is_simulated.is_(False)))
+        .where(ExamAttempt.student_id == user.id, Exam.deleted_at.is_(None), DetectionEvent.is_simulated.is_(False),
+               student_visible_alert() | ((DetectionEvent.status == 'DISMISSED') & (
+                   ReviewRequest.id.is_not(None) | DetectionEvent.metadata_json['previously_confirmed'].as_boolean().is_(True)))))
     if attempt_id: query = query.where(ExamAttempt.id == attempt_id)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.execute(query.order_by(DetectionEvent.occurred_at.desc(), DetectionEvent.id).offset((page-1)*limit).limit(limit))

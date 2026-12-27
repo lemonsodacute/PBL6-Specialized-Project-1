@@ -166,10 +166,17 @@ async def proctor_lifespan(_app):
                 except OSError:
                     logger.warning('proctor_evidence_retention_unavailable')
             passes += 1
+    from app.proctoring.readiness import monitor
+    # Neutral sessions no longer provide a continuous stream of server health updates.
+    local = any(provider in ('local_yolo','local_gaze') for provider,_,_ in configured_models())
+    probe_task = asyncio.create_task(monitor()) if settings.PROCTOR_CLIENT_SCREENING and local else None
     cleanup_task=asyncio.create_task(cleanup())
     try:
         yield
     finally:
+        if probe_task:
+            probe_task.cancel()
+            with suppress(asyncio.CancelledError): await probe_task
         cleanup_task.cancel()
         with suppress(asyncio.CancelledError): await cleanup_task
         await runtime.close()

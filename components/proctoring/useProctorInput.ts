@@ -1,6 +1,12 @@
 'use client';
+import { apiOrigin } from '@/lib/api-origin';
 import { useEffect, type RefObject } from 'react';
+import type { FacePreview } from './FaceFrame';
+import type { PreviewSink } from './CameraOverlay';
 import { getSessionToken } from '@/lib/api';
+import { ClientScreening, supportedProfile, type ClientProfile } from './clientScreening';
+
+export type ScreeningMode = 'local' | 'server' | 'legacy' | 'loading' | 'calibrating' | 'unavailable' | null;
 
 export type GazeCalibrationSample = {
   timestamp: string; yaw: number | null; pitch: number | null; roll: number | null;
@@ -10,8 +16,8 @@ export type GazeCalibrationSample = {
   calibration_status?: string; direction?: string | null; gaze_state?: string; head_state?: string;
   baseline?: Record<string, number> | null;
 };
-export type GazeCalibrationProgress = { status: 'COLLECTING' | 'READY' | 'NEEDS_NEUTRAL' | 'UNAVAILABLE' | 'INCOMPATIBLE'; valid_frames: number; required_frames: number };
-function calibrationProgress(value: unknown): GazeCalibrationProgress | null {
+export type GazeCalibrationProgress = { face?: FacePreview; status: 'COLLECTING' | 'READY' | 'NEEDS_NEUTRAL' | 'UNAVAILABLE' | 'INCOMPATIBLE'; valid_frames: number; required_frames: number };
+export function calibrationProgress(value: unknown): GazeCalibrationProgress | null {
   if (!value || typeof value !== 'object') return null;
   const item = value as GazeCalibrationProgress;
   return ['COLLECTING', 'READY', 'NEEDS_NEUTRAL', 'UNAVAILABLE', 'INCOMPATIBLE'].includes(item.status)
@@ -20,12 +26,18 @@ function calibrationProgress(value: unknown): GazeCalibrationProgress | null {
 }
 
 /** No frame enters React state; no model/cadence means no camera sampling at all. */
-export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void) {
+export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void, preview?: PreviewSink, onMode?: (mode: ScreeningMode) => void) {
   useEffect(() => {
+    onMode?.(null);
     onCalibrationProgress?.(null);
+    preview?.current?.(null, 1);
     if (!attemptId || !enabled) return;
+    let screening: ClientScreening | undefined;
+    let profileKey = '', calibrated = false;
     let lastProgress = '';
+    let localCooldown = 0;
     const publishProgress = (progress: GazeCalibrationProgress | null) => {
+      calibrated = progress?.status === 'READY';
       const key = JSON.stringify(progress);
       if (key !== lastProgress) { lastProgress = key; onCalibrationProgress?.(progress); }
     };
@@ -35,7 +47,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     let timer: ReturnType<typeof setTimeout>, controller: AbortController | null = null;
     const canvas = document.createElement('canvas');
     const path = `/proctoring/sessions/${encodeURIComponent(attemptId)}`;
-    const root = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '') + '/api/v1';
+    const root = apiOrigin().replace(/\/$/, '') + '/api/v1';
     const schedule = (delay: number) => { if (!disposed) timer = setTimeout(tick, delay); };
     // Only fixed categories/statuses: never URLs, attempt IDs, tokens or frame content.
     const warn = (reason: string, status?: number) => {
@@ -44,6 +56,12 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     };
     const diagnose = (stage: string, detail: Record<string, unknown> = {}) => {
       if (diagnostics && !disposed) console.info('[proctor-input]', { stage, ...detail });
+    };
+    const stopScreening = () => { screening?.close(); screening = undefined; };
+    const fallback = () => {
+      stopScreening();
+      warn('client_screening_unavailable');
+      onMode?.('server');
     };
     const capabilities = async () => {
       checkedAt = Date.now();
@@ -55,7 +73,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           signal: controller.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} });
         if (disposed) return;
         if (!response.ok) throw new Error(`Input capabilities unavailable (${response.status})`);
-        const payload = await response.json() as { data?: { enabled?: boolean; frame_interval_ms?: number | null; gaze_calibration_enabled?: boolean; gaze_calibration?: unknown; diagnostics_enabled?: boolean } };
+        const payload = await response.json() as { data?: { enabled?: boolean; frame_interval_ms?: number | null; gaze_calibration_enabled?: boolean; gaze_calibration?: unknown; diagnostics_enabled?: boolean; client_screening?: ClientProfile } };
+        if (disposed) return;
         const result = payload.data;
         if (!result) throw new Error('Input capabilities response was incomplete');
         interval = result.enabled && typeof result.frame_interval_ms === 'number' && result.frame_interval_ms >= 100 ? result.frame_interval_ms : 0;
@@ -67,27 +86,72 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         const progress = calibrationProgress(result.gaze_calibration);
         gazeEnabled = Boolean(progress);
         publishProgress(progress);
-      } catch { interval = 0; capabilityRequestFailed = true; warn('capabilities_unavailable'); unavailable(); if (!disposed) onCalibrationEnabled?.(false); }
+        const profile = interval && !result.gaze_calibration_enabled ? result.client_screening : undefined;
+        const nextKey = JSON.stringify(profile ?? null);
+        if (profileKey !== nextKey || !screening) {
+          profileKey = nextKey;
+          stopScreening();
+          if (supportedProfile(profile)) {
+            try {
+              screening = new ClientScreening(profile);
+              onMode?.('loading');
+            } catch { fallback(); }
+          } else onMode?.(interval ? 'legacy' : null);
+        }
+      } catch { if (disposed) return; stopScreening(); onMode?.('unavailable'); interval = 0; capabilityRequestFailed = true; warn('capabilities_unavailable'); unavailable(); if (!disposed) onCalibrationEnabled?.(false); }
       finally { clearTimeout(timeout); }
       schedule(interval || (capabilityRequestFailed ? 5000 : 60000));
     };
     const tick = async () => {
       if (disposed || busy) return;
-      if (!interval || Date.now() - checkedAt >= 60000) { await capabilities(); return; }
+      if (!interval || Date.now() - checkedAt >= (screening ? 20000 : 60000)) { await capabilities(); return; }
       const source = video.current;
       if (!source || source.readyState < 2 || !source.videoWidth || !source.videoHeight) { diagnose('video_not_ready'); schedule(interval); return; }
       busy = true;
       const started = performance.now();
       try {
-        canvas.width = Math.min(source.videoWidth, 640);
-        canvas.height = Math.max(1, Math.round(source.videoHeight * canvas.width / source.videoWidth));
+        // Do not verify an old frame captured before the models finished loading.
+        if (screening && (!screening.profile.gaze || calibrated)) {
+          const ready = await screening.ready;
+          if (disposed) return;
+          if (!ready) fallback();
+          if (source !== video.current || source.readyState < 2 || !source.videoWidth) return;
+        }
+        const width = Math.min(source.videoWidth, 640);
+        const height = Math.max(1, Math.round(source.videoHeight * width / source.videoWidth));
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        localCooldown = 0;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Capture unavailable');
         // Capture the unmirrored source; preview CSS transforms must not flip anatomy.
         context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        if (screening && (!screening.profile.gaze || calibrated)) {
+          try {
+            const local = await screening.inspect(canvas);
+            if (disposed) return;
+            onMode?.('local');
+            if (!local.verify) {
+              // Reserve time for typing and scrolling on slower devices. A
+              // candidate bypasses this pause so verification keeps its cadence.
+              localCooldown = Math.min(200, Math.round((performance.now() - started) / 2));
+              failures = 0;
+              preview?.current?.(local.preview, canvas.width / canvas.height);
+              diagnose('screened_locally');
+              return; // No JPEG encoding or upload for ordinary frames.
+            }
+            diagnose('verification_requested');
+          } catch {
+            if (disposed) return;
+            fallback();
+          }
+        } else if (screening) onMode?.('calibrating');
         const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .75));
         if (disposed || !blob) return;
         const form = new FormData(); form.append('frame', blob, 'camera.jpg');
+        if (preview?.current) form.append('preview', 'true');
         const token = getSessionToken(); controller = new AbortController();
         const trace = diagnostics ? crypto.randomUUID() : undefined;
         diagnose('frame_send', { trace, width: canvas.width, height: canvas.height, bytes: blob.size });
@@ -103,12 +167,15 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
               warn('camera_session_pending', response.status);
               failures = Math.min(failures + 1, 5); return;
             }
-            warn('attempt_inactive_or_forbidden', response.status); disposed = true; return;
+            warn('attempt_inactive_or_forbidden', response.status); stopScreening(); disposed = true; return;
           }
-          if (response.status === 503) { warn('models_unavailable', response.status); unavailable(); interval = 0; failures = 0; return; }
+          if (response.status === 503) { warn('models_unavailable', response.status); onMode?.('unavailable'); unavailable(); stopScreening(); interval = 0; failures = 1; return; }
           if (!response.ok) throw new Error('Monitoring input unavailable');
           const acknowledgement = await response.json();
-          if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; onLocked?.(); return; }
+          if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
+          if (disposed) return;
+          const overlay = acknowledgement?.data?.preview;
+          if (overlay && performance.now() - started < 1000) preview?.current?.(overlay, canvas.width / canvas.height);
           const progress = calibrationProgress(acknowledgement?.data?.gaze_calibration);
           if (progress) { gazeEnabled = true; publishProgress(progress); }
           diagnose('frame_ack', { trace, processed: acknowledgement?.data?.processed === true, elapsed_ms: Math.round(performance.now() - started) });
@@ -118,13 +185,13 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           failures = 0; lastWarning = '';
         } finally { clearTimeout(timeout); }
       } catch { warn('frame_unavailable_or_deferred'); unavailable(); failures = Math.min(failures + 1, 5); }
-      finally { busy = false; schedule(Math.max(0, interval - (performance.now() - started), failures ? Math.min(30000, 1000 * 2 ** failures) : 0)); }
+      finally { busy = false; schedule(Math.max(localCooldown, interval - (performance.now() - started), failures ? Math.min(30000, 1000 * 2 ** failures) : 0)); }
     };
     void capabilities();
     return () => {
-      disposed = true; clearTimeout(timer); controller?.abort(); canvas.width = canvas.height = 0;
+      disposed = true; stopScreening(); clearTimeout(timer); controller?.abort(); canvas.width = canvas.height = 0;
       const token = getSessionToken();
       if (token) void fetch(root + path + '/input', { method: 'DELETE', credentials: 'include', keepalive: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     };
-  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked]);
+  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked, preview, onMode]);
 }

@@ -136,6 +136,21 @@ class LearningTests(TeacherResultsTests):
         self.db.refresh(event); self.assertEqual(event.status, 'DISMISSED'); self.assertEqual(event.review_version, 1)
         self.db.refresh(self.submitted); self.assertEqual(self.submitted.score, Decimal('1'))
 
+    def test_learning_object_correction_requires_accepted_authorized_decision(self):
+        event = self.event()
+        event.provider, event.event_type, event.source = 'local_yolo', 'object_book', 'OBJECT'
+        self.db.commit()
+        request = self.post_learning('/reviews', {'kind':'PROCTOR', 'attempt_id':str(event.attempt_id),
+            'event_id':str(event.id), 'reason':'The computer screen was in the background.'}).json()['data']
+        identifier = request['id']
+        body = {'expected_event_version':0, 'correction':'background_screen'}
+        self.assertEqual(self.decision(identifier, actor=self.student, **body).status_code, 403)
+        self.assertEqual(self.decision(identifier, status='REJECTED', **body).status_code, 422)
+        response = self.decision(identifier, **body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.refresh(event)
+        self.assertEqual((event.status, event.metadata_json['corrected_object']), ('DISMISSED', 'background_screen'))
+
 
 def load_tests(loader, tests, pattern):
     return TestSuite(LearningTests(name) for name in loader.getTestCaseNames(LearningTests) if name.startswith('test_learning_'))

@@ -8,7 +8,7 @@
 .header{display:flex;align-items:center;gap:14px}
 .header p{font-size:14px;margin-top:4px;line-height:1.6}
 .headingIcon{display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;background:var(--primary-soft);color:var(--primary);border:1px solid var(--border);border-radius:12px}
-.filterPanel,.panel,.health,.technical{background:var(--surface);border:1px solid var(--border);border-radius:20px;box-shadow:0 4px 18px rgb(0 60 70 / 6%)}
+.filterPanel,.panel,.health,.technical{background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow-subtle)}
 .filterPanel{padding:20px}
 .filters{display:grid;grid-template-columns:minmax(140px,.8fr) minmax(155px,1fr) minmax(155px,1fr) auto;align-items:end;gap:14px}
 .filters label{display:grid;gap:6px;font-size:14px;font-weight:800;color:var(--text-secondary)}
@@ -32,8 +32,8 @@
 .healthFacts svg{flex:0 0 14px;color:var(--text-secondary)}
 .page .healthNote{grid-column:1/-1;font-size:11px;border-top:1px solid var(--border);padding-top:10px}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
-.kpi{position:relative;border:1px solid var(--border);border-radius:20px;padding:18px;background:var(--surface);box-shadow:0 4px 18px rgb(0 60 70 / 4%);overflow:hidden}
-.kpi::before{content:'';position:absolute;inset:0 auto 0 0;width:6px;background:var(--kpi-accent,var(--tone))}
+.kpi{position:relative;border:1px solid var(--border);border-radius:16px;padding:18px;background:var(--surface);box-shadow:var(--shadow-subtle);overflow:hidden}
+.kpi::before{content:'';position:absolute;inset:0 auto 0 0;width:3px;background:var(--kpi-accent,var(--tone))}
 .kpi.success{--kpi-accent:var(--tag-green)}
 .kpi.info{--kpi-accent:var(--tag-purple)}
 .kpi.brand{--kpi-accent:var(--tag-teal)}

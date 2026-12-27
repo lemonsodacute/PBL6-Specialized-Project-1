@@ -49,6 +49,13 @@ class ProctorLockTests(TestCase):
             answer_content={'selected_option_id': 'a'})); self.db.commit()
         deadline = proctor_lock.utc(self.f.progress.server_deadline_at)
         for _ in range(3): event = self.event()
+        url = f'/attempts/{self.f.progress.id}/timeline'
+        timeline = self.h.call('GET', url).json()['data']
+        self.assertTrue(timeline['attempt_lock']['locked_by_policy'])
+        self.assertFalse(timeline['attempt_lock']['can_reopen'])
+        self.assertIn('attempt_locked', [e['kind'] for e in timeline['entries']])
+        self.assertNotIn('submitted', [e['kind'] for e in timeline['entries']])
+        self.assertIsNone(self.h.call('GET', url+'?simulated=true').json()['data']['attempt_lock'])
         locked = self.h.client.get(f'/api/v1/attempts/{self.f.progress.id}/result', headers=self.f.headers(self.f.active)).json()['data']
         self.assertTrue(locked['attempt_lock']['locked_by_policy'])
         self.assertEqual(locked['questions'], []); self.assertFalse(locked['show_answers'])
@@ -56,6 +63,7 @@ class ProctorLockTests(TestCase):
         self.assertEqual(self.reopen().status_code, 409)
         reviewed = self.review(event, 'DISMISSED').json()['data']
         self.assertTrue(reviewed['attempt_lock']['can_reopen'])
+        self.assertTrue(self.h.call('GET', url).json()['data']['attempt_lock']['can_reopen'])
         self.assertEqual(self.reopen(self.f.active).status_code, 403)
         self.assertEqual(self.reopen(self.f.other).status_code, 403)
         future = datetime.now(timezone.utc)+timedelta(minutes=10)
@@ -70,6 +78,10 @@ class ProctorLockTests(TestCase):
         self.assertAlmostEqual((proctor_lock.utc(self.f.progress.server_deadline_at)-deadline).total_seconds(), 600, delta=3)
         answer = self.db.scalar(select(Answer).where(Answer.attempt_id == self.f.progress.id))
         self.assertEqual(answer.answer_content, {'selected_option_id': 'a'})
+        timeline = self.h.call('GET', url).json()['data']
+        self.assertFalse(timeline['attempt_lock']['locked_by_policy'])
+        self.assertIn('attempt_reopened', [e['kind'] for e in timeline['entries']])
+        self.assertIsNone(proctor_lock.latest_lock(self.db, self.f.progress.id))
         self.assertEqual(len(self.db.scalars(select(AuditLog).where(AuditLog.action == 'attempt_reopened')).all()), 1)
         self.assertEqual(self.reopen().status_code, 409)
 

@@ -1,27 +1,34 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
+from time import perf_counter
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.api.responses import ok
 from app.api.v1.chat import append_message, event_for
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
 from app.models.entities import AttemptStatus, ExamAttempt, SupportConversation, SupportSession, SupportTurn, SupportMessage, User, UserRole
 from app.services import support_knowledge as kb, support_realtime as realtime
 from app.services import support_academic as academic
-from app.services.support_assistant_provider import get_support_provider, SupportProviderUnavailable, SupportProviderNotConfigured
+from app.services.support_calculation import calculate, is_calculation
+from app.services.support_assistant_provider import (
+    AcademicIntentPlan, get_support_provider, SupportProviderUnavailable, SupportProviderNotConfigured,
+)
 from app.services.ai_provider import AIProviderError, provider_configured, provider_status, ai_trace
 from app.services.support_academic_presentation import format_academic_answer
-from app.services.ai_metrics import measure
+from app.services.ai_metrics import measure, measured_stream, provider_metrics
 from app.services.audit import record_audit
 from app.models.entities import AIActivity
 
@@ -108,7 +115,8 @@ def snapshot(db, row):
         'provider_error': provider_status()['error'],
         'ai_error': row.summary.get('ai_error') if row.phase == 'UNAVAILABLE' else None,
         'support_error': row.summary.get('support_error') if row.phase == 'ESCALATE' else None,
-        'conversation_id': row.conversation_id, 'summary': {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context')}, 'greeting': GREETING,
+        'conversation_id': row.conversation_id, 'summary': {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context', 'suggestions')}, 'greeting': GREETING,
+        'suggestions': list(row.summary.get('suggestions', [])) if row.status == 'AI_ACTIVE' else [],
         'categories': [{'id': c['id'], 'label': c['label']} for c in kb.categories(row.role)],
         'topics': [{'id': t['id'], 'label': t['label']} for t in (category or {}).get('topics', []) if t['article_id'] in active_articles],
         'messages': messages}
@@ -164,7 +172,22 @@ def start(body: Start, background_tasks: BackgroundTasks, db: Session = Depends(
         db.flush()
     now = datetime.now(timezone.utc)
     row = SupportSession(id=uuid4(), user_id=user.id, role=user.role.value, status='AI_ACTIVE', phase='CATEGORY', summary={}, start_key=body.client_id, created_at=now, updated_at=now)
-    db.add(row); db.commit()
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two browser tabs can race on first open on engines without row locks.
+        # Only recover the exact retry or the owner's active session for a resume.
+        db.rollback()
+        winner = None
+        same_owner = (SupportSession.user_id == user.id, SupportSession.role == user.role.value)
+        if body.client_id:
+            winner = db.scalar(select(SupportSession).where(*same_owner, SupportSession.start_key == body.client_id))
+        if winner is None and not body.new:
+            winner = db.scalar(select(SupportSession).where(*same_owner, SupportSession.status.in_(ACTIVE)))
+        if winner is None:
+            raise
+        return ok(snapshot(db, winner))
     if event:
         background_tasks.add_task(realtime.after_commit, db, event)
     return ok(snapshot(db, row))
@@ -199,19 +222,93 @@ def get_session(session_id: UUID, db: Session = Depends(get_db), user: User = De
     return ok(snapshot(db, owned(db, user, session_id)))
 
 
-def answer_from_articles(row, articles):
+def answer_from_articles(row, articles, *, reply='', summary='', suggestions=None):
     articles = [a for a in articles if a]
     sources = [kb.public_source(a) for a in articles]
     needs_admin = any(a['requires_admin'] for a in articles)
     if not sources:
         row.phase = 'ESCALATE'
-        row.summary = {**row.summary, 'support_error': {'code': 'SUPPORT_KNOWLEDGE_NOT_FOUND', 'message': KNOWLEDGE_NOT_FOUND}}
+        row.summary = {**{k: v for k, v in row.summary.items() if k != 'suggestions'},
+            'support_error': {'code': 'SUPPORT_KNOWLEDGE_NOT_FOUND', 'message': KNOWLEDGE_NOT_FOUND}}
         return KNOWLEDGE_NOT_FOUND, []
     row.phase = 'ESCALATE' if needs_admin else 'FEEDBACK'
-    text = '\n\n'.join(a['title'] + '\n' + '\n'.join(f'{i + 1}. {s}' for i, s in enumerate(a['steps'])) for a in articles)
+    clean_items = [item for item in (suggestions or []) if isinstance(item, str) and item.strip()][:3]
+    if clean_items and not needs_admin:
+        row.summary = {**row.summary, 'suggestions': clean_items}
+    else:
+        row.summary = {k: v for k, v in row.summary.items() if k != 'suggestions'}
+    if reply and reply.strip():
+        text = reply.strip()
+        if needs_admin and 'quản trị viên' not in text.lower() and 'system admin' not in text.lower():
+            text += '\n\nVấn đề này cần quản trị viên hệ thống kiểm tra.'
+        return text, sources
+    body_text = '\n\n'.join(a['title'] + '\n' + '\n'.join(f'{i + 1}. {s}' for i, s in enumerate(a['steps'])) for a in articles)
+    text = (summary.strip() + '\n\n' + body_text) if summary and summary.strip() else body_text
     text += ('\n\nVấn đề này cần quản trị viên hệ thống kiểm tra.' if needs_admin
              else '\n\nBạn thử các bước trên xem vấn đề đã được giải quyết chưa.')
     return text, sources
+
+
+def capabilities_overview(role):
+    if role == 'teacher':
+        return (
+            'Mình là **ProctoOwl AI** (chạy trên nền Gemini) — trợ lý thông minh toàn diện cho giảng viên. Bạn có thể hỏi mình **bất cứ điều gì**:\n'
+            '• **Hỏi đáp mọi lĩnh vực như Gemini / ChatGPT**: giải thích kiến thức chuyên môn, viết & sửa code, soạn đề cương/câu hỏi, so sánh bảng biểu, dịch thuật, tóm tắt tài liệu và viết nội dung.\n'
+            '• **Tra cứu nhanh dữ liệu lớp & kỳ thi**: xem điểm sinh viên, lịch sử làm bài, danh sách chưa nộp/chưa làm, đề đang mở, thống kê điểm lớp và cảnh báo giám sát.\n'
+            '• **Hướng dẫn thao tác ProctoOwl & kết nối Admin**: tạo câu hỏi từ Word/PDF bằng AI, giám sát thi, lớp trực tuyến và chuyển quản trị viên khi cần.\n\n'
+            'Bạn muốn hỏi gì, cứ nhắn tự nhiên nhé!',
+            ['So sánh TCP và UDP bằng bảng', 'Thống kê điểm lớp', 'Tạo câu hỏi từ Word/PDF như thế nào?'],
+        )
+    return (
+        'Mình là **ProctoOwl AI** (chạy trên nền Gemini) — trợ lý thông minh toàn diện cho sinh viên. Bạn có thể hỏi mình **bất cứ điều gì**:\n'
+        '• **Hỏi đáp học tập & mọi lĩnh vực như Gemini / ChatGPT**: giải thích bài học, hướng dẫn giải toán/lập trình kèm code mẫu, tóm tắt kiến thức, dịch tiếng Anh, lên kế hoạch ôn thi và hỏi đáp đời sống.\n'
+        '• **Tra cứu nhanh kết quả cá nhân**: xem điểm các bài kiểm tra, lịch sử làm bài và các đề thi đang mở cho bạn.\n'
+        '• **Hướng dẫn ProctoOwl & hỗ trợ kỹ thuật**: vào kỳ thi, xác minh khuôn mặt & thẻ sinh viên, sửa lỗi camera/micro, lớp trực tuyến và liên hệ System Admin khi cần.\n\n'
+        'Bạn cần hỏi gì, cứ nhắn tự nhiên nhé!',
+        ['Giải thích TCP khác UDP ở điểm nào?', 'Xem điểm của tôi', 'Bài kiểm tra nào đang mở?'],
+    )
+
+
+def data_followup_suggestions(role, result):
+    if result.get('status') not in ('results', 'report'):
+        return []
+    if role == 'teacher':
+        return ['Sinh viên nào chưa làm bài?', 'Bài kiểm tra nào đang mở?', 'Thống kê cảnh báo giám sát']
+    return ['Lịch sử làm bài của tôi', 'Bài kiểm tra nào đang mở?']
+
+
+def full_chat_history(db, row):
+    """Build true multi-turn Gemini chat history (up to 12 turns), excluding private DB lookups."""
+    messages = []
+    for turn in turns(db, row)[-12:]:
+        if turn.action not in ('message', 'topic', 'retry'):
+            continue
+        if any(s.get('kind') == 'system_data' for s in turn.sources):
+            continue
+        if turn.user_text and turn.action != 'retry':
+            messages.append({'role': 'user', 'content': kb.redact(turn.user_text)[:1500]})
+        if turn.assistant_text and turn.assistant_text != KNOWLEDGE_NOT_FOUND:
+            messages.append({'role': 'assistant', 'content': kb.redact(turn.assistant_text)[:2000]})
+    return messages
+
+
+def recent_conversation_context(db, row):
+    context = []
+    for turn in turns(db, row)[-4:]:
+        if turn.action not in ('message', 'topic', 'category', 'clarify'):
+            continue
+        entry = {'action': turn.action}
+        if turn.user_text:
+            entry['user_text'] = kb.redact(turn.user_text)[:240]
+        is_system_data = any(s.get('kind') == 'system_data' for s in turn.sources)
+        if turn.assistant_text and not is_system_data:
+            entry['assistant_reply'] = kb.redact(turn.assistant_text)[:360]
+        kb_titles = [s['title'] for s in turn.sources if s.get('kind') != 'system_data' and s.get('title')]
+        if kb_titles:
+            entry['matched_topics'] = kb_titles[:3]
+        if len(entry) > 1:
+            context.append(entry)
+    return context
 
 
 def provider_budget_available(db, row):
@@ -227,9 +324,39 @@ def provider_budget_available(db, row):
 
 
 def provider_answer(db, row, query, body, user):
-    lookup = (academic.Lookup.model_validate(row.summary['data_retry'])
+    used_nlu = False
+    result = calculate(query)
+    if result is not None:
+        row.phase = 'CHAT'
+        row.summary = {k: v for k, v in row.summary.items() if k not in
+                       ('ai_error', 'support_error', 'data_context', 'data_pending', 'data_retry', 'suggestions')}
+        return result, [], False
+    math_question = is_calculation(query)
+    lookup = None if math_question else (academic.Lookup.model_validate(row.summary['data_retry'])
         if body.action == 'retry' and row.summary.get('data_retry') else
         academic.detect_lookup(query) or academic.resolve_followup(query, row.summary.get('data_pending')))
+    if (not math_question and lookup is None and body.action == 'message'
+            and not kb.is_greeting(query) and not kb.is_thanks(query) and not kb.is_capabilities_query(query)
+            and kb.might_be_academic_data_query(query, row.role)
+            and provider_configured() and provider_budget_available(db, row)):
+        provider = get_support_provider()
+        if hasattr(provider, 'classify_academic'):
+            plan = provider.classify_academic(
+                role=row.role, query=kb.redact(query), has_context=bool(row.summary.get('data_context')))
+            if isinstance(plan, AcademicIntentPlan) and plan.is_academic_lookup and plan.intent:
+                code_match = re.search(r'\b(?:mssv|ma sinh vien)\s*[:=]?\s*([a-z0-9_-]+)\b', kb.normalize(query))
+                data = plan.model_dump(exclude={'is_academic_lookup'})
+                if code_match:
+                    data['student_code'] = code_match[1].upper()
+                    data['student_name'] = ''
+                    data['self_requested'] = False
+                if row.role == 'student' and not data.get('student_name') and not data.get('student_code'):
+                    data['self_requested'] = True
+                try:
+                    lookup = academic.Lookup(**data)
+                    used_nlu = True
+                except ValueError:
+                    lookup = None
     if lookup:
         lookup = academic.resolve_context(lookup, row.summary.get('data_context'))
         try:
@@ -249,15 +376,19 @@ def provider_answer(db, row, query, body, user):
                 metadata={'intent': lookup.intent, 'tool': 'academic_lookup', 'outcome': 'unavailable', 'success': False})
         answer, sources, pending = academic.format_result(result, lookup)
         row.phase = 'UNAVAILABLE' if result['status'] == 'unavailable' else 'DATA'
-        row.summary = {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context', 'ai_error', 'support_error')}
+        row.summary = {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context', 'ai_error', 'support_error', 'suggestions')}
         if pending:
             row.summary = {**row.summary, 'data_pending': pending}
+        else:
+            suggestions = data_followup_suggestions(row.role, result)
+            if suggestions:
+                row.summary = {**row.summary, 'suggestions': suggestions}
         context = academic.result_context(result, lookup)
         if context is not None:
             row.summary = {**row.summary, 'data_context': context}
         if result['status'] == 'unavailable':
             row.summary = {**row.summary, 'data_retry': lookup.model_dump(mode='json')}
-        used_provider = False
+        used_provider = used_nlu
         if result['status'] in ('report', 'results') and provider_configured() and provider_budget_available(db, row):
             used_provider = True
             try:
@@ -267,36 +398,67 @@ def provider_answer(db, row, query, body, user):
                 # into a generated academic answer. No raw provider errors logged.
                 ai_trace('academic_presentation', feature='support', parse_success=False, error_code=exc.code)
         return answer, sources, used_provider
-    row.summary = {key: value for key, value in row.summary.items() if key not in ('data_pending', 'data_retry', 'data_context')}
+    row.summary = {key: value for key, value in row.summary.items() if key not in ('data_pending', 'data_retry', 'data_context', 'suggestions')}
     row.summary = {key: value for key, value in row.summary.items() if key not in ('ai_error', 'support_error')}
     if kb.is_greeting(query):
         row.phase = 'CATEGORY'; row.category = None; row.topic = None
         ai_trace('support_greeting', feature='support', provider_called=False, support_retrieval_count=0)
         return 'Xin chào! Bạn cần hỗ trợ vấn đề nào?', [], False
+    if kb.is_thanks(query):
+        if row.phase in ('ESCALATE', 'UNAVAILABLE'):
+            row.phase = 'CATEGORY'
+        return 'Không có gì! Nếu bạn cần tra cứu thêm hoặc gặp vấn đề gì trên ProctoOwl, cứ nhắn cho mình nhé.', [], False
+    if kb.is_capabilities_query(query):
+        row.phase = 'CATEGORY'; row.category = None; row.topic = None
+        overview_text, starter_suggestions = capabilities_overview(row.role)
+        row.summary = {**row.summary, 'suggestions': starter_suggestions}
+        return overview_text, [], False
     category = kb.infer_category(row.role, query)
     if category:
         row.category = category; row.topic = None
-    articles = kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db)
-    # Only reviewed KB references, never the prompt or provider response.
-    retrieved = {a['id']: a for a in row.summary.get('retrieved_articles', [])}
-    retrieved.update({a['id']: {'id': a['id'], 'title': a['title'], 'route': a['route']} for a in articles})
-    row.summary = {**row.summary, 'retrieved_articles': list(retrieved.values())}
-    ai_trace('support_retrieval', feature='support', role=row.role, category=row.category,
-             support_retrieval_count=len(articles), provider_called=False,
-             retrieved_articles=kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db, with_scores=True))
     text = kb.normalize(query)
+    session_turns = turns(db, row)
     if row.role == 'student' and any(k in text for k in ('tao de thi', 'tao cau hoi', 'ngan hang cau hoi')):
         row.phase = 'ESCALATE'
         return 'Tài khoản sinh viên không có quyền tạo đề thi hoặc quản lý ngân hàng câu hỏi.', [], False
     if row.role == 'teacher' and 'the sinh vien' in text:
         row.phase = 'ESCALATE'
         return 'Xác thực thẻ sinh viên thuộc luồng của sinh viên và quản trị viên. Tài khoản giảng viên không xác thực thẻ thay sinh viên.', [], False
-    if any(k in text for k in ('van gap loi', 'van khong duoc', 'khong giai quyet', 'da thu nhieu lan')) and any(t.sources for t in turns(db, row)):
+    if any(k in text for k in ('van gap loi', 'van khong duoc', 'khong giai quyet', 'da thu nhieu lan')) and any(t.sources for t in session_turns):
         row.phase = 'ESCALATE'
         row.summary = {**row.summary, 'confirmed_unresolved': True}
         return 'Bạn vẫn gặp lỗi sau khi thử hướng dẫn. Vấn đề này cần quản trị viên hệ thống kiểm tra.', [], False
-    immediate = [a for a in articles if a['requires_admin']]
-    if immediate or not articles:
+    if kb.is_admin_escalation_request(query):
+        row.phase = 'ESCALATE'
+        return 'Bạn có thể bấm nút **Liên hệ System Admin** bên dưới để gửi yêu cầu trực tiếp tới quản trị viên hệ thống.', [], False
+    if kb.is_gibberish(query):
+        answer, sources = answer_from_articles(row, [])
+        return answer, sources, False
+    lexical_articles = [] if math_question else kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db)
+    articles = list(lexical_articles)
+    if articles:
+        # Enrich with up to 2 related active articles from the same category so Gemini has full context.
+        seen_ids = {a['id'] for a in articles}
+        if row.category:
+            for extra in kb.articles(db):
+                if extra['role'] == row.role and extra['is_active'] and extra['category'] == row.category and extra['id'] not in seen_ids and not extra['requires_admin']:
+                    articles.append(extra); seen_ids.add(extra['id'])
+                    if len(articles) >= 6:
+                        break
+    elif not math_question and kb.is_followup_query(query) and any(s.get('kind') != 'system_data' for t in session_turns for s in t.sources):
+        prior_ids = list(dict.fromkeys(
+            s['id'] for t in reversed(session_turns) for s in t.sources
+            if s.get('kind') != 'system_data' and s.get('id')))[:3]
+        articles = [a for a in (kb.article_for(row.role, aid, db=db) for aid in prior_ids) if a]
+    # Only reviewed KB references, never the prompt or provider response.
+    retrieved = {a['id']: a for a in row.summary.get('retrieved_articles', [])}
+    retrieved.update({a['id']: {'id': a['id'], 'title': a['title'], 'route': a['route']} for a in lexical_articles})
+    row.summary = {**row.summary, 'retrieved_articles': list(retrieved.values())}
+    ai_trace('support_retrieval', feature='support', role=row.role, category=row.category,
+             support_retrieval_count=len(articles), provider_called=False,
+             retrieved_articles=[] if math_question else kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db, with_scores=True))
+    immediate = [lexical_articles[0]] if (lexical_articles and lexical_articles[0]['requires_admin']) else []
+    if immediate:
         answer, sources = answer_from_articles(row, immediate)
         return answer, sources, False
     if not provider_budget_available(db, row):
@@ -308,18 +470,40 @@ def provider_answer(db, row, query, body, user):
     if route not in {a['route'].split('?')[0].split('#')[0] for a in kb.articles(db) if a['role'] == row.role and a['is_active']}:
         route = ''
     try:
-        selected = get_support_provider().answer(role=row.role, category=row.category, query=kb.redact(query),
-            sources=articles, route=route, error_code=body.error_code)
-        # Validate again at the abstraction boundary (including alternative adapters).
-        if set(selected.article_ids) - {a['id'] for a in articles}:
-            raise SupportProviderUnavailable()
-        chosen = [a for a in articles if a['id'] in selected.article_ids]
-        ai_trace('support_selection', feature='support', selected_count=len(chosen), parse_success=True, selected_article_ids=[a['id'] for a in chosen])
-        answer, sources = answer_from_articles(row, chosen)
-        if selected.needs_admin:
-            row.phase = 'ESCALATE'
-            answer = KNOWLEDGE_NOT_FOUND if not chosen else answer + '\n\nBạn có thể chuyển yêu cầu tới quản trị viên.'
-        return answer, sources, True
+        provider = get_support_provider()
+        if articles:
+            history_context = recent_conversation_context(db, row)
+            provider_kwargs = dict(role=row.role, category=row.category, query=kb.redact(query),
+                sources=articles, route=route, error_code=body.error_code)
+            if history_context:
+                provider_kwargs['history'] = history_context
+            selected = provider.answer(**provider_kwargs)
+            # Validate again at the abstraction boundary (including alternative adapters).
+            if set(selected.article_ids) - {a['id'] for a in articles}:
+                raise SupportProviderUnavailable()
+            chosen = [a for a in articles if a['id'] in selected.article_ids]
+            ai_trace('support_selection', feature='support', selected_count=len(chosen), parse_success=True, selected_article_ids=[a['id'] for a in chosen])
+            if chosen:
+                answer, sources = answer_from_articles(row, chosen,
+                    reply=getattr(selected, 'reply', '') or '',
+                    summary=getattr(selected, 'summary', '') or '',
+                    suggestions=getattr(selected, 'follow_up_suggestions', None) or [])
+                if selected.needs_admin:
+                    row.phase = 'ESCALATE'
+                    row.summary = {k: v for k, v in row.summary.items() if k != 'suggestions'}
+                    answer = answer + '\n\nBạn có thể chuyển yêu cầu tới quản trị viên.'
+                return answer, sources, True
+            if selected.needs_admin and kb.should_use_semantic_kb(query, has_history=bool(session_turns)):
+                row.phase = 'ESCALATE'
+                row.summary = {k: v for k, v in row.summary.items() if k != 'suggestions'}
+                return KNOWLEDGE_NOT_FOUND, [], True
+        # Full Pro Gemini / ChatGPT open Q&A mode for any general, study, coding, writing or open-ended question.
+        chat_reply = provider.chat(
+            role=row.role, query=kb.redact(query),
+            history=full_chat_history(db, row), sources=None, route=route)
+        row.phase = 'CHAT'
+        row.summary = {k: v for k, v in row.summary.items() if k != 'suggestions'}
+        return chat_reply, [], True
     except SupportProviderNotConfigured as exc:
         row.phase = 'UNAVAILABLE'
         row.summary = {**row.summary, 'ai_error': {'code': exc.code, 'message': 'Trợ lý AI hiện chưa được cấu hình'}}
@@ -352,8 +536,49 @@ def build_summary(db, row):
             else 'Vấn đề ngoài phạm vi tự hỗ trợ; người dùng yêu cầu quản trị viên kiểm tra.')}
 
 
+def _should_stream_open_chat(db, row, query, body, history):
+    if body.action != 'message' or not provider_configured() or not provider_budget_available(db, row):
+        return False
+    if (kb.is_greeting(query) or kb.is_thanks(query) or kb.is_capabilities_query(query)
+            or kb.is_admin_escalation_request(query) or kb.is_gibberish(query)):
+        return False
+    if calculate(query) is not None:
+        return False
+    if academic.detect_lookup(query) or academic.resolve_followup(query, row.summary.get('data_pending')):
+        return False
+    if kb.might_be_academic_data_query(query, row.role):
+        return False
+    text = kb.normalize(query)
+    if row.role == 'student' and any(k in text for k in ('tao de thi', 'tao cau hoi', 'ngan hang cau hoi')):
+        return False
+    if row.role == 'teacher' and 'the sinh vien' in text:
+        return False
+    if any(k in text for k in ('van gap loi', 'van khong duoc', 'khong giai quyet', 'da thu nhieu lan')) and any(t.sources for t in history):
+        return False
+    if kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db):
+        return False
+    if kb.is_followup_query(query) and any(s.get('kind') != 'system_data' for t in history for s in t.sources):
+        return False
+    return hasattr(get_support_provider(), 'stream_chat')
+
+
+def _sse(event_name, payload):
+    return f'event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n'
+
+
+def _persist_turn(db, row, *, client_id, fingerprint, action, user_text, answer, sources, used_provider):
+    row.updated_at = datetime.now(timezone.utc)
+    last = db.scalar(select(SupportTurn.created_at).where(SupportTurn.session_id == row.id)
+                     .order_by(SupportTurn.created_at.desc()).limit(1))
+    created = row.updated_at
+    if last:
+        created = max(created, (last.replace(tzinfo=timezone.utc) if last.tzinfo is None else last) + timedelta(microseconds=1))
+    db.add(SupportTurn(id=uuid4(), session_id=row.id, client_id=client_id, request_hash=fingerprint,
+        action=action, user_text=user_text, assistant_text=answer, sources=sources, used_provider=used_provider, created_at=created))
+
+
 @router.post('/sessions/{session_id}/turns')
-def command(session_id: UUID, body: Command, background_tasks: BackgroundTasks,
+def command(session_id: UUID, body: Command, request: Request, background_tasks: BackgroundTasks,
             db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     exam_guard(db, user)
     # Consistent owner -> conversation -> session locking also serializes AI quotas
@@ -376,6 +601,87 @@ def command(session_id: UUID, body: Command, background_tasks: BackgroundTasks,
             result = snapshot(db, row); db.commit(); return ok(result)
         raise HTTPException(409, detail={'code': 'SUPPORT_SESSION_CLOSED', 'message': 'Cuộc trò chuyện này đã kết thúc. Hãy bắt đầu cuộc trò chuyện mới.'})
     user_text = kb.redact(body.text)
+    wants_stream = 'text/event-stream' in (request.headers.get('accept') or '').lower()
+    if wants_stream and row.status == 'AI_ACTIVE' and body.action == 'message' and user_text:
+        history = turns(db, row)
+        if len(history) < 100 and _should_stream_open_chat(db, row, body.text, body, history):
+            if not row.category:
+                row.category = kb.infer_category(row.role, user_text) or 'other'
+            chat_history = full_chat_history(db, row)
+            route = body.route.split('?')[0].split('#')[0]
+            if route not in {a['route'].split('?')[0].split('#')[0] for a in kb.articles(db) if a['role'] == row.role and a['is_active']}:
+                route = ''
+            role_val, actor_id, client_id = row.role, user.id, body.client_id
+            redacted_query = kb.redact(body.text)
+            db.commit()  # Release row locks before streaming external Gemini tokens.
+
+            def sse_stream():
+                chunks = []
+                ai_error = None
+                metrics = provider_metrics()
+                started = perf_counter()
+                try:
+                    provider = get_support_provider()
+                    stream = provider.stream_chat(role=role_val, query=redacted_query, history=chat_history, route=route)
+                    for delta in measured_stream(stream, metrics):
+                        chunks.append(delta)
+                        yield _sse('delta', {'text': delta})
+                except SupportProviderNotConfigured as exc:
+                    ai_error = {'code': exc.code, 'message': 'Trợ lý AI hiện chưa được cấu hình'}
+                except AIProviderError as exc:
+                    ai_error = {'code': exc.code, 'message': exc.message}
+                metrics['latency_ms'] = round((perf_counter() - started) * 1000, 2)
+                full_text = kb.redact(''.join(chunks).strip())
+                if not full_text and not ai_error:
+                    error = AIProviderError('AI_INVALID_RESPONSE')
+                    ai_error = {'code': error.code, 'message': error.message}
+                with SessionLocal() as sdb:
+                    suser = sdb.get(User, actor_id)
+                    if suser is None or not suser.is_active:
+                        yield _sse('error', {'error': {'code': 'UNAUTHORIZED', 'message': 'Phiên đăng nhập không còn hợp lệ.'}})
+                        return
+                    try:
+                        exam_guard(sdb, suser)
+                    except HTTPException as exc:
+                        detail = exc.detail if isinstance(exc.detail, dict) else {'code': 'EXAM_IN_PROGRESS', 'message': str(exc.detail)}
+                        yield _sse('error', {'error': detail})
+                        return
+                    sdb.scalar(select(User).where(User.id == actor_id).with_for_update())
+                    srow = owned(sdb, suser, session_id, lock=True)
+                    existing_turn = sdb.scalar(select(SupportTurn).where(SupportTurn.session_id == srow.id, SupportTurn.client_id == client_id))
+                    if existing_turn and existing_turn.request_hash != fingerprint:
+                        yield _sse('error', {'error': {'code': 'RETRY_CONFLICT', 'message': 'Mã yêu cầu đã được sử dụng.'}})
+                        return
+                    if existing_turn or srow.status != 'AI_ACTIVE':
+                        snap = jsonable_encoder(snapshot(sdb, srow))
+                        sdb.commit()
+                        yield _sse('done', {'data': snap})
+                        return
+                    if ai_error:
+                        # A partial answer is useful, but must remain retryable and count as a failure.
+                        metrics['provider_failure_count'] = max(metrics['provider_failure_count'], metrics['provider_attempts'], 1)
+                        srow.phase = 'UNAVAILABLE'
+                        srow.summary = {**{k: v for k, v in srow.summary.items() if k not in ('suggestions', 'support_error')}, 'ai_error': ai_error}
+                        final_answer = ai_error['message'] if ai_error['code'] == 'AI_NOT_CONFIGURED' else ai_error['message'] + ' Bạn có thể liên hệ System Admin để được hỗ trợ.'
+                        if full_text:
+                            final_answer = full_text + '\n\n**Phản hồi bị gián đoạn.** Nội dung trên chưa đầy đủ. Bạn có thể thử lại.'
+                    else:
+                        srow.phase = 'CHAT'
+                        srow.summary = {k: v for k, v in srow.summary.items() if k not in ('suggestions', 'ai_error', 'support_error', 'data_pending', 'data_retry', 'data_context')}
+                        final_answer = full_text
+                    metrics.update(success=srow.phase != 'UNAVAILABLE', error_code=(ai_error or {}).get('code'), kb_miss=False)
+                    sdb.add(AIActivity(id=uuid4(), feature='support', actor_id=suser.id, session_id=srow.id,
+                        role=srow.role, category=srow.category, metrics=metrics, created_at=datetime.now(timezone.utc)))
+                    _persist_turn(sdb, srow, client_id=client_id, fingerprint=fingerprint, action='message',
+                        user_text=user_text, answer=final_answer, sources=[], used_provider=True)
+                    # SessionLocal disables autoflush. The done frame must include this turn.
+                    sdb.flush()
+                    snap = jsonable_encoder(snapshot(sdb, srow))
+                    sdb.commit()
+                yield _sse('done', {'data': snap})
+
+            return StreamingResponse(sse_stream(), media_type='text/event-stream',
+                headers={'Cache-Control': 'no-cache, no-store', 'X-Accel-Buffering': 'no'})
     answer, sources, used_provider, event = '', [], False, None
     if body.action == 'close':
         answer, event = close_session(db, row, user)
@@ -392,12 +698,12 @@ def command(session_id: UUID, body: Command, background_tasks: BackgroundTasks,
             if not category:
                 raise HTTPException(422, 'Category not available for your role')
             row.category = body.value; row.topic = None; row.phase = 'DETAIL'
-            row.summary = {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context')}
+            row.summary = {k: v for k, v in row.summary.items() if k not in ('data_pending', 'data_retry', 'data_context', 'suggestions')}
             user_text = category['label']; answer = 'Bạn đang gặp vấn đề gì? Chọn nội dung bên dưới hoặc mô tả chi tiết.'
         elif body.action == 'clarify':
             if row.summary.get('support_error', {}).get('code') != 'SUPPORT_KNOWLEDGE_NOT_FOUND' or row.phase != 'ESCALATE':
                 raise HTTPException(409, 'No missing guidance to clarify')
-            row.summary = {key: value for key, value in row.summary.items() if key != 'support_error'}
+            row.summary = {key: value for key, value in row.summary.items() if key not in ('support_error', 'suggestions')}
             row.phase = 'DETAIL'
             user_text = 'Thử mô tả chi tiết hơn'
             answer = 'Bạn đang ở màn hình nào, vừa thực hiện thao tác gì và gặp thông báo lỗi nào? Không gửi mật khẩu hoặc dữ liệu đề thi.'

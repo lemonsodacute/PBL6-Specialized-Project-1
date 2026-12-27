@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin';
 import type { User } from '@/types';
 
 /** Public fields returned by /auth/me; never includes password_hash. */
@@ -13,7 +14,7 @@ export function userInitials(name?: string | null): string {
 export function profilePhotoUrl(value?: string | null): string | null {
   if (!value?.trim()) return null;
   try {
-    const base = `${(process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '')}/`;
+    const base = `${apiOrigin().replace(/\/$/, '')}/`;
     const url = new URL(value, base);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
   } catch {

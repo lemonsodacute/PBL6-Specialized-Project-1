@@ -3,8 +3,10 @@
 Question Generation and Support Assistant share `backend/app/services/ai_provider.py`:
 one OpenAI-compatible Chat Completions transport, base URL, API key, configuration
 validation, error classification and bounded retry policy. Their prompts, services,
-source material, role checks and output schemas remain separate. Support receives
-only role-scoped support KB articles, never Question Bank/exam questions or answers.
+source material, role checks and output schemas remain separate. Support can
+answer general questions, use role-scoped articles and look up authorized
+academic records. Open chat omits previous system-data turns. It has no direct
+access to question banks or exam answers.
 
 ## Exact backend configuration
 
@@ -13,13 +15,15 @@ Place these in **backend/.env**, not a frontend env file:
 ```dotenv
 QUESTION_GENERATION_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
 QUESTION_GENERATION_API_KEY=
-QUESTION_GENERATION_MODEL=gemini-3.5-flash-lite
-SUPPORT_ASSISTANT_MODEL=gemini-3.5-flash-lite
+QUESTION_GENERATION_MODEL=gemini-3-flash-preview
+QUESTION_GENERATION_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite
+SUPPORT_ASSISTANT_MODEL=gemini-3-flash-preview
+SUPPORT_ASSISTANT_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite
 QUESTION_GENERATION_SUPPORTS_VISION=true
 QUESTION_GENERATION_TIMEOUT=90
-SUPPORT_AI_TIMEOUT=25
-SUPPORT_AI_PER_MINUTE=6
-SUPPORT_AI_PER_DAY=100
+SUPPORT_AI_TIMEOUT=45
+SUPPORT_AI_PER_MINUTE=20
+SUPPORT_AI_PER_DAY=300
 ```
 
 Fill the empty API key locally. No key is supplied by the repository. `.env` files
@@ -35,12 +39,12 @@ The protocol stays OpenAI-compatible; diagnostics identify Google's endpoint as
 The application has no hard-coded model ID or credential. Models above are
 configuration recommendations, not provider access guarantees.
 
-The selected models are Gemini 3.5 Flash-Lite for document questions and Gemini 3.5
-Flash-Lite for Support. Both support structured output; the question model accepts
-image input. Google's [compatibility API](https://ai.google.dev/gemini-api/docs/openai)
-supports the existing `response_format: json_schema` and multimodal `image_url`
-data URLs. The shared adapter omits the OpenAI-only `store` field for Google's
-endpoint; prompts and feature schemas stay vendor independent.
+The example uses `gemini-3-flash-preview` for both features, followed by
+`gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` in that order. If the support
+fallback list is empty, it inherits the question fallback list. Confirm that your
+project can use each configured model and its required capabilities. The adapter
+uses the [compatibility API](https://ai.google.dev/gemini-api/docs/openai), omits
+`store` on Google's endpoint and sends images only for enabled question workflows.
 
 Create a key at [Google AI Studio](https://aistudio.google.com/api-keys), using a
 project on **Free Tier**. Follow Google's [API key guide](https://ai.google.dev/gemini-api/docs/api-key).
@@ -49,7 +53,8 @@ in AI Studio and the [pricing page](https://ai.google.dev/gemini-api/docs/pricin
 The application does not enable billing or enforce a provider billing tier.
 No API key is included in these docs or the example file.
 
-Only course documents and sanitized support KB context belong in this integration.
+The provider may receive open chat text, sanitized conversation history,
+role-scoped articles, course documents and draft edits for AI improvement.
 No biometric/card/embedding data is fetched by either provider service. Support
 allowlists article fields and redacts email, labelled student IDs, credentials and
 connection strings before sending text. Question text uses the same redactor;
@@ -85,13 +90,14 @@ Quota errors display “Đã đạt giới hạn AI tạm thời. Vui lòng th�
 Question Generation and Support, with retry and escalation still available.
 
 Provider error bodies are never returned to the browser. The client never follows
-redirects or logs credentials/prompts/model output. Each call has at most one retry
-for connection failures, timeouts or HTTP 408/429/500/502/503/504, with a small
-bounded backoff (300 ms for the single retry). A Retry-After exceeding two seconds
-is returned to the caller instead of sleeping through it. Both numeric and HTTP-date
-Retry-After values are honored. Auth/model/schema errors
-are not retried. Feature-specific timeout settings are shared across attempts as
-a remaining-time budget; a slow successful first attempt may use the full budget.
+redirects or logs credentials, prompts or model output. All attempts share the
+feature timeout. Transport errors, transient HTTP
+responses (408, 429, 500, 502, 503, 504) and unsupported models can trigger a
+configured fallback while time remains. Authentication failures stop the request.
+For non-streaming calls the last model can get one extra transient retry. A
+stream can switch models only before its first token. It must end with `[DONE]`
+or a successful `finish_reason` of `stop`. A partial answer remains visible with
+a warning and retry action and counts as failed. The final event includes the saved turn.
 The JSON extractor accepts a complete value or one JSON code fence; it does not
 extract arbitrary braces from prose or repair incomplete responses. Logs classify
 the transport, envelope, JSON and schema stages without recording their contents.
@@ -110,7 +116,10 @@ batch/question counts, allows review of partial results, and retries only unfini
 batches. Import requires explicit review/confirmation and valid selected drafts;
 the UI warns when unfinished batches will not be included. Regeneration
 uses only the selected question's source/configuration and preserves other drafts;
-an empty replacement keeps the original draft.
+an empty replacement keeps the original draft. For single and bulk improvement,
+the web client sends `current_draft` to the regenerate endpoint. The service checks
+its ID, source, image references and available review fingerprint before using the
+edited content. The teacher's point value is preserved.
 
 The dedicated retry action always uses the persisted original plan, even if the
 configuration form has been edited. Within the open review, edits, removed drafts
@@ -140,7 +149,7 @@ and `connection_tested: false`. It never prints keys, base URL or raw replies.
 Credential-like model values are redacted. Expected configured diagnostics:
 
 ```json
-{"provider":"gemini-openai-compatible","configured":true,"question_model":"gemini-3.5-flash-lite","support_model":"gemini-3.5-flash-lite","vision_enabled":true}
+{"provider":"gemini-openai-compatible","configured":true,"question_model":"gemini-3-flash-preview","support_model":"gemini-3-flash-preview","vision_enabled":true}
 ```
 
 Exit code 2 means configuration
@@ -272,8 +281,8 @@ In DEV, `ai_trace` records extraction/chunk counts, request attempts, HTTP statu
 JSON/Pydantic validation, retrieval count and draft persistence using Uvicorn's
 logger. No raw exception/provider message, source text, response text or key is
 logged. Error descriptions come from local normalized messages. Schema rejection,
-parse errors, auth failures and unsupported models are not retried. The remaining
-time budget and one-retry cap still apply to transient failures.
+parse errors and auth failures end the request. For an unsupported model, the
+client can try a configured fallback within the remaining time budget.
 
 UI tests use API fixtures for greetings and error rendering; the real-provider API
 tests above separately verify generation and Support. HTTP errors without an AI

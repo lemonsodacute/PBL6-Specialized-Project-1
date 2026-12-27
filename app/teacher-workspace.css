@@ -248,6 +248,16 @@ details[open] > .document-disclosure-toggle .document-disclosure-chevron { trans
 .draft-review-save-status { margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
 .draft-review-error { margin-top: 8px; color: var(--error); font-size: 14px; }
 .document-draft-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.document-guidance-field { display: grid; gap: 8px; min-width: 0; }
+.document-guidance-field > label { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
+.document-guidance-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.document-preset-chip { min-height: 34px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-muted); color: var(--text-secondary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+.document-preset-chip:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+.document-preset-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.document-preset-chip:disabled { opacity: .6; cursor: not-allowed; }
+.document-quality-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.document-improve-form { display: grid; gap: 14px; }
+.document-improve-form > label { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
 .draft-question-actions { margin-inline-start: auto; }
 .draft-question-actions .ui-button { min-height: 44px; padding-inline: 10px; }
 @media (min-width: 1200px) {

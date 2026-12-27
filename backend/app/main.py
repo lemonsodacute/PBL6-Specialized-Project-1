@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager
 import logging
@@ -22,6 +23,7 @@ settings=get_settings()
 logging.getLogger('app.audit').setLevel(logging.INFO)
 @asynccontextmanager
 async def application_lifespan(application):
+    application.state.request_slots = asyncio.Semaphore(settings.API_REQUEST_CONCURRENCY)
     async with identity_lifespan(application), document_lifespan(application), classroom_lifespan(application), support_lifespan(application), proctor_lifespan(application):
         yield
 
@@ -39,7 +41,29 @@ app.add_middleware(ProctorBodyLimit)
 
 @app.middleware('http')
 async def private_preview_headers(request: Request, call_next):
-    response = await call_next(request)
+    # A burst of sync authentication dependencies waiting on QueuePool can
+    # otherwise starve the handlers that must finish to release those connections.
+    # Queue reads and short exam writes until headers are ready. Never
+    # hold a slot for a streamed body, WebSocket or a camera upload.
+    slots = getattr(request.app.state, 'request_slots', None)
+    path = request.url.path
+    read = request.method == 'GET' and path.startswith('/api/v1/')
+    exam_write = request.method in ('POST', 'PUT', 'PATCH') and (
+        path.startswith('/api/v1/attempts') or
+        (path.startswith('/api/v1/proctoring/sessions/') and not path.endswith(('/recording', '/frame')))
+    )
+    if slots is not None and (read or exam_write):
+        try:
+            await asyncio.wait_for(slots.acquire(), timeout=10)
+        except asyncio.TimeoutError:
+            return JSONResponse(status_code=503, headers={'Retry-After': '1', 'Cache-Control': 'no-store'},
+                                content=error_content('API_BUSY', 'Please retry shortly.'))
+        try:
+            response = await call_next(request)
+        finally:
+            slots.release()
+    else:
+        response = await call_next(request)
     if request.url.path.startswith('/api/v1/recordings/') or (request.url.path.startswith('/api/v1/live-classes/') and '/recording' in request.url.path):
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['Pragma'] = 'no-cache'

@@ -4,7 +4,17 @@
 .floating-camera-handle:active { cursor: grabbing; }
 .floating-camera-handle > span { display: flex; align-items: center; gap: 8px; }
 .floating-camera-handle button { width: 40px; height: 40px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); cursor: pointer; font-size: 22px; }
-.floating-camera video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface-muted); }
+.floating-camera video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #101a24; }
+.camera-stage { position: relative; }
+.camera-boxes { position: absolute; inset: 0 0 auto; width: 100%; aspect-ratio: 16 / 9; height: auto; pointer-events: none; }
+.camera-readout { text-align: center; line-height: 22px; font-size: 12px; font-weight: 600; color: var(--text-primary); }
+.face-frame { filter: drop-shadow(0 0 1px #081928); }
+.camera-direction { display: block; padding: 3px 6px; line-height: 1.45; }
+.camera-direction[data-tone="center"] { color: #096344; background: #dcfce7; }
+.camera-direction[data-tone="away"] { color: #814000; background: #fef3c7; }
+.camera-direction[data-tone="lost"] { color: #9f1239; background: #ffe4e6; }
+.camera-readout label { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: inherit; cursor: pointer; }
+.camera-readout input[type=checkbox] { width: 14px; height: 14px; min-height: 0; margin: 0; }
 .floating-camera-status { display: grid; gap: 8px; padding: 10px 12px 12px; color: var(--text-secondary); font-size: 12px; }
 .floating-camera-status > span { display: flex; align-items: center; gap: 6px; }
 .floating-camera.collapsed .floating-camera-status { display:flex; flex-wrap:wrap; gap:4px 12px; }
@@ -14,7 +24,9 @@
 .exam-device-modal section p { margin: 0; }
 .device-ready { color: var(--success); }
 .device-pending { color: var(--text-secondary); }
-.exam-device-preview video { display: block; width: 100%; max-height: 260px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; background: var(--surface-muted); }
+.exam-device-modal .form-stack[data-calibrating="true"] > :is(p, section, .form-two-col, .mic-meter, .mic-meter-label) { display: none; }
+.exam-device-preview { position: relative; width: min(100%, 462px); margin-inline: auto; }
+.exam-device-preview video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 12px; background: var(--surface-muted); }
 .exam-device-modal .mic-meter { height: 10px; overflow: hidden; border-radius: 12px; background: var(--surface-muted); }
 .exam-device-modal .mic-meter i { display: block; height: 100%; background: var(--primary); }
 .attempt-page .attempt-header-actions { flex-wrap: wrap; }

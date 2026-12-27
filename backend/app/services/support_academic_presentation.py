@@ -68,7 +68,8 @@ def format_academic_answer(answer, result, intent):
     try:
         plan = Presentation.model_validate_json(OpenAICompatibleClient(settings).complete(messages=messages,
             schema=Presentation.model_json_schema(), schema_name='academic_presentation',
-            timeout=settings.SUPPORT_AI_TIMEOUT, feature='support', max_response_bytes=8000))
+            timeout=settings.SUPPORT_AI_TIMEOUT, feature='support', max_response_bytes=8000,
+            temperature=0.0, reasoning_effort='low'))
         if sorted(plan.order) != list(range(len(blocks))):
             raise ValueError('Invalid fact coverage')
     except (ValueError, TypeError):

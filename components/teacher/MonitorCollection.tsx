@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Search, Clock, ArrowRight, TriangleAlert, Play, Check, RefreshCw, MonitorCheck, UsersRound } from 'lucide-react';
+import { Search, Clock, ArrowRight, TriangleAlert, Play, Check, RefreshCw, MonitorCheck, UsersRound, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useCollectionState, useServerCollection, type ListParams } from '@/lib/collections';
@@ -30,7 +30,7 @@ function ClassFilter({ value, onChange }: { value: string; onChange: (value: str
   }, [retry]);
   return <div className={styles.classFilter}>
     <Select aria-label="Lớp" value={value} aria-busy={loading} disabled={loading || error} onChange={event => onChange(event.target.value)}>
-      <option value="">{loading ? 'Đang tải lớp...' : error ? 'Không tải được lớp' : 'Lớp: Tất cả'}</option>
+      <option value="">{loading ? 'Đang tải lớp...' : error ? 'Không tải được lớp' : 'Tất cả lớp học'}</option>
       {value && !classes.some(cls => cls.id === value) && <option value={value}>Lớp đã chọn</option>}
       {classes.map(cls => <option key={cls.id} value={cls.id}>{cls.name}</option>)}
     </Select>
@@ -39,7 +39,7 @@ function ClassFilter({ value, onChange }: { value: string; onChange: (value: str
 }
 
 type Summary = { working?: number; submitted?: number; violations?: number; total?: number };
-function ExamCard({ exam, phase, refreshKey }: { exam: MonitoringExam; phase: MonitoringPhase; refreshKey: number }) {
+function ExamItem({ exam, phase, refreshKey }: { exam: MonitoringExam; phase: MonitoringPhase; refreshKey: number }) {
   const [summary, setSummary] = useState<Summary>(), [error, setError] = useState(false), [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true, busy = false;
@@ -69,6 +69,30 @@ function ExamCard({ exam, phase, refreshKey }: { exam: MonitoringExam; phase: Mo
   const classes = exam.classes.map(cls => cls.name).join(' · ') || 'Chưa giao lớp';
   const action = phase === 'ended' ? 'Xem báo cáo' : phase === 'open' ? 'Mở giám sát' : 'Xem chi tiết';
   const href = `/dashboard/monitor/${exam.id}`;
+  if (phase === 'ended') {
+    return <tr className={styles.examRow}>
+      <th scope="row">
+        <h3 title={exam.title}>{exam.title}</h3>
+        <span className={styles.rowClass} title={classes}>{classes}</span>
+        {error && <div className={styles.metricError}>Không tải được số liệu. <button type="button" onClick={() => setRetry(count => count + 1)}>Thử lại</button></div>}
+      </th>
+      <td className={styles.period}>
+        <time dateTime={exam.start_time} aria-label={`Bắt đầu ${resultDate(exam.start_time)}`}>{resultDate(exam.start_time)}</time>
+        <time dateTime={exam.end_time}><span>Đến </span>{resultDate(exam.end_time)}</time>
+      </td>
+      <td className={styles.number}><span className={styles.mobileLabel}>Lượt làm</span>{attempts ?? '—'}</td>
+      <td className={styles.number}>{submitted !== undefined && <span className={styles.mobileLabel}>Lượt đã nộp</span>}{submitted ?? '—'}</td>
+      <td className={styles.number}>
+        {summary?.violations !== undefined && <span className={styles.mobileLabel}>Lượt có cảnh báo</span>}
+        {summary?.violations ? <span className={styles.warningCount}><TriangleAlert size={14} aria-hidden="true" />{summary.violations}</span>
+          : <span className={styles.zero}>{summary?.violations ?? '—'}</span>}
+      </td>
+      <td className={styles.rowActions}>
+        <Link href={`/dashboard/exams/${exam.id}/preview?practice=1`} aria-label={`Làm thử: ${exam.title}`} className={styles.practice}><PenLine size={15} aria-hidden="true" />Làm thử</Link>
+        <Link href={href} aria-label={`${action}: ${exam.title}`} className={styles.report}>{action}<ArrowRight size={16} aria-hidden="true" /></Link>
+      </td>
+    </tr>;
+  }
   return <Card borderRole={summary?.violations ? 'warning' : 'exams'} className={`${styles.examCard} ${phase === 'open' ? styles.activeCard : ''}`}>
     <div className={styles.cardStatus}>
       <Badge className={`${styles.status} ${styles[phase]}`}><span className={styles.dot} aria-hidden="true" />{monitoringLabels[phase]}</Badge>
@@ -134,7 +158,7 @@ export default function MonitorCollection() {
         <h1>Giám sát kỳ thi</h1>
       </header>
       <div className={styles.toolbar} role="search" aria-label="Tìm kiếm và lọc đề thi giám sát">
-        <div className={styles.search}><Icon name="search" /><Input aria-label="Tìm đề thi" type="search" placeholder="Tìm đề thi..." value={state.values.q} onChange={event => state.set('q', event.target.value)} /></div>
+        <div className={styles.search}><Icon name="search" /><Input aria-label="Tìm đề thi" type="search" placeholder="Tìm theo tên đề thi" value={state.values.q} onChange={event => state.set('q', event.target.value)} /></div>
         <ClassFilter value={state.values.class_id} onChange={value => state.set('class_id', value)} />
         <Select aria-label="Trạng thái" value={state.values.period} onChange={event => state.set('period', event.target.value)}><option value="">Mọi trạng thái</option>{monitoringPhases.filter(phase => phase !== 'unknown').map(phase => <option key={phase} value={phase}>{monitoringLabels[phase]}</option>)}</Select>
         <Select aria-label="Sắp xếp" value={state.values.sort} onChange={event => state.set('sort', event.target.value)}><option value="start_time">Theo thời gian</option><option value="name">Tên đề: A–Z</option></Select>
@@ -149,7 +173,16 @@ export default function MonitorCollection() {
         const exams = result.rows.filter(exam => monitoringPhase(exam, now) === phase);
         return exams.length ? <section key={phase} className={styles.section} aria-labelledby={`monitor-${phase}`}>
           <div className={`${styles.sectionHeading} ${styles[phase]}`}><h2 id={`monitor-${phase}`}>{monitoringLabels[phase]}</h2><span>{exams.length} đề{pages > 1 ? ' trên trang này' : ''}</span></div>
-          <div className={styles.grid}>{exams.map(exam => <ExamCard key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</div>
+          {phase === 'ended' ? <div className={styles.archive}>
+            <table aria-labelledby="monitor-ended">
+              <thead><tr>
+                <th scope="col">Đề thi và lớp</th><th scope="col">Thời gian thi</th>
+                <th scope="col">Lượt làm</th><th scope="col">Đã nộp</th><th scope="col" title="Số lượt làm bài có cảnh báo">Có cảnh báo</th>
+                <th scope="col">Thao tác</th>
+              </tr></thead>
+              <tbody>{exams.map(exam => <ExamItem key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</tbody>
+            </table>
+          </div> : <div className={styles.grid}>{exams.map(exam => <ExamItem key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</div>}
         </section> : null;
       }) : <Card><EmptySearchState state={state} /></Card>}
       <footer className={styles.footer}>

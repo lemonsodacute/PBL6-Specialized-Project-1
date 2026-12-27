@@ -116,3 +116,59 @@ test('a forbidden exam preview shows an error and does not fabricate questions',
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
 });
+
+for (const width of [390, 1440]) test(`teacher can practice without a camera or saved attempt at ${width}px`, async ({page}, info) => {
+  await page.setViewportSize({width, height: 900});
+  const {reads} = await setup(page);
+  const writes: string[] = [];
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {value: () => {
+      document.documentElement.dataset.mediaRequested = 'yes';
+      throw Error('No camera');
+    }});
+  });
+  page.on('request', request => {
+    if (request.url().includes('/api/v1/') && ['POST','PUT','PATCH','DELETE'].includes(request.method())
+      && /attempts|answers|proctoring|exams/.test(request.url())) writes.push(request.method());
+  });
+  await page.goto(previewPath + '?practice=1');
+  await expect(page.getByRole('timer')).toBeVisible();
+  const title = page.getByRole('heading',{name:exam.title,exact:true});
+  await expect(title).toBeVisible();
+  expect((await title.boundingBox())!.height).toBeGreaterThan(18);
+  await page.getByRole('radio', {name:'Switch'}).check();
+  await page.getByRole('button', {name:'Câu tiếp theo'}).click();
+  await page.getByRole('checkbox', {name:'DNS'}).check();
+  await page.getByRole('checkbox', {name:'HTTP'}).check();
+  await expect(page.getByText('Đã trả lời 2/3 câu')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  const next = page.getByRole('button', {name:'Câu tiếp theo'});
+  await next.scrollIntoViewIfNeeded();
+  expect(await next.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.right - 12, rect.top + rect.height / 2));
+  })).toBe(true);
+  await page.screenshot({path: info.outputPath('practice.png'),fullPage:true});
+  await page.getByRole('button', {name:'Câu tiếp theo'}).click();
+  await page.getByLabel('Câu trả lời tự luận').fill('Nội dung làm thử');
+  await page.getByRole('button', {name:'Nộp bài thử'}).first().click();
+  await page.getByRole('button', {name:'Xem kết quả'}).click();
+  await expect(page.getByText('Trắc nghiệm đúng 2/2 câu · 3/3 điểm')).toBeVisible();
+  await expect(page.getByRole('radio', {name:'Switch'})).toBeDisabled();
+  await page.getByRole('button',{name:'Làm lại'}).click();
+  await expect(page.getByRole('radio', {name:'Switch'})).not.toBeChecked();
+  await expect(page.getByText('Đã trả lời 0/3 câu')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.mediaRequested)).toBeUndefined();
+  expect(reads.every(method => method === 'GET')).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+test('practice stops automatically at the configured deadline', async ({page}) => {
+  await setup(page);
+  await page.clock.install();
+  await page.goto(previewPath + '?practice=1');
+  await expect(page.getByRole('timer')).toBeVisible();
+  await page.clock.fastForward(60 * 60 * 1000 + 1000);
+  await expect(page.getByText('Hết giờ làm thử')).toBeVisible();
+  await expect(page.getByRole('radio',{name:'Switch'})).toBeDisabled();
+});

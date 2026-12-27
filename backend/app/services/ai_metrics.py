@@ -34,9 +34,27 @@ def observe(event, fields):
         value['selected_article_ids'] = fields.get('selected_article_ids', [])
 
 
+def provider_metrics():
+    return {'provider_attempts': 0, 'retry_count': 0, 'provider_failure_count': 0, 'provider_status': None}
+
+
+def measured_stream(stream, metrics):
+    """Starlette may resume a synchronous generator in a different context on each pull."""
+    iterator = iter(stream)
+    while True:
+        token = _capture.set(metrics)
+        try:
+            chunk = next(iterator)
+        except StopIteration:
+            return
+        finally:
+            _capture.reset(token)
+        yield chunk
+
+
 @contextmanager
 def measure():
-    value = {'provider_attempts': 0, 'retry_count': 0, 'provider_failure_count': 0, 'provider_status': None}
+    value = provider_metrics()
     token = _capture.set(value); started = perf_counter()
     try:
         yield value
@@ -45,13 +63,20 @@ def measure():
         _capture.reset(token)
 
 
-def generation(db, user, session, sources, requirements, excluded, provider, replacement_id=None):
+def generation(db, user, session, sources, requirements, excluded, provider, replacement_id=None, *,
+               config_override=None, improve_draft=None, instruction=None):
     from app.services.question_document_extract import DocumentError
+    effective_config = config_override or session['config']
     failure = None; drafts = []
     with measure() as metrics:
         try:
-            drafts = provider.generate(sources=sources, requirements=requirements,
-                config=session['config'], excluded=excluded)
+            if improve_draft is not None and hasattr(provider, 'improve'):
+                drafts = provider.improve(draft=improve_draft, source=sources[0],
+                    config=effective_config, excluded=excluded, instruction=instruction,
+                    difficulty=effective_config.get('difficulty'))
+            else:
+                drafts = provider.generate(sources=sources, requirements=requirements,
+                    config=effective_config, excluded=excluded)
         except DocumentError as exc:
             failure = exc
     if replacement_id and drafts:
@@ -61,7 +86,7 @@ def generation(db, user, session, sources, requirements, excluded, provider, rep
     grounded = sum(d.get('source_chunk_id') in source_map and len(normalized_content(d.get('source_excerpt', ''))) >= 10
         and normalized_content(d['source_excerpt']) in normalized_content(source_map[d['source_chunk_id']].get('question_context') or source_map[d['source_chunk_id']]['text'])
         and {i['id'] for i in d.get('images', [])}.issubset({i['id'] for i in source_map[d['source_chunk_id']].get('images', [])}) for d in drafts)
-    metrics.update(operation='regenerate' if replacement_id else 'generate',
+    metrics.update(operation='improve' if improve_draft is not None else 'regenerate' if replacement_id else 'generate',
         document_type=session['filename'].rsplit('.', 1)[-1].lower(), requested_questions=sum(requirements.values()),
         generated_questions=len(drafts), success=failure is None, error_code=failure.code if failure else None,
         questions_with_source=sum(bool(d.get('source_chunk_id') and d.get('source_excerpt')) for d in drafts),

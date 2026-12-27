@@ -339,6 +339,53 @@ class DocumentApiTests(TestCase):
                 self.assertEqual(response.json()['error']['message'], AI_MESSAGES[code])
                 self.assertEqual(self.count(), before)
 
+    def test_improve_uses_teacher_edits_while_preserving_source_and_points(self):
+        from app.services.question_quality import fingerprint
+        document = self.document()
+        received = []
+
+        def generate(*, sources, requirements, config, excluded):
+            source = sources[0]
+            questions = GeneratedBatch(questions=[dict(content='What is HTML for?', options=['Structure', 'Styling'],
+                answers=['Structure'], explanation='Original', source_chunk_id=source['id'], source_excerpt=source['text'][:60])])
+            return validate_generated(questions, sources=sources, requirements=requirements, config=config, excluded=excluded)
+
+        def improve(**kwargs):
+            received.append(kwargs)
+            return [{**kwargs['draft'], 'content': 'Revised question', 'default_points': 1}]
+
+        provider = SimpleNamespace(generate=generate, improve=improve)
+        with patch('app.api.v1.question_documents.generation_available', return_value=True), \
+                patch('app.api.v1.question_documents.get_question_generation_provider', return_value=provider):
+            base = f"{self.base}/documents/{document['id']}"
+            self.assertEqual(self.prepare(document['id'], 'generate', count=1).status_code, 200)
+            draft = self.client.post(base + '/batches/0', headers=self.headers()).json()['data']['questions'][0]
+            url = base + '/drafts/' + draft['id'] + '/regenerate'
+            edited = {**draft, 'content': 'Edited by teacher', 'explanation': 'Revised explanation',
+                      'options': ['A', 'B', 'C'], 'answers': ['C'], 'default_points': '2.5', 'topic': 'HTML',
+                      'quality_check': dict(status='review', flags=['EDITED_AFTER_CHECK'], fingerprint=fingerprint(draft))}
+            def post(current):
+                return self.client.post(url, headers=self.headers(), json={
+                    'mode': 'improve', 'current_draft': current, 'instruction': 'Keep the example', 'difficulty': 'hard'})
+            for invalid in ({'id': str(uuid4())}, {'source_chunk_id': 'other'}, {'images': [{'id': str(uuid4())}]}):
+                self.assertEqual(post({**edited, **invalid}).status_code, 422)
+            self.assertFalse(received)
+            with patch.object(provider, 'improve', side_effect=DocumentError('AI_TIMEOUT', 'Timeout')):
+                self.assertEqual(post(edited).status_code, 504)
+            self.assertEqual(self.client.get(base, headers=self.headers()).json()['data']['questions'][0]['content'], draft['content'])
+            response = post(edited)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()['data']
+            self.assertEqual(result['id'], draft['id'])
+            self.assertEqual(result['source_chunk_id'], draft['source_chunk_id'])
+            self.assertEqual(float(result['default_points']), 2.5)
+            self.assertEqual(received[0]['difficulty'], 'hard')
+            self.assertEqual(received[0]['config']['topic'], 'HTML')
+            for field in ('content', 'options', 'answers', 'explanation'):
+                self.assertEqual(received[0]['draft'][field], edited[field])
+            self.assertEqual(post(edited).status_code, 409)
+            self.assertEqual(len(received), 1)
+
     def test_batched_generation_retry_resumes_and_regenerate_preserves_other_drafts(self):
         document = self.document(); before = self.count(); serial = [0]
         def generate(*, sources, requirements, config, excluded):

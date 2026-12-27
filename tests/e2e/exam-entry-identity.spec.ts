@@ -12,7 +12,7 @@ async function respond(route: Route, json: unknown, status = 200) {
     'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
   return route.fulfill({ status: route.request().method() === 'OPTIONS' ? 204 : status, headers, ...(route.request().method() === 'OPTIONS' ? {} : { json }) });
 }
-async function setup(page: Page, requireMic = false) {
+async function setup(page: Page, requireMic = false, gazeEnabled = true) {
   await uiSession(page);
   await page.routeWebSocket('**/api/v1/**', () => {});
   const state = { starts: [] as Record<string, unknown>[], frames: [] as string[], finalCalls: 0, gate: null as Promise<void> | null, rejectStart: false };
@@ -43,7 +43,8 @@ async function setup(page: Page, requireMic = false) {
       if (red > 180 && blue > 180) return respond(route, { error: { code: 'MULTIPLE_FACES_DETECTED', message: 'Phát hiện nhiều khuôn mặt. Chỉ một người được phép xuất hiện trước camera.' } }, 422);
       if (red > 180) return respond(route, { data: { id: proofId, verified: false, status: 'rejected', message: mismatch } });
     }
-    return respond(route, { data: { id: proofId, verified: true, status: 'verified', reference_version: 'current-reference', threshold: .363 } });
+    return respond(route, { data: { id: proofId, verified: true, status: 'verified', reference_version: 'current-reference', threshold: .363,
+      prepare_gaze: final && gazeEnabled && form.get('prepare_gaze') === 'true' } });
   });
   await page.route('**/api/v1/attempts', route => {
     if (route.request().method() === 'OPTIONS') return respond(route, {});
@@ -52,6 +53,9 @@ async function setup(page: Page, requireMic = false) {
   });
   await page.route(`**/api/v1/attempts/${attemptId}**`, route => respond(route, { data: attempt }));
   await page.route('**/api/v1/proctoring/**', route => respond(route, { data: {} }));
+  await page.route('**/api/v1/proctoring/entry/*/gaze/frame', route => respond(route, {
+    data: { status: 'READY', valid_frames: 15, required_frames: 15 },
+  }));
   await page.addInitScript(() => {
     Object.assign(window, { entryPerson: 'A', entryFrame: 0, entryMediaRequests: [], entryTracks: [] });
     navigator.mediaDevices.enumerateDevices = async () => [];
@@ -121,6 +125,27 @@ for (const [person, message] of [
   await expect(page).toHaveURL(verifyPath);
 });
 
+test('neutral calibration precedes exam start and a failed reading allows retry', async ({ page }) => {
+  const state = await setup(page, false, true);
+  let unavailable = true, ready = false;
+  await page.route(`**/api/v1/proctoring/entry/${proofId}/gaze/frame`, route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    if (unavailable) return respond(route, { error: { code: 'GAZE_UNAVAILABLE', message: 'Chưa kết nối được bộ theo dõi hướng nhìn.' } }, 503);
+    return respond(route, { data: { status: ready ? 'READY' : 'COLLECTING', valid_frames: ready ? 15 : 7, required_frames: 15 } });
+  });
+  const dialog = await reachFinalDevices(page);
+  await dialog.getByRole('button', { name: 'Vào phòng thi' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Chưa kết nối');
+  expect(state.starts).toHaveLength(0);
+  unavailable = false;
+  await dialog.getByRole('button', { name: 'Thử xác minh lại' }).click();
+  await expect(dialog.getByRole('status', { name: 'Hiệu chuẩn hướng nhìn' })).toContainText('7/15');
+  expect(state.starts).toHaveLength(0);
+  ready = true;
+  await expect(page).toHaveURL(`/student/attempts/${attemptId}`, { timeout: 30000 });
+  expect(state.starts).toEqual([{ exam_id: examId, entry_verification_id: proofId }]);
+});
+
 test('valid current frame starts once, disables repeat clicks, and transfers live camera', async ({ page }) => {
   test.setTimeout(90000);
   const state = await setup(page);
@@ -173,6 +198,34 @@ test('expired proof permits a retry with a new frame and no earlier successful a
   await expect(page).toHaveURL(`/student/attempts/${attemptId}`);
   expect(state.finalCalls).toBe(2);
   expect(new Set(state.frames).size).toBe(3);
+});
+
+test('an entry response without the required gaze step never starts the clock', async ({ page }) => {
+  const state = await setup(page, false, false);
+  const dialog = await reachFinalDevices(page);
+  await dialog.getByRole('button', { name: 'Vào phòng thi' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Chưa thể hiệu chuẩn hướng nhìn');
+  expect(state.starts).toHaveLength(0);
+});
+
+test('resume waits for a fresh neutral sample, shows clipped face and keeps the attempt id', async ({ page }, testInfo) => {
+  const state = await setup(page);
+  let ready = false;
+  await page.route('**/api/v1/proctoring/entry/*/gaze/frame', route => respond(route, {
+    data: { status: ready ? 'READY' : 'COLLECTING', valid_frames: ready ? 15 : 0, required_frames: 15,
+      face: { status: 'out_of_frame', bbox: [.33, .51, .63, 1] } },
+  }));
+  await page.goto('/student/attempts/' + attemptId);
+  const dialog = page.getByRole('dialog', { name: 'Cài đặt thiết bị trước khi thi' });
+  await dialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Vào phòng thi' }).click();
+  await expect(dialog.getByRole('status', { name: 'Hiệu chuẩn hướng nhìn' })).toContainText('Mặt ngoài khung');
+  await expect(dialog.locator('.face-frame')).toHaveAttribute('data-tone', 'lost');
+  expect(state.starts).toHaveLength(0);
+  await dialog.screenshot({ path: testInfo.outputPath('resume-face.png') });
+  ready = true;
+  await expect(dialog).toHaveCount(0);
+  expect(state.starts).toEqual([{ exam_id: examId, entry_verification_id: proofId, resume_attempt_id: attemptId }]);
 });
 
 test('a direct reload of an existing attempt rechecks before dismissing device setup', async ({ page }) => {

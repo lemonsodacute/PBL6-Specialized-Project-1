@@ -25,6 +25,7 @@ from app.services.question_types import SUPPORTED_QUESTION_TYPES, require_suppor
 from app.services.audit import record_audit
 from app.services.notifications import notify_teachers_of_exam
 from app.services.exam_entry import consume_entry_verification
+from app.proctoring.baseline_store import freeze_baseline
 import logging
 
 logger = logging.getLogger('app.audit')
@@ -307,7 +308,8 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
             return start(payload, db, user)
         else:
             if exam.require_camera:
-                consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
+                _, baseline = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
+                freeze_baseline(db, in_progress.id, baseline)
             if exam.require_camera and not db.scalar(select(ProctoringSession.id).where(ProctoringSession.attempt_id == in_progress.id)):
                 db.add(ProctoringSession(attempt_id=in_progress.id, camera_enabled=True, mic_enabled=True, started_at=now))
             db.commit()  # Consume the entry proof even when resuming an existing attempt.
@@ -317,8 +319,9 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
     )) or 0
     if attempt_count >= exam.max_attempts:
         raise _error('MAX_ATTEMPTS_REACHED', 'Maximum attempts for this exam has been reached', 409)
+    baseline = None
     if exam.require_camera:
-        now = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
+        now, baseline = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
         if now > end_time:
             raise _error('EXAM_NOT_AVAILABLE', 'The exam is outside its allowed time window', 403)
     links = db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id).order_by(ExamQuestion.order_index)).all()
@@ -341,6 +344,7 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
     )
     db.add(attempt)
     db.flush()
+    freeze_baseline(db, attempt.id, baseline)
     record_audit(db, action='attempt_started', user_id=user.id, entity_type='attempt', entity_id=attempt.id, metadata={'exam_id': str(exam.id)})
     db.commit()
     db.refresh(attempt)
@@ -443,6 +447,14 @@ def submit(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
     db.refresh(attempt)
     logger.info('attempt_submitted', extra={'attempt_id': str(attempt.id), 'exam_id': str(attempt.exam_id), 'student_id': str(user.id), 'score': str(attempt.score)})
     terminal_statuses = (AttemptStatus.submitted, AttemptStatus.auto_submitted, AttemptStatus.terminated)
+    # Most submissions still have classmates working. Avoid fetching every
+    # attempt (including its JSON) for each student just to check the status.
+    outstanding = db.scalar(select(ExamAttempt.id).where(
+        ExamAttempt.exam_id == attempt.exam_id,
+        ExamAttempt.status.not_in(terminal_statuses),
+    ).limit(1))
+    if outstanding is not None:
+        return ok(_serialize_attempt(db, attempt, user))
     exam_attempts = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id == attempt.exam_id)).all()
     if exam_attempts and all(item.status in terminal_statuses for item in exam_attempts):
         students = {student.id: student.full_name for student in db.scalars(select(User).where(User.id.in_({item.student_id for item in exam_attempts}))).all()}

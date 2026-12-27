@@ -1,10 +1,11 @@
 "use client";
+import { apiOrigin } from '@/lib/api-origin';
 
 import { useEffect, useRef, useState } from 'react';
 import { Button, Card } from '@/components/ui';
 import { getWebRtcIceServers } from '@/lib/dataSource';
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+const API_URL = apiOrigin().replace(/\/$/, '');
 const callUrl = (attemptId: string) => `${API_URL.replace(/^http/, 'ws')}/api/v1/ws/call/${encodeURIComponent(attemptId)}?role=student`;
 type SignalMessage = { type: string; payload?: RTCSessionDescriptionInit | RTCIceCandidateInit; reason?: string; purpose?: 'call' | 'monitor' };
 

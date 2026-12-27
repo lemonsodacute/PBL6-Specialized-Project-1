@@ -21,11 +21,11 @@ async function setup(page: Page, devices = true, requireFullscreen = false) {
   await page.routeWebSocket('**/api/v1/ws/call/**', () => {});
   const questions = [0, 1].map(index => ({ id: `question-${index}`, content: `Câu hỏi ${index + 1}`, type: 'mcq_single', options_json: { options: ['A', 'B'] }, default_points: 1, topic: 'HTML' }));
   const state = { status: 'in_progress', submits: 0, submitStatus: 200, submitCode: '', calls: [] as { path: string; method: string }[], answers: [] as { question_id: string; answer_content: string }[], submitGate: null as Promise<void> | null, saveGate: null as Promise<void> | null, locked: false, deadline: new Date(Date.now() + 3_600_000).toISOString(),
-    requireCamera: devices, requireMic: devices, requireFullscreen: false, entryVerified: true, entryChecks: 0, starts: [] as Record<string, unknown>[], violations: [] as string[] };
+    requireCamera: devices, requireMic: devices, requireFullscreen, entryVerified: true, entryChecks: 0, starts: [] as Record<string, unknown>[], violations: [] as string[] };
   const attempt = () => ({ id: attemptId, exam_id: examId, status: state.status, remaining_seconds: 3600, started_at: new Date().toISOString(), server_deadline_at: state.deadline, questions, answers: state.answers });
   await page.route('**/api/v1/identity/exams/exam-ux/verify-entry', route => {
     if (route.request().method() !== 'OPTIONS') state.entryChecks++;
-    return respond(route, { data: { id: 'entry-ux', verified: state.entryVerified, status: state.entryVerified ? 'verified' : 'rejected', threshold: .363 } });
+    return respond(route, { data: { id: 'entry-ux', prepare_gaze: state.requireCamera, verified: state.entryVerified, status: state.entryVerified ? 'verified' : 'rejected', threshold: .363 } });
   });
   await page.route('**/api/v1/attempts', route => {
     if (route.request().method() !== 'OPTIONS') state.starts.push(route.request().postDataJSON());
@@ -54,6 +54,9 @@ async function setup(page: Page, devices = true, requireFullscreen = false) {
     return respond(route, { data: attempt() });
   });
   await page.route('**/api/v1/proctoring/**', route => respond(route, { data: route.request().url().endsWith('/warnings') ? [] : {} }));
+  await page.route('**/api/v1/proctoring/entry/entry-ux/gaze/frame', route => respond(route, {
+    data: { status: 'READY', valid_frames: 15, required_frames: 15 },
+  }));
   await page.addInitScript(() => {
     const saved = JSON.parse(sessionStorage.getItem('fixture-device-grants') || '{}');
     window.examMediaAudit = { tracks: [], requests: [], denied: sessionStorage.getItem('fixture-device-denied') || '', wait: false, release: null,
@@ -72,7 +75,7 @@ async function setup(page: Page, devices = true, requireFullscreen = false) {
       const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
       const context = canvas.getContext('2d')!;
       const stream = canvas.captureStream(10);
-      const draw = () => { context.fillStyle = '#243746'; context.fillRect(0, 0, 640, 480); };
+      const draw = () => { context.fillStyle = sessionStorage.getItem('qa-plain') === '1' ? '#727272' : '#243746'; context.fillRect(0, 0, 640, 480); };
       draw(); const timer = setInterval(draw, 100);
       const [track] = stream.getVideoTracks(), stop = track.stop.bind(track);
       track.stop = () => { clearInterval(timer); stop(); };
@@ -193,6 +196,53 @@ test('AI lock acknowledgement stops camera and teacher reopening returns student
 
 // Synthetic live MediaStreamTracks and mocked HTTP responses test the production exam hook.
 // These regressions do not establish physical-webcam/model accuracy.
+test('camera preview draws separate object boxes and head direction and expires stale results', async ({ page }, testInfo) => {
+  await setup(page);
+  let active = true, head = 'HEAD_LEFT', face = { status: 'detected', bbox: [.37, .16, .61, .5] as number[] | null };
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route, {
+    data: { enabled: true, frame_interval_ms: 200, gaze_calibration_enabled: false },
+  }));
+  await page.route('**/api/v1/proctoring/sessions/attempt-ux/frame', route => {
+    const requested = route.request().postDataBuffer()?.includes(Buffer.from('name="preview"'));
+    return respond(route, { data: { processed: true, preview: requested && active ? {
+      head, face, eyes: 'GAZE_CENTER',
+      raw_boxes: [{ class_id: 0, bbox: [.31,.08,.68,.66] }, { class_id: 2, bbox: [.84,.05,1,.49] }],
+      boxes: [
+        { class_id: 0, bbox: [.31, .08, .68, .66] }, { class_id: 1, bbox: [.13, .53, .94, .99] },
+        { class_id: 4, bbox: [.59, .43, .65, .52] }, { class_id: 8, bbox: [.2, .4, .6, .8] },
+      ],
+    } : {} } });
+  });
+  await enter(page);
+  const camera = page.getByRole('region', { name: 'Thiết bị giám sát' });
+  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Sách', 'Tai nghe']);
+  await expect(camera).toContainText('Đầu quay trái · Mắt ở giữa');
+  await expect(camera).not.toContainText('Điện thoại');
+  const faceRect = camera.locator('.face-frame');
+  await expect(faceRect).toHaveAttribute('data-tone', 'away');
+  await camera.screenshot({ path: testInfo.outputPath('camera-preview.png') });
+  head = 'HEAD_NEUTRAL';
+  await expect(faceRect).toHaveAttribute('data-tone', 'center');
+  await expect(camera).toContainText('Đầu thẳng · Mắt ở giữa');
+  await camera.getByRole('button', { name: 'Thu nhỏ camera giám sát' }).click();
+  face = { status: 'missing', bbox: null };
+  await expect(camera.getByText('Không thấy mặt.', { exact: false })).toBeVisible();
+  await camera.getByRole('button', { name: 'Mở rộng camera giám sát' }).click();
+  await expect(camera).toContainText('Không thấy mặt');
+  await expect(faceRect).toHaveCount(0);
+  face = { status: 'detected', bbox: [.37, .16, .61, .5] };
+  await expect(faceRect).toBeVisible();
+  const inspect = camera.getByRole('checkbox', { name: 'Xem khung YOLO gốc' });
+  await inspect.check();
+  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Điện thoại']);
+  await inspect.uncheck();
+  await expect(camera).not.toContainText('Điện thoại');
+  active = false;
+  await expect(camera.locator('svg.camera-boxes rect')).toHaveCount(0);
+  await expect(camera).toContainText('Chưa đủ tín hiệu hướng nhìn');
+  await expect(camera).not.toContainText('Đầu quay trái');
+});
+
 test('neutral gaze calibration status is visible in production and recovers without blocking the exam', async ({ page }, testInfo) => {
   await setup(page);
   let status = 'COLLECTING';
@@ -356,11 +406,21 @@ test('Student warnings: AI alerts persist, dismiss without reopening, recover an
     if (route.request().method() !== 'OPTIONS') reads++;
     return respond(route, failed ? { error: { message: 'unavailable' } } : { data: items }, failed ? 503 : 200);
   });
-  await page.goto(attemptPath);
+  let report: Record<string,string> | undefined;
+  await page.route('**/api/v1/learning/reviews', route => {
+    if (route.request().method() === 'POST') report = route.request().postDataJSON();
+    return respond(route, { data: { id: 'submitted-report' } });
+  });
+  await page.goto(attemptPath, { waitUntil: 'domcontentloaded' });
   const alerts = page.getByRole('dialog', { name: 'Cảnh báo giám sát' });
   await expect(alerts).toContainText('Phát hiện điện thoại');
   await expect(alerts).toContainText('Không phát hiện khuôn mặt');
   await expect(alerts).toContainText('Vui lòng cất điện thoại');
+  await alerts.getByRole('button', { name: 'Báo giám sát sai' }).first().click();
+  await alerts.getByLabel('Nội dung giải trình').fill('Camera nhận nhầm màn hình phía sau.');
+  await alerts.getByRole('button', { name: 'Gửi yêu cầu' }).click();
+  await expect(alerts.getByRole('status')).toContainText('Đã gửi yêu cầu cho giảng viên');
+  expect(report).toMatchObject({ kind: 'PROCTOR', attempt_id: 'attempt-ux', event_id: warning.id });
   await page.screenshot({ path: 'artifacts/student-warnings/desktop.png', fullPage: true });
   await alerts.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   const previous = reads;
@@ -654,7 +714,7 @@ test('device session: microphone-only exams restore a real audio track without c
 
 test('device session: fullscreen exit still blocks answers and records the violation without reopening setup', async ({ page }) => {
   test.setTimeout(90000);
-  const state = await setup(page); state.requireFullscreen = true;
+  const state = await setup(page, true, true);
   await page.addInitScript(() => {
     let full = false;
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full ? document.documentElement : null });
@@ -662,14 +722,17 @@ test('device session: fullscreen exit still blocks answers and records the viola
     document.exitFullscreen = async () => { full = false; document.dispatchEvent(new Event('fullscreenchange')); };
   });
   await enter(page);
+  const fullscreen = page.locator('.fullscreen-overlay');
+  await expect(page.locator('.answer-option input').first()).toBeDisabled();
+  await fullscreen.getByRole('button', { name: 'Vào chế độ toàn màn hình', exact: true }).click();
+  await expect(fullscreen).toHaveCount(0);
   await page.locator('.answer-option').first().click(); await expect.poll(() => state.answers.length).toBe(1);
   await page.evaluate(() => document.exitFullscreen());
-  const fullscreen = page.locator('.fullscreen-overlay');
   await expect(fullscreen).toBeVisible();
   await expect(page.locator('.answer-option input').first()).toBeDisabled();
   await expect.poll(() => state.violations.includes('fullscreen_exit')).toBe(true);
   await expect(page.getByRole('dialog', { name: 'Cài đặt thiết bị trước khi thi', exact: true })).toHaveCount(0);
-  await fullscreen.getByRole('button', { name: 'Vào lại toàn màn hình', exact: true }).click();
+  await fullscreen.getByRole('button', { name: 'Vào lại chế độ toàn màn hình', exact: true }).click();
   await expect(fullscreen).toHaveCount(0);
   await expect(page.locator('.answer-option input').first()).toBeChecked();
   await expect(page.locator('.answer-option input').first()).toBeEnabled();
@@ -770,12 +833,15 @@ test('device switching stops old tracks and shares one replacement stream with e
 });
 
 test('exit during a pending permission request stops tracks returned after unmount', async ({ page }) => {
-  await setup(page); await page.goto(attemptPath); await page.evaluate(() => { window.examMediaAudit.wait = true; });
+  const state = await setup(page); await page.goto(attemptPath); await page.evaluate(() => { window.examMediaAudit.wait = true; });
   await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.examMediaAudit.tracks.length)).toBe(1);
-  // Exercise an external SPA navigation while the permission modal is blocking input.
-  await page.getByRole('link', { name: 'Trang chủ', exact: true }).dispatchEvent('click');
-  await expect(page).toHaveURL(/\/student$/, { timeout: 45000 });
+  // The exam hides navigation. A server termination can still unmount the
+  // attempt while the browser permission prompt is pending.
+  state.status = 'terminated';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page).toHaveURL(new RegExp(resultPath + '$'), { timeout: 45000 });
+  await expect(page.locator('.attempt-page')).toHaveCount(0);
   await page.evaluate(() => { window.examMediaAudit.release?.(); }); await stopped(page);
   expect(await page.evaluate(() => window.examMediaAudit.requests.length)).toBe(1);
 });
@@ -844,7 +910,10 @@ test('desktop dragging, collapse, question navigation and stored position preser
   await page.setViewportSize({ width: 1440, height: 900 }); await setup(page); await enter(page);
   const widget = page.getByRole('region', { name: 'Thiết bị giám sát', exact: true }), handle = widget.locator('.floating-camera-handle');
   const before = (await widget.boundingBox())!, start = (await handle.boundingBox())!;
-  await page.mouse.move(start.x + 70, start.y + 20); await page.mouse.down(); await page.mouse.move(start.x - 110, start.y - 90, { steps: 8 }); await page.mouse.up();
+  // Drag towards the middle so either default screen edge leaves room to move.
+  const dx = before.x < 720 ? 180 : -180;
+  await page.mouse.move(start.x + 70, start.y + 20); await page.mouse.down();
+  await page.mouse.move(start.x + 70 + dx, start.y - 90, { steps: 8 }); await page.mouse.up();
   const moved = (await widget.boundingBox())!; expect(moved.x).not.toBe(before.x);
   await page.getByRole('button', { name: 'Câu tiếp theo', exact: true }).click();
   expect((await widget.boundingBox())!.x).toBe(moved.x);
@@ -935,4 +1004,117 @@ test('device entry shows initial fullscreen requirement only after preflight, no
   const prompt=page.getByRole('dialog',{name:'Bài thi yêu cầu chế độ toàn màn hình'});
   await expect(prompt).toBeVisible();
   await expect(page.getByRole('dialog',{name:'Bạn đã thoát chế độ toàn màn hình'})).toHaveCount(0);
+});
+
+
+// Keep the blue fixture: this checkpoint proposes a phone on a blue field.
+// That must only trigger verification, never a client-issued violation.
+for (const scenario of ['quiet','blue-obstruction','missing-face','fallback'] as const) {
+  test('client screening: '+scenario, async ({page})=>{
+    test.setTimeout(65000);
+    const state=await setup(page);
+    let fullRecordings = 0;
+    page.on('request', r => {
+      if (r.method()==='POST' && r.url().endsWith('/recording')) fullRecordings++;
+    });
+    if (scenario==='quiet' || scenario==='missing-face') {
+      await page.addInitScript(()=>sessionStorage.setItem('qa-plain','1'));
+    }
+    let uploads=0;
+    const gaze=scenario==='missing-face';
+    if (scenario==='fallback') await page.route('**/proctor-v1/worker.js', route=>route.abort());
+    await page.route('**/proctoring/sessions/attempt-ux/input-capabilities', route=>respond(route,{data:{
+      enabled:true,frame_interval_ms:250,diagnostics_enabled:true,
+      client_screening:{version:1,objects:true,gaze},
+      ...(gaze?{gaze_calibration:{status:'READY',valid_frames:15,required_frames:15}}:{}),
+    }}));
+    await page.route('**/proctoring/sessions/attempt-ux/frame',route=>{
+      if (route.request().method()==='POST') {
+        expect(route.request().postDataBuffer()?.includes(Buffer.from('image/jpeg'))).toBeTruthy();
+        uploads++;
+      }
+      return respond(route,{data:{processed:true}});
+    });
+    await enter(page);
+    if (scenario==='fallback') {
+      await expect(page.getByText('Máy chủ đang phân tích ảnh camera định kỳ.')).toBeVisible({timeout:28000});
+    } else {
+      await expect(page.getByText(/AI đang chạy trên máy bạn/)).toBeVisible({timeout:28000});
+    }
+    if (scenario==='quiet') {
+      // Require successful local inferences, not just the absence of requests.
+      let samples=0;
+      page.on('console',async msg=>{
+        if (msg.type()!=='info' || !msg.text().includes('[proctor-input]')) return;
+        const data=await msg.args()[1]?.jsonValue().catch(()=>null) as {stage?:string}|null;
+        if (data?.stage==='screened_locally') samples++;
+      });
+      await expect.poll(()=>samples,{timeout:12000}).toBeGreaterThanOrEqual(4);
+      await page.getByRole('radio').first().check();
+      await expect.poll(()=>state.answers.length).toBe(1);
+      await page.getByRole('button', { name: 'Câu tiếp theo' }).click();
+      await expect(page.getByRole('heading', { name: 'Câu hỏi 2' })).toBeVisible();
+      await submit(page);
+      await expect.poll(()=>state.submits).toBe(1);
+      await stopped(page);
+      expect(uploads).toBe(0);
+      expect(fullRecordings).toBe(0);
+    } else {
+      await expect.poll(()=>uploads,{timeout:12000}).toBeGreaterThanOrEqual(2);
+      expect(state.violations).toEqual([]);
+    }
+  });
+}
+
+test('client screening switches back to quiet after checking a recorded head turn', async ({page})=>{
+  test.setTimeout(65000);
+  const fs = await import('node:fs');
+  const folder = 'lich su train/lich su train lan3/screenshots_gaze/';
+  const neutral = folder+'manual_20261103_111224.jpg';
+  const turn = folder+'alert_QUAY_SANG_PHAI_20261103_102611.jpg';
+  test.skip(!fs.existsSync(neutral) || !fs.existsSync(turn),'Local prerecorded QA samples required');
+  await setup(page);
+  // Replace the synthetic camera scene only. Never open a physical camera.
+  await page.addInitScript(({front,away})=>{
+    const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia=async constraints=>{
+      if (!constraints?.video) return original(constraints);
+      const images=[new Image(),new Image()];
+      images[0].src=front; images[1].src=away;
+      await Promise.all(images.map(i=>i.decode()));
+      const canvas=Object.assign(document.createElement('canvas'),{width:640,height:480});
+      const ctx=canvas.getContext('2d')!;
+      const draw=()=>ctx.drawImage(images[sessionStorage.getItem('qa-turn')==='yes'?1:0],0,0,640,480);
+      draw();
+      const stream=canvas.captureStream(10), timer=setInterval(draw,100);
+      stream.getVideoTracks()[0].addEventListener('ended',()=>clearInterval(timer),{once:true});
+      return stream;
+    };
+  },{front:'data:image/jpeg;base64,'+fs.readFileSync(neutral,'base64'),away:'data:image/jpeg;base64,'+fs.readFileSync(turn,'base64')});
+  let uploads=0,quiet=0;
+  page.on('console',async msg=>{
+    if (msg.type()!=='info' || !msg.text().includes('[proctor-input]')) return;
+    const data=await msg.args()[1]?.jsonValue().catch(()=>null) as {stage?:string}|null;
+    if (data?.stage==='screened_locally') quiet++;
+  });
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities',route=>respond(route,{data:{
+    enabled:true,frame_interval_ms:200,diagnostics_enabled:true,
+    client_screening:{version:1,objects:true,gaze:true},
+    gaze_calibration:{status:'READY',valid_frames:15,required_frames:15},
+  }}));
+  await page.route('**/proctoring/sessions/attempt-ux/frame',route=>{
+    if (route.request().method()==='POST') uploads++;
+    return respond(route,{data:{processed:true}});
+  });
+  await enter(page);
+  await expect.poll(()=>quiet,{timeout:30000}).toBeGreaterThanOrEqual(9);
+  expect(uploads).toBe(0);
+  await page.evaluate(()=>sessionStorage.setItem('qa-turn','yes'));
+  await expect.poll(()=>uploads).toBeGreaterThanOrEqual(3);
+  await page.evaluate(()=>sessionStorage.removeItem('qa-turn'));
+  const before=quiet;
+  await expect.poll(()=>quiet).toBeGreaterThanOrEqual(before+4);
+  const after=uploads;
+  await expect.poll(()=>quiet).toBeGreaterThanOrEqual(before+8);
+  expect(uploads).toBe(after);
 });

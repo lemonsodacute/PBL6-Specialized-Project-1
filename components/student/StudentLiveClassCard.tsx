@@ -24,13 +24,13 @@ export function StudentLiveClassCard({ session }: { session: ClassroomSession })
   const { name, Icon } = sessionAccent(session.id);
   return <Card borderRole="classes" className={`classroom-session-card ${styles.sessionCard}`} data-student-online-session={session.id} data-status={session.status} data-chat-avoid>
     <div className={styles.sessionContent}>
-      <span className={styles.sessionIcon} data-accent={name} aria-hidden="true"><Icon size={23} /></span>
+      <span className={styles.sessionIcon} data-accent={name} aria-hidden="true"><Icon size={20} /></span>
       <span className={styles.statusBadge} data-status={session.status}><span className={styles.statusDot} aria-hidden="true" />{statusLabels[session.status]}</span>
       <h2>{session.title}</h2>
       {session.status === 'ended' && session.has_published_recording && <Badge className={styles.recordingBadge}>Bản ghi có sẵn</Badge>}
       <p className={styles.course}>{session.class_name}</p>
       <p className={styles.teacher}>Giảng viên: {session.teacher_name || '—'}</p>
-      {session.description && <p className={styles.description}>{session.description}</p>}
+      {session.description && <p>{session.description}</p>}
       <div className={styles.schedule}><CalendarDays size={20} aria-hidden="true" /><span className={styles.scheduleRange}>
         <time dateTime={session.scheduled_start}>{classroomDate(session.scheduled_start)}</time><span aria-hidden="true">–</span><time dateTime={session.scheduled_end}>{classroomDate(session.scheduled_end)}</time>
       </span></div>

@@ -6,6 +6,8 @@ import os
 import re
 from unittest import TestCase, skipUnless
 from unittest.mock import MagicMock, patch
+from io import BytesIO
+from PIL import Image
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -23,6 +25,11 @@ from app.main import app
 from app.models.base import Base
 from app.models.entities import Exam, ExamAssignment, ExamAttempt, IdentityVerification, StudentCardReference, StudentFaceEmbedding, User, UserRole
 from app.services import exam_entry
+from app.proctoring import entry_gaze
+from app.proctoring.baseline_store import load_baseline
+from app.proctoring.local_worker import LocalWorkerAdapter
+from app.proctoring.local_policy import local_models
+from proctor_worker.protocol import Gaze
 from app.services.face_recognition import face_error
 
 
@@ -37,8 +44,21 @@ async def isolated_lifespan(_app):
     yield  # Never start application workers against the configured real database.
 
 
+def ready_window(yaw=0):
+    window = entry_gaze._Window()
+    stamp = datetime.now(timezone.utc)
+    sample = Gaze(status='OK', face_detected=True, yaw=yaw, pitch=0, roll=0,
+                  eye_h=0, eye_v=0, blink=False, raw_status='BINH_THUONG')
+    for i in range(16):
+        window.adapter.direction_predictions(sample, stamp + timedelta(milliseconds=200*i))
+    window.snapshot = window.adapter.baseline_snapshot()
+    return window
+
+
 class ExamEntryTests(TestCase):
     def setUp(self):
+        self.enterContext(patch.object(settings, 'PROCTOR_MODEL_ENABLED', True))
+        self.enterContext(patch.object(settings, 'PROCTOR_MODELS', local_models()))
         self.engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         self.addCleanup(self.engine.dispose)
         @event.listens_for(self.engine, 'connect')
@@ -83,6 +103,94 @@ class ExamEntryTests(TestCase):
     def count_attempts(self):
         return self.db.scalar(select(func.count()).select_from(ExamAttempt))
 
+    def calibrate(self, proof, yaw=0):
+        window = ready_window(yaw)
+        self.assertIsNotNone(window.snapshot)
+        entry_gaze._windows[UUID(proof)] = window
+        self.addCleanup(entry_gaze._windows.pop, UUID(proof), None)
+
+    def test_camera_calibration_cannot_be_disabled_by_form_or_legacy_proof(self):
+        for choice in (None, 'false'):
+            data = {'consent': 'true'}
+            if choice:
+                data['prepare_gaze'] = choice
+            result = self.client.post(f'/api/v1/identity/exams/{self.exam.id}/verify-entry', data=data,
+                files={'image': ('live.jpg', f'A-{choice}'.encode(), 'image/jpeg')}).json()['data']
+            self.assertTrue(result['prepare_gaze'])
+            row = self.db.get(IdentityVerification, UUID(result['id']))
+            row.liveness_json = {k: v for k, v in row.liveness_json.items() if k != 'prepare_gaze'}
+            self.db.commit()
+            rejected = self.start(result['id'])
+            self.assertEqual(rejected.status_code, 409)
+            self.assertEqual(rejected.json()['error']['code'], 'GAZE_NOT_READY')
+            self.assertEqual(self.count_attempts(), 0)
+
+    def test_camera_requires_available_gaze_provider(self):
+        with patch.object(settings, 'PROCTOR_MODEL_ENABLED', False):
+            result = self.verify()
+            self.assertEqual(result.status_code, 503)
+            self.assertEqual(result.json()['error']['code'], 'GAZE_UNAVAILABLE')
+            self.assertEqual(self.count_attempts(), 0)
+
+    def prepare_gaze(self):
+        result = self.client.post(f'/api/v1/identity/exams/{self.exam.id}/verify-entry',
+            data={'consent': 'true', 'prepare_gaze': 'true'}, files={'image': ('live.jpg', b'A-final', 'image/jpeg')})
+        self.assertTrue(result.json()['data']['prepare_gaze'])
+        return result.json()['data']['id']
+
+    def test_pre_entry_neutral_is_bound_to_proof_and_precedes_clock(self):
+        proof = self.prepare_gaze()
+        path = f'/api/v1/proctoring/entry/{proof}/gaze/frame'
+        image = BytesIO()
+        # Exercise the camera transport limit with a real payload above 16 KiB.
+        Image.effect_noise((320, 240), 80).save(image, format='JPEG', quality=90)
+        self.assertGreater(len(image.getvalue()), 16384)
+        files = {'frame': ('camera.jpg', image.getvalue(), 'image/jpeg')}
+        self.assertEqual(self.start(proof).status_code, 409)
+        self.assertEqual(self.count_attempts(), 0)
+        self.assertEqual(self.client.post(path, files={'frame': ('bad.jpg', b'bad', 'image/jpeg')}).status_code, 422)
+        stamp = datetime.now(timezone.utc)
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return stamp
+        self.enterContext(patch('app.api.v1.proctor_alerts.datetime', Clock))
+        self.enterContext(patch('app.services.exam_entry.datetime', Clock))
+        self.enterContext(patch.object(LocalWorkerAdapter, 'start'))
+        read = self.enterContext(patch.object(LocalWorkerAdapter, 'read_observation'))
+        read.return_value = Gaze(status='OK', face_detected=True, yaw=32, pitch=0, roll=0,
+            eye_h=.02, eye_v=.01, blink=False, gaze_ratio=.5, raw_status='BINH_THUONG')
+        self.assertEqual(self.client.post(path, files=files).json()['data']['valid_frames'], 0)
+        read.return_value = read.return_value.model_copy(update={'yaw': 5})
+        for i in range(16):
+            stamp += timedelta(milliseconds=200)
+            response = self.client.post(path, files=files)
+            self.assertEqual(response.status_code, 200, response.text)
+            progress = response.json()['data']
+            self.assertEqual(set(progress), {'status', 'valid_frames', 'required_frames'})
+            self.assertEqual(progress['status'], 'READY' if i == 15 else 'COLLECTING')
+        self.assertEqual(self.count_attempts(), 0)
+        started = self.start(proof)
+        self.assertEqual(started.status_code, 200, started.text)
+        attempt = self.db.get(ExamAttempt, UUID(started.json()['data']['id']))
+        self.assertEqual(attempt.started_at.replace(tzinfo=timezone.utc), stamp)
+        self.assertEqual(load_baseline(self.db, attempt.id)['values']['yaw'], 5)
+        self.assertEqual(self.client.post(path, files=files).status_code, 403)
+        self.assertEqual(self.start(proof).status_code, 403)
+
+    def test_entry_gaze_rejects_wrong_student_or_expired_proof(self):
+        proof = self.prepare_gaze()
+        path = f'/api/v1/proctoring/entry/{proof}/gaze/frame'
+        files = {'frame': ('camera.jpg', b'invalid', 'image/jpeg')}
+        self.actor = User(id=uuid4(), role=UserRole.student, is_active=True)
+        self.assertEqual(self.client.post(path, files=files).status_code, 403)
+        self.actor = self.user
+        row = self.db.get(IdentityVerification, UUID(proof))
+        row.liveness_json = {**row.liveness_json, 'frame_received_at': (self.now - timedelta(minutes=1)).isoformat()}
+        self.db.commit()
+        self.assertEqual(self.client.post(path, files=files).status_code, 403)
+        self.assertEqual(self.count_attempts(), 0)
+
     def test_old_generic_success_and_direct_api_are_blocked(self):
         proof = self.verify(b'A-initial', final=False).json()['data']
         for identifier in (None, proof['id'], uuid4()):
@@ -105,6 +213,7 @@ class ExamEntryTests(TestCase):
         self.verify(b'A-initial', final=False)
         proof = self.verify().json()['data']
         self.assertEqual(proof['threshold'], .363)
+        self.calibrate(proof['id'])
         response = self.start(proof['id'])
         self.assertEqual(response.status_code, 200, response.text)
         row = self.db.scalar(select(ExamAttempt))
@@ -167,12 +276,16 @@ class ExamEntryTests(TestCase):
 
     def test_resume_requires_fresh_proof_and_keeps_original_deadline(self):
         proof = self.verify().json()['data']['id']
+        self.calibrate(proof, 4)
         attempt_id = self.start(proof).json()['data']['id']
         row = self.db.get(ExamAttempt, UUID(attempt_id))
         deadline = row.server_deadline_at
         self.assertEqual(self.start().status_code, 403)
         proof = self.verify(b'A-resume').json()['data']['id']
+        self.assertEqual(self.start(proof, resume_attempt_id=attempt_id).status_code, 409)
+        self.calibrate(proof, 7)
         resumed = self.start(proof, resume_attempt_id=attempt_id)
+        self.assertEqual(load_baseline(self.db, UUID(attempt_id))['values']['yaw'], 4)
         self.assertEqual(resumed.status_code, 200, resumed.text)
         self.assertEqual(resumed.json()['data']['id'], attempt_id)
         self.assertEqual(row.server_deadline_at, deadline)
@@ -185,11 +298,13 @@ class ExamEntryTests(TestCase):
 
     def test_expired_previous_attempt_is_finalized_before_consuming_new_entry_proof(self):
         proof = self.verify().json()['data']['id']
+        self.calibrate(proof)
         first_id = UUID(self.start(proof).json()['data']['id'])
         first = self.db.get(ExamAttempt, first_id)
         first.server_deadline_at = self.now - timedelta(seconds=1)
         self.db.commit()
         proof = self.verify(b'A-next-attempt').json()['data']['id']
+        self.calibrate(proof)
         response = self.start(proof)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotEqual(response.json()['data']['id'], str(first_id))
@@ -245,7 +360,7 @@ class EntryConcurrencyTests(TestCase):
                     except HTTPException as error:
                         db.rollback()
                         return error.status_code
-            with ThreadPoolExecutor(max_workers=2) as executor:
+            with patch.dict(entry_gaze._windows, {proof_id: ready_window()}), ThreadPoolExecutor(max_workers=2) as executor:
                 outcomes = list(executor.map(consume, range(2)))
             self.assertCountEqual(outcomes, ['accepted', 403])
         finally:

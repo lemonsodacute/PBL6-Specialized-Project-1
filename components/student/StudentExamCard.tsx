@@ -136,7 +136,9 @@ export function StudentExamCard({
     </p>
   );
 
-  const attemptNotes = (
+  const attemptNotes = playful && state.status === 'upcoming' ? (
+    <p className={styles.attemptCount}>Đã dùng {attemptsUsed}/{allowedAttempts} lượt</p>
+  ) : (
     <>
       <p className="student-exam-note">
         Bài thi cho phép tối đa{' '}

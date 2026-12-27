@@ -6,9 +6,10 @@ import { AlertTriangle } from 'lucide-react';
 import { useDialogFocus } from '@/components/ui/useDialogFocus';
 import { apiFetch } from '@/lib/api';
 import { eventLabels } from '@/lib/proctoring';
+import { ReviewRequestForm } from '@/components/learning/ReviewRequestForm';
 import styles from './StudentWarnings.module.css';
 
-type StoredWarning = { id: string; event_type: string; occurred_at: string; occurrence_count: number; type_occurrence_count?: number; direction_label?: string };
+type StoredWarning = { id: string; event_type: string; occurred_at: string; occurrence_count: number; type_occurrence_count?: number; direction_label?: string; reported?: boolean; awaiting_confirmation?: boolean };
 type BrowserWarning = { id: string; event_type: string; delivery: 'pending' | 'sent' | 'failed' };
 const guidance: Record<string, string> = {
   object_phone: 'Vui lòng cất điện thoại khỏi khu vực làm bài.',
@@ -32,7 +33,7 @@ const guidance: Record<string, string> = {
 };
 const labels: Record<string, string> = { ...eventLabels, tab_switch: 'Chuyển thẻ trình duyệt', right_click: 'Nhấp chuột phải' };
 
-type StudentWarning = { key: string; type: string; detail: string; count?: number; title?: string };
+type StudentWarning = { key: string; type: string; detail: string; count?: number; title?: string; eventId?: string; reported?: boolean };
 type AcknowledgedWarnings = { attemptId: string; keys: string[] };
 const storageKey = (attemptId: string) => `proctoowl:warning-ack:${attemptId}`;
 
@@ -93,9 +94,10 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   }, []);
   const allWarnings: StudentWarning[] = [
     ...browser.map(item => ({ key: item.id, type: item.event_type, detail: item.delivery === 'sent' ? 'Đã ghi nhận để giáo viên xem xét.' : item.delivery === 'failed' ? 'Chưa gửi được cảnh báo tới máy chủ. Vui lòng kiểm tra kết nối mạng.' : 'Đang gửi cảnh báo tới máy chủ…' })),
-    ...stored.map(item => ({ key: `${item.id}:${item.occurrence_count}`, type: item.event_type, count: item.type_occurrence_count ?? item.occurrence_count,
-      title: ['gaze_away', 'head_turned', 'gaze_repeated'].includes(item.event_type) && item.direction_label ? item.direction_label : undefined,
-      detail: 'Đã ghi nhận để giáo viên xem xét.' })),
+    ...stored.map(item => ({ key: `${item.id}:${item.occurrence_count}`, eventId: item.id, reported: item.reported, type: item.event_type, count: item.type_occurrence_count ?? item.occurrence_count,
+      title: item.awaiting_confirmation ? (item.event_type === 'object_phone' ? 'Camera nghi có điện thoại' : 'Camera nghi có sách') :
+        ['gaze_away', 'head_turned', 'gaze_repeated'].includes(item.event_type) ? item.direction_label : undefined,
+      detail: item.awaiting_confirmation ? 'Chờ giám thị xác nhận. Cảnh báo này chưa tính vào ngưỡng khóa bài.' : 'Đã ghi nhận để giáo viên xem xét.' })),
   ];
 
   // Every *new recorded incident* may show again, even when the user already
@@ -122,7 +124,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
     });
   }, [attemptId, pending]);
 
-  return { warnings, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
+  return { attemptId, warnings, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
 }
 
 export function StudentWarnings({ state, visible = true }: { state: ReturnType<typeof useStudentWarnings>; visible?: boolean }) {
@@ -158,10 +160,12 @@ export function StudentWarnings({ state, visible = true }: { state: ReturnType<t
           <div className={styles.icon}><AlertTriangle size={28} strokeWidth={2} aria-hidden="true" /></div>
           <h2 id={titleId}>Cảnh báo giám sát</h2>
           <div id={descriptionId} className={styles.content}>
-            {state.warnings.map(item => <div key={`${item.type}:${item.title ?? ''}`} className={styles.item}>
+            {state.warnings.map(item => <div key={item.eventId ?? item.key} className={styles.item}>
               <strong>{item.title ?? labels[item.type] ?? 'Hoạt động cần chú ý'}</strong>
               <p>{guidance[item.type] ?? 'Vui lòng kiểm tra và tuân thủ quy định của bài thi.'}</p>
               <small>{item.count ? `Số lần ghi nhận: ${item.count} · ` : ''}{item.detail}</small>
+              {item.eventId && <div className={styles.report}>{item.reported ? <p role="status">Đã gửi báo cáo cho giảng viên.</p> :
+                <ReviewRequestForm kind="PROCTOR" duringExam attemptId={state.attemptId} eventId={item.eventId} />}</div>}
             </div>)}
           </div>
           <p className={styles.note}>Đây là tín hiệu cần giáo viên xem xét, chưa phải kết luận gian lận.</p>

@@ -8,9 +8,11 @@ import { Badge, Button, Card, LoadingSkeleton, PageHeader } from '@/components/u
 import { CameraPreview, CapturedImage } from '@/components/identity/CameraPreview';
 import { useIdentityCamera } from '@/components/identity/useIdentityCamera';
 import { useExamMedia } from '@/components/proctoring/useExamMedia';
+import { verifyCameraEntry } from '@/components/proctoring/verifyCameraEntry';
+import type { GazeCalibrationProgress } from '@/components/proctoring/useProctorInput';
 import { ExamDeviceSetup } from '@/components/proctoring/ExamDeviceSetup';
 import { api, ApiError } from '@/lib/api';
-import { entryMismatchMessage, identityError } from '@/lib/identity';
+import { identityError } from '@/lib/identity';
 import type { CardStatus } from '@/lib/student-card';
 import { formatCalendarDateTime } from '@/lib/calendar-date';
 
@@ -31,6 +33,12 @@ export default function VerifyExamPage() {
   const working = useRef(false);
   const [verified, setVerified] = useState(false);
   const [image, setImage] = useState<Blob | null>(null);
+  const [neutral, setNeutral] = useState<GazeCalibrationProgress | null>(null);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const media = useExamMedia(Boolean(exam?.require_camera), Boolean(exam?.require_mic));
 
@@ -110,14 +118,9 @@ export default function VerifyExamPage() {
       let entryId: string | undefined;
       if (exam.require_camera) {
         // Always capture here; never reuse the initial verification preview/blob.
-        const frame = await media.captureFrame();
-        const final = await api.identity.verifyEntry(examId, frame, consent);
-        if (!final.verified || final.status !== 'verified') {
-          setError(entryMismatchMessage);
-          return;
-        }
-        entryId = final.id;
-        if (!entryId) throw new Error('Chưa nhận được xác nhận danh tính. Vui lòng thử lại.');
+        entryId = await verifyCameraEntry(examId, consent, media.captureFrame, setNeutral, () => active.current);
+        if (!entryId || !active.current) return;
+        if (!media.hasRequiredTracks()) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
       }
       const response = await api.attempts.start(examId, entryId) as { id?: string; data?: { id?: string } };
       const attemptId = response.data?.id ?? response.id;
@@ -137,7 +140,7 @@ export default function VerifyExamPage() {
         void load();
       }
       setError(identityError(cause));
-    } finally { working.current = false; setBusy(false); }
+    } finally { working.current = false; setBusy(false); setNeutral(null); }
   }
 
   if (loading) return <div className="workspace-page verify-page"><LoadingSkeleton rows={4} /></div>;
@@ -168,6 +171,6 @@ export default function VerifyExamPage() {
       </ol> : <p>Bài thi này không yêu cầu xác minh khuôn mặt. Hoàn tất bước kiểm tra thiết bị để tiếp tục.</p>}
       {exam.require_mic && <p>Bài thi yêu cầu microphone. Hãy cấp quyền khi trình duyệt hỏi.</p>}
       <p>Bạn chỉ vào bài thi sau khi hoàn tất các bước được yêu cầu.</p>
-    </Card></div><ExamDeviceSetup open={devicesOpen} media={media} requireVideo={exam.require_camera} requireAudio={Boolean(exam.require_mic)} verifying={busy} entryError={error} onEnter={() => void startAttempt()} onClose={() => setDevicesOpen(false)} /><p className="identity-return"><Link href="/student/exams"><ArrowLeft className="inline-icon" aria-hidden="true" /> Quay lại danh sách đề thi</Link></p>
+    </Card></div><ExamDeviceSetup neutral={neutral} open={devicesOpen} media={media} requireVideo={exam.require_camera} requireAudio={Boolean(exam.require_mic)} verifying={busy} entryError={error} onEnter={() => void startAttempt()} onClose={() => setDevicesOpen(false)} /><p className="identity-return"><Link href="/student/exams"><ArrowLeft className="inline-icon" aria-hidden="true" /> Quay lại danh sách đề thi</Link></p>
   </div>;
 }

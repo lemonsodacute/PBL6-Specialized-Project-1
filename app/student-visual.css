@@ -35,7 +35,7 @@ html[data-theme='dark'] .app-shell[data-role='student'],html[data-theme='dark'] 
 .student-app-shell .workspace-page :is(h3,.calendar-toolbar strong) { font-family:var(--font-body); }
 .student-app-shell .workspace-page.student-calendar-page h2,
 .student-app-shell .workspace-page .student-exam-section-heading h2 { font-family:var(--font-display); font-weight:700; }
-.student-app-shell .workspace-page { display:grid; align-content:start; gap:24px; padding:24px 36px 64px; max-width:1440px; }
+.student-app-shell .workspace-page { display:grid; align-content:start; gap:24px; padding:24px 36px 96px; max-width:1440px; }
 .student-app-shell .workspace-page > .workspace-page { padding:0; }
 .student-app-shell .workspace-page > :is(.ui-card,.question-bank-grid,.class-detail-layout,.monitor-grid) + :is(.ui-card,.question-bank-grid,.class-detail-layout,.monitor-grid) { margin-top:0; }
 .student-app-shell .workspace-page > p { color:var(--text-secondary); line-height:1.7; }
@@ -93,6 +93,6 @@ html[data-theme='dark'] .student-app-shell .student-attempt-collection fieldset[
 [data-student-presentation='true'] :is(button,input,textarea) { font-family:inherit; }
 body:has(.student-app-shell) [role='tooltip'] { font-family:var(--font-student-body),system-ui,sans-serif; }
 @media(max-width:767px) {
-  .student-app-shell .workspace-page { padding:20px 16px 64px; }
+  .student-app-shell .workspace-page { padding:20px 16px 92px; }
   .student-app-shell .student-exam-card,.student-app-shell .classroom-session-card { padding:18px; }
 }

@@ -13,7 +13,7 @@ export type IdentityResult = {
   message: string;
 };
 
-export type EntryIdentityResult = IdentityResult & { id: string; reference_version: string };
+export type EntryIdentityResult = IdentityResult & { id: string; reference_version: string; prepare_gaze?: boolean };
 export const entryMismatchMessage = 'Không thể xác minh người đang ngồi trước camera là sinh viên đã xác thực.';
 
 export const identityPoses = [

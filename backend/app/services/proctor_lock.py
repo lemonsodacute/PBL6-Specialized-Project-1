@@ -10,6 +10,21 @@ def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def student_visible_alert():
+    """Uncertain object detections remain teacher-only until explicitly confirmed."""
+    return (DetectionEvent.metadata_json['review_reason'].as_string().is_(None) |
+            (DetectionEvent.status == 'CONFIRMED'))
+
+
+def active_student_alert():
+    return (DetectionEvent.status != 'DISMISSED') & student_visible_alert()
+
+
+def countable_alert():
+    handheld = (DetectionEvent.provider == 'local_yolo') & DetectionEvent.event_type.in_(['object_phone', 'object_book'])
+    return active_student_alert() & (~handheld | (DetectionEvent.status == 'CONFIRMED'))
+
+
 def warning_count(db, attempt_id):
     # Browser envelopes mirror ViolationLog; count the original exactly once.
     # All receipt IDs of a dismissed aggregate are excluded, not just its first.
@@ -24,14 +39,16 @@ def warning_count(db, attempt_id):
     ai = db.scalar(select(func.coalesce(func.sum(DetectionEvent.occurrence_count), 0)).where(
         DetectionEvent.attempt_id == attempt_id, DetectionEvent.is_simulated.is_(False),
         DetectionEvent.source.notin_(['LEGACY', 'BROWSER', 'TAB_SWITCH', 'TEST_SIMULATOR']),
-        DetectionEvent.status != 'DISMISSED')) or 0
+        countable_alert())) or 0
     return int(browser+ai)
 
 
 def latest_lock(db, attempt_id):
-    return db.scalar(select(AuditLog).where(AuditLog.entity_type == 'attempt',
-        AuditLog.entity_id == attempt_id, AuditLog.action == 'attempt_locked')
+    # An earlier, already reopened lock cannot authorize a later termination.
+    latest = db.scalar(select(AuditLog).where(AuditLog.entity_type == 'attempt',
+        AuditLog.entity_id == attempt_id, AuditLog.action.in_(['attempt_locked', 'attempt_reopened']))
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1))
+    return latest if latest and latest.action == 'attempt_locked' else None
 
 
 def enforce(db, attempt_id):
@@ -71,9 +88,9 @@ def lock_info(db, attempt):
     return {'threshold': threshold, 'warning_count': count, 'status': attempt.status.value,
         'locked_by_policy': policy_locked, 'can_reopen': bool(policy_locked and below and within_window and remaining > 0),
         'remaining_seconds_at_lock': int(remaining),
-        'reason': ('REVIEW_WARNINGS' if policy_locked and not below else
-                   'EXAM_CLOSED' if policy_locked and not within_window else
-                   'NO_TIME_LEFT' if policy_locked and remaining <= 0 else None)}
+        'reason': ('EXAM_CLOSED' if policy_locked and not within_window else
+                   'NO_TIME_LEFT' if policy_locked and remaining <= 0 else
+                   'REVIEW_WARNINGS' if policy_locked and not below else None)}
 
 
 def reopen(db, attempt_id, user, note=None):

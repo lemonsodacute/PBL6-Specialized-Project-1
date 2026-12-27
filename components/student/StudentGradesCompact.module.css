@@ -5,11 +5,11 @@
 .page:global(.workspace-page) {
   display: grid;
   align-content: start;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
   max-width: 1480px;
   min-width: 0;
-  padding: 18px 24px 32px;
+  padding: 20px 28px 96px;
 }
 
 .page:global(.workspace-page) :global(.workspace-page-title) {
@@ -38,24 +38,25 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-  min-height: 45px;
-  padding: 8px 14px;
-  border: 2px solid var(--workspace-topbar-outline, var(--border));
-  border-radius: 13px;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+  box-shadow: var(--shadow-subtle);
   font-variant-numeric: tabular-nums;
 }
 
-.stat span { color: var(--text-secondary); font-size: 12px; font-weight: 600; }
-.stat strong { color: var(--text-primary); font-size: 18px; line-height: 1; font-weight: 800; }
+.stat span { color: var(--text-secondary); font-size: 13px; font-weight: 600; }
+.stat strong { color: var(--text-primary); font-size: 20px; line-height: 1; font-weight: 800; }
 
 .page .filterCard {
   margin: 0;
-  padding: 7px 10px;
-  border: 2px solid var(--workspace-topbar-outline, var(--border));
+  padding: 12px 14px;
+  border: 1px solid var(--border);
   border-radius: 16px;
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: var(--surface);
+  box-shadow: var(--shadow-subtle);
 }
 
 .filterCard :global(fieldset[role="search"]) {
@@ -85,11 +86,11 @@
 .filterCard :global(fieldset[role="search"] input),
 .filterCard :global(fieldset[role="search"] select) {
   box-sizing: border-box;
-  height: 36px;
-  min-height: 36px;
-  border: 2px solid var(--workspace-topbar-outline, var(--border));
-  border-radius: 9px;
-  font-size: 12px;
+  height: 40px;
+  min-height: 40px;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  font-size: 13px;
 }
 
 .filterCard :global(fieldset[role="search"] label:has(input[type="search"]) input) {
@@ -111,10 +112,10 @@
 
 .page .tableCard {
   min-width: 0;
-  padding: 12px 14px 8px;
-  border: 2px solid var(--workspace-topbar-outline, var(--border));
+  padding: 12px 16px 8px;
+  border: 1px solid var(--border);
   border-radius: 16px;
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+  box-shadow: var(--shadow-subtle);
 }
 
 .tableCard :global(.table-wrap) {
@@ -182,31 +183,34 @@
   white-space: nowrap;
 }
 
-.tableCard .resultLink {
+.tableCard .resultLink,
+.tableCard :global(.ui-table td:last-child) .resultLink {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
-  border: 2px solid var(--workspace-topbar-outline, var(--border));
-  border-radius: 9px;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
   background: var(--surface);
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+  box-shadow: none;
   font-size: 12px;
   font-weight: 700;
+  line-height: 1.3;
   white-space: nowrap;
   text-decoration: none;
 }
 
-.tableCard .resultLink:hover { background: var(--surface-muted); }
+.tableCard .resultLink:hover { background: var(--surface-muted); border-color: var(--primary); color: var(--primary); }
 .tableCard .resultLink:focus-visible,
 .filterCard :global(:is(button, input, select):focus-visible) {
   outline: 3px solid var(--workspace-topbar-focus, var(--primary));
   outline-offset: 2px;
 }
 
-:global(html[data-theme='dark']) .page :is(.stat, .tableCard) {
+:global(html[data-theme='dark']) .page :is(.stat, .filterCard, .tableCard) {
   border: 1px solid var(--dark-border);
   background: var(--dark-surface-1);
   box-shadow: none;
@@ -232,20 +236,23 @@
   color: var(--dark-text-primary);
 }
 
-:global(html[data-theme='dark']) .tableCard .resultLink {
+:global(html[data-theme='dark']) .tableCard .resultLink,
+:global(html[data-theme='dark']) .tableCard :global(.ui-table td:last-child) .resultLink {
   border: 1px solid var(--dark-border-control);
   background: var(--dark-surface-2);
   color: var(--dark-focus);
   box-shadow: none;
 }
 
-:global(html[data-theme='dark']) .tableCard .resultLink:hover {
+:global(html[data-theme='dark']) .tableCard .resultLink:hover,
+:global(html[data-theme='dark']) .tableCard :global(.ui-table td:last-child) .resultLink:hover {
   background: var(--dark-surface-3);
+  color: var(--dark-focus);
   text-decoration: underline;
 }
 
 @media (max-width: 900px) {
-  .page:global(.workspace-page) { padding: 14px 14px 26px; }
+  .page:global(.workspace-page) { padding: 14px 14px 92px; }
   .stats { gap: 7px; }
   .stat { padding: 7px 9px; }
 }
@@ -258,7 +265,8 @@
   .tableCard :global(.table-mobile-cards) { overflow: visible; }
   .tableCard :global(.ui-table tbody tr) { height: auto; }
   .examTitle { max-width: none; }
-  .tableCard .resultLink { min-height: 44px; height: auto; }
+  .tableCard .resultLink,
+  .tableCard :global(.ui-table td:last-child) .resultLink { min-height: 44px; height: auto; }
 }
 
 @media (max-width: 600px) {

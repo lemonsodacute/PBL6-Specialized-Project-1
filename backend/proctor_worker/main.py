@@ -65,7 +65,8 @@ async def lifespan(app):
     if len(key) < 32:
         raise RuntimeError('Provision the local worker key before startup')
     app.state.key = key
-    app.state.object_busy = False
+    app.state.object_lock = asyncio.Lock()
+    app.state.gaze_lock = asyncio.Lock()
     app.state.gaze_task = None
     app.state.yolo = YoloChild()
     app.state.gaze = None
@@ -144,18 +145,27 @@ async def bounded_gaze(data):
         return Gaze(status='UNAVAILABLE')
 
 
+async def acquire_slot(name, timeout):
+    lock = getattr(app.state, name, None)
+    if lock is None:
+        lock = asyncio.Lock()
+        setattr(app.state, name, lock)
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(429, 'Worker busy') from None
+    return lock
+
+
 @app.post('/infer', response_model=Result, response_model_exclude_none=True)
 async def infer(request: Request, module: Literal['object_detection', 'gaze', 'both']='both'):
     started = perf_counter()
     try: trace=str(UUID(request.headers.get('x-proctor-trace','')))
     except ValueError: trace=str(uuid4())
     diagnostics=os.environ.get('PROCTOR_DIAGNOSTICS','').lower() in {'1','true','yes'}
-    needs_objects = module in ('both', 'object_detection')
-    if needs_objects and getattr(app.state, 'object_busy', False):
-        raise HTTPException(429, 'Worker busy')
-    if needs_objects:
-        app.state.object_busy = True
-    object_lock_held = needs_objects
+    # A simultaneous pair of candidates should not drop one student's
+    # evidence. Bound waits separately; a delayed face tracker cannot stall YOLO.
+    lock = None
     try:
         mime = request.headers.get('content-type')
         if mime not in ('image/jpeg', 'image/png'):
@@ -172,15 +182,17 @@ async def infer(request: Request, module: Literal['object_detection', 'gaze', 'b
         times = {}
         objects = gaze = None
         if module in ('both', 'object_detection'):
+            lock = await acquire_slot('object_lock', .20)
             start = perf_counter()
             try:
                 objects = await app.state.yolo.detect(data)
             except Exception:
                 objects = Objects(status='UNAVAILABLE')
-            app.state.object_busy = False
-            object_lock_held = False
+            lock.release()
+            lock = None
             times['yolo'] = (perf_counter()-start)*1000
         if module in ('both', 'gaze'):
+            lock = await acquire_slot('gaze_lock', .10)
             start = perf_counter()
             try:
                 gaze = await bounded_gaze(data)
@@ -196,5 +208,5 @@ async def infer(request: Request, module: Literal['object_detection', 'gaze', 'b
                 'timings_ms':times}, separators=(',', ':')))
         return Result(object_detection=objects, gaze=gaze, timings_ms=times)
     finally:
-        if object_lock_held:
-            app.state.object_busy = False
+        if lock is not None:
+            lock.release()

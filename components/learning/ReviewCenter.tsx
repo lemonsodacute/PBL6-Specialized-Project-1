@@ -6,29 +6,33 @@ import { Button, Card, Input, LoadingSkeleton, PageHeader, Select } from '@/comp
 import { StudentPageHeader } from '@/components/student/StudentPageHeader';
 import { learningApi, learningDate, reviewLabels, type LearningAlert, type Review } from '@/lib/learning';
 import { friendlyError } from '@/lib/uiErrors';
+import type { ObjectCorrection } from '@/lib/proctoring';
+import { ObjectCorrectionSelect } from '@/components/proctoring/ObjectCorrectionSelect';
 import { ReviewRequestForm } from './ReviewRequestForm';
 import styles from './Learning.module.css';
 
 function ReviewCard({ review, managed, refresh }: { review: Review; managed: boolean; refresh: () => void }) {
+  const [correction, setCorrection] = useState<ObjectCorrection | ''>('');
   const [response, setResponse] = useState(''), [points, setPoints] = useState(String(review.current_points ?? '')), [decision, setDecision] = useState<'ACCEPTED' | 'REJECTED'>('ACCEPTED'), [busy, setBusy] = useState(false), [error, setError] = useState('');
   return <Card className={styles.card}>
     <div className={styles.toolbar}><div className={styles.meta}><strong>{review.exam_title}</strong><span>{learningDate(review.created_at)}</span></div><strong>{reviewLabels[review.status]}</strong></div>
     {managed && <p>{review.student_name} {review.student_code ? `· ${review.student_code}` : ''}</p>}
     <h3>{review.target_label}</h3><p className={styles.meta}>{review.kind === 'GRADE' ? `Điểm hiện tại: ${review.current_points ?? 'Chưa chấm'} / ${review.max_points}` : 'Giải trình cảnh báo giám sát'}</p>
     <div className={styles.quote}><strong>Nội dung yêu cầu</strong><p>{review.reason}</p></div>
-    <div className={styles.actions}><Link className={styles.link} href={managed ? review.kind === 'GRADE' ? `/dashboard/exams/${review.exam_id}/grade/${review.attempt_id}` : `/dashboard/monitor/${review.exam_id}/${review.attempt_id}` : `/student/attempts/${review.attempt_id}/result`}>{managed ? review.kind === 'GRADE' ? 'Xem bài làm và đáp án' : 'Xem cảnh báo và bằng chứng' : 'Xem bài làm'}</Link></div>
+    <div className={styles.actions}><Link className={styles.link} href={managed ? review.kind === 'GRADE' ? `/dashboard/exams/${review.exam_id}/grade/${review.attempt_id}` : `/dashboard/monitor/${review.exam_id}/${review.attempt_id}?event=${review.event_id}` : `/student/attempts/${review.attempt_id}/result`}>{managed ? review.kind === 'GRADE' ? 'Xem bài làm và đáp án' : 'Xem cảnh báo và bằng chứng' : 'Xem bài làm'}</Link></div>
     {review.response && <div className={styles.quote}><strong>Phản hồi của {review.reviewer_name || 'giảng viên'}</strong><p>{review.response}</p>{review.kind === 'GRADE' && <p>Điểm khi xử lý: {review.previous_points ?? '—'} → {review.revised_points ?? '—'}</p>}{review.reviewed_at && <small>{learningDate(review.reviewed_at)}</small>}</div>}
     {managed && review.status === 'PENDING' && <form className={styles.form} onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
-      try { await learningApi.decision(review, decision, response.trim(), points); refresh(); }
+      try { await learningApi.decision(review, decision, response.trim(), points, decision === 'ACCEPTED' && correction ? correction : undefined); refresh(); }
       catch (cause) { setError(friendlyError(cause, 'Không lưu được kết quả xử lý.')); }
       finally { setBusy(false); }
     }}>
       <div className={styles.toolbar}><label>Kết luận<Select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}><option value="ACCEPTED">Chấp nhận {review.kind === 'GRADE' ? 'phúc khảo' : 'giải trình'}</option><option value="REJECTED">Không chấp nhận</option></Select></label>
         {review.kind === 'GRADE' && decision === 'ACCEPTED' && <label>Điểm sau phúc khảo<Input required type="number" min={0} max={Number(review.max_points)} step="0.01" value={points} onChange={event => setPoints(event.target.value)} /></label>}
       </div>
+      {review.object_event_type && decision === 'ACCEPTED' && <ObjectCorrectionSelect eventType={review.object_event_type} value={correction} onChange={setCorrection} disabled={busy} />}
       <label>Phản hồi cho sinh viên<textarea className={styles.textarea} required minLength={5} maxLength={4000} value={response} onChange={event => setResponse(event.target.value)} placeholder="Giải thích kết luận và căn cứ xem xét…" /></label>
-      {review.kind === 'PROCTOR' && <p className={styles.meta}>Chấp nhận giải trình sẽ đánh dấu cảnh báo là đã bỏ qua. Nếu cần mở lại bài thi, thực hiện trong màn hình giám sát.</p>}
+      {review.kind === 'PROCTOR' && <p className={styles.meta}>Chấp nhận giải trình sẽ hủy lỗi cho sinh viên. Chọn vật thể thực tế nếu cần ghi nhận nhãn sửa cho AI. Nếu cần mở lại bài thi, thực hiện trong màn hình giám sát.</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}<Button type="submit" loading={busy} disabled={response.trim().length < 5}>Lưu kết luận</Button>
     </form>}
   </Card>;
@@ -36,7 +40,7 @@ function ReviewCard({ review, managed, refresh }: { review: Review; managed: boo
 
 export default function ReviewCenter({ managed = false }: { managed?: boolean }) {
   const params = useSearchParams(), attemptId = params.get('attempt') || undefined;
-  const [tab, setTab] = useState<'GRADE' | 'PROCTOR' | 'ALERTS'>(!managed && params.get('tab') === 'alerts' ? 'ALERTS' : 'GRADE');
+  const [tab, setTab] = useState<'GRADE' | 'PROCTOR' | 'ALERTS'>(!managed && params.get('tab') === 'alerts' ? 'ALERTS' : params.get('tab') === 'proctor' ? 'PROCTOR' : 'GRADE');
   const [status, setStatus] = useState(managed ? 'PENDING' : ''), [page, setPage] = useState(1), [total, setTotal] = useState(0), [version, setVersion] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]), [alerts, setAlerts] = useState<LearningAlert[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
   useEffect(() => {
@@ -59,7 +63,7 @@ export default function ReviewCenter({ managed = false }: { managed?: boolean })
     {attemptId && <p className={styles.meta}>Đang xem yêu cầu của một bài làm. <Link className={styles.link} href={managed ? '/dashboard/reviews' : '/student/reviews'}>Xem tất cả</Link></p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {loading ? <LoadingSkeleton rows={4} /> : !error && <>
-      {tab === 'ALERTS' ? alerts.map(alert => <Card className={styles.card} key={alert.id}><div className={styles.meta}><strong>{alert.exam_title}</strong><span>{learningDate(alert.occurred_at)}</span></div><h3>{alert.message || alert.event_type}</h3><p>{({ NEW:'Chưa xem xét', REVIEWED:'Đã xem xét', DISMISSED:'Đã bỏ qua', CONFIRMED:'Giảng viên đã xác nhận' } as Record<string,string>)[alert.status] || alert.status}</p>{alert.review_note && <p className={styles.quote}>{alert.review_note}</p>}{alert.request_id ? <p>Đã gửi giải trình. Xem phản hồi trong mục “Giải trình đã gửi”.</p> : <ReviewRequestForm kind="PROCTOR" attemptId={alert.attempt_id} eventId={alert.id} onSent={refresh} />}</Card>) : reviews.map(review => <ReviewCard key={`${review.id}:${review.status}:${version}`} review={review} managed={managed} refresh={refresh} />)}
+      {tab === 'ALERTS' ? alerts.map(alert => <Card className={styles.card} key={alert.id}><div className={styles.meta}><strong>{alert.exam_title}</strong><span>{learningDate(alert.occurred_at)}</span></div><h3>{alert.message || alert.event_type}</h3><p>{({ NEW:'Chưa xem xét', REVIEWED:'Đã xem xét', DISMISSED:'Đã hủy lỗi', CONFIRMED:'Giảng viên đã xác nhận' } as Record<string,string>)[alert.status] || alert.status}</p>{alert.review_note && <p className={styles.quote}>{alert.review_note}</p>}{alert.request_id ? <p>Đã gửi giải trình. Xem phản hồi trong mục “Giải trình đã gửi”.</p> : alert.status !== 'DISMISSED' && <ReviewRequestForm kind="PROCTOR" attemptId={alert.attempt_id} eventId={alert.id} onSent={refresh} />}</Card>) : reviews.map(review => <ReviewCard key={`${review.id}:${review.status}:${version}`} review={review} managed={managed} refresh={refresh} />)}
       {!total && <Card><div className={styles.empty}><h2>{tab === 'ALERTS' ? 'Chưa có cảnh báo giám sát' : 'Chưa có yêu cầu phù hợp'}</h2>{!managed && tab === 'GRADE' && <p>Mở chi tiết kết quả bài thi, chọn câu hỏi rồi bấm “Yêu cầu phúc khảo câu này”. <Link className={styles.link} href="/student/grades">Xem kết quả bài thi</Link></p>}</div></Card>}
       {total > 20 && <div className={styles.pagination}><Button variant="outline" disabled={page === 1} onClick={() => setPage(value => value-1)}>Trước</Button><span>Trang {page} / {Math.ceil(total/20)}</span><Button variant="outline" disabled={page*20 >= total} onClick={() => setPage(value => value+1)}>Sau</Button></div>}
     </>}

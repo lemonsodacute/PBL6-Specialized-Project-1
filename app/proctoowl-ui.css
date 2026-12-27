@@ -10,6 +10,28 @@ button,input,select,textarea { font-family:var(--font-body); }
 .ui-button:active:not(:disabled) { box-shadow:none; }
 .ui-button-icon,.icon-button { border-radius:var(--radius-sm); }
 .ui-field { border-radius:var(--radius-sm); font-family:var(--font-body); font-weight:400; }
+select.ui-field:not([multiple]):not([size]),
+select.monitor-sort:not([multiple]):not([size]),
+select[class*="modeSelect"]:not([multiple]):not([size]) {
+  display:inline-block;
+  appearance:none;
+  -webkit-appearance:none;
+  background-image:var(--select-chevron) !important;
+  background-repeat:no-repeat !important;
+  background-position:right 12px center !important;
+  background-size:16px 16px !important;
+  padding-top:0 !important;
+  padding-bottom:0 !important;
+  padding-right:36px !important;
+  line-height:1.4;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+:where(select.ui-field:not([multiple]):not([size])) {
+  height:var(--control-height);
+}
+select.ui-field:disabled,
+select.monitor-sort:disabled { cursor:not-allowed; }
 .ui-field:not([aria-invalid='true']):focus { border-color:var(--color-primary); }
 .ui-field:focus-visible { outline-color:var(--primary); }
 .app-shell :is(input:not([type='radio'],[type='checkbox']),select,textarea):focus-visible { outline:2px solid var(--primary); outline-offset:2px; border-color:var(--color-primary); }

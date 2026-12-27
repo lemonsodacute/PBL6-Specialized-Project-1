@@ -13,7 +13,7 @@ import styles from './SettingsHelp.module.css';
 
 type Role = 'student' | 'teacher' | 'admin';
 export function SettingsPage({ role }: { role: Role }) {
-  const { user, authReady } = useAuth(); const { savedTheme } = useTheme();
+  const { user, authReady } = useAuth(); const { preference, saveTheme } = useTheme();
   const [personal, setPersonal] = useState<PersonalSettings | null>(null); const [system, setSystem] = useState<SystemSettings | null>(null);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const epoch = useRef(0);
   const allowed = authReady && user?.role === role;
@@ -22,14 +22,13 @@ export function SettingsPage({ role }: { role: Role }) {
     const request = ++epoch.current; setLoading(true); setError(''); setPersonal(null); setSystem(null);
     try {
       const [preferences, defaults] = await Promise.all([api.settings.me(), role === 'admin' ? api.settings.system() : Promise.resolve(null)]);
-      if (request === epoch.current) { setPersonal(preferences); setSystem(defaults); savedTheme(preferences.theme); }
+      if (request === epoch.current) { setPersonal(preferences); setSystem(defaults); }
     } catch (cause) { if (request === epoch.current) setError(friendlyError(cause, 'Không tải được cài đặt. Vui lòng thử lại.')); }
     finally { if (request === epoch.current) setLoading(false); }
-  }, [allowed, role, user?.id, savedTheme]);
+  }, [allowed, role, user?.id]);
   useEffect(() => { void load(); return () => { epoch.current++; }; }, [load]);
   async function update(body: PersonalSettingsPatch) {
     const response = await api.settings.updateMe(body); setPersonal(response);
-    if (body.theme) savedTheme(response.theme);
     if (body.notification_preferences) window.dispatchEvent(new Event('notification-preferences-updated'));
     return response;
   }
@@ -40,7 +39,7 @@ export function SettingsPage({ role }: { role: Role }) {
     {loading && <LoadingSkeleton rows={4} />}
     {error && <Card role="alert"><p>{error}</p><Button onClick={() => void load()}>Thử lại</Button></Card>}
     {personal && <><h2 className={styles.groupHeading}>Cài đặt cá nhân</h2>
-      <SettingsSection title="Giao diện" initial={{ theme: personal.theme }} save={async value => ({ theme: (await update(value)).theme })}>
+      <SettingsSection title="Giao diện" initial={{ theme: preference }} save={async value => ({ theme: await saveTheme(value.theme) })}>
         {(value, change) => <label className={styles.field}>Chế độ giao diện<Select value={value.theme} onChange={event => change({ theme: event.target.value as ThemePreference })}><option value="light">Sáng</option><option value="dark">Tối</option><option value="system">Theo hệ thống</option></Select></label>}
       </SettingsSection>
       {personal.notification_options.length > 0 ? <SettingsSection title="Thông báo trong ứng dụng" description="Áp dụng cho danh sách thông báo và số thông báo chưa đọc." initial={personal.notification_preferences} save={async value => (await update({ notification_preferences: value })).notification_preferences}>

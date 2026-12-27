@@ -229,7 +229,7 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
     };
   }, [refreshDevices, stopStream, attemptId, adoptStream]);
 
-  const captureFrame = useCallback(async (waitForReady = true) => {
+  const captureFrame = useCallback(async (waitForReady = true, mode: 'identity' | 'gaze' = 'identity') => {
     const current = streamRef.current;
     const findVideo = () => [...videoElements.current].find(element => element.isConnected && element.srcObject === current && !element.paused && element.readyState >= 2 && element.videoWidth > 0);
     let video = findVideo();
@@ -239,7 +239,7 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
       video = findVideo();
     }
     if (!current || !video) throw new Error('Hãy bật camera và chờ hình ảnh trực tiếp trước khi xác minh.');
-    return captureLiveFrame(video, current);
+    return captureLiveFrame(video, current, mode);
   }, []);
   const transferToAttempt = useCallback((id: string) => {
     const { requireVideo, requireAudio } = requirements.current;

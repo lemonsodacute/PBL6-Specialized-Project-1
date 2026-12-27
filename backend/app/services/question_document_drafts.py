@@ -347,13 +347,26 @@ def generation_plan(chunks: list[dict], count: int) -> list[dict]:
     # Stratified indices include both ends of a long document. Every request
     # sees at most five 2400-character chunks, never the whole document.
     chunks = [chunk for chunk in chunks if len(normalized_content(chunk['text'])) >= 10]
-    # A title page is not an assessable source. Keep actual numbered questions
-    # and image sources, including short questions; omit multi-line cover headings.
+    # A title page or TOC/page-number stub is not an assessable source. Keep actual
+    # numbered questions and image sources, including short questions; omit cover headings.
     def cover_heading(chunk):
         lines = [line.strip() for line in chunk['text'].splitlines() if line.strip()]
         return (not chunk.get('question_number') and not chunk.get('image_ids') and len(lines) >= 3
             and all(line.isupper() and len(line.split()) <= 20 for line in lines))
+
+    def low_info_toc(chunk):
+        if chunk.get('question_number') or chunk.get('image_ids'):
+            return False
+        lines = [line.strip() for line in chunk['text'].splitlines() if line.strip()]
+        if not lines:
+            return True
+        toc_lines = sum(bool(re.search(r'\.{4,}\s*\d+\s*$', line) or re.fullmatch(r'(?:mục\s+lục|table\s+of\s+contents|danh\s+mục\s+(?:hình|bảng))', line, re.I)) for line in lines)
+        return toc_lines >= max(1, len(lines) // 2) and len(chunk['text']) < 1200
+
     chunks = [chunk for chunk in chunks if not cover_heading(chunk)]
+    rich_chunks = [chunk for chunk in chunks if not low_info_toc(chunk)]
+    if rich_chunks:
+        chunks = rich_chunks
     if not chunks:
         raise DocumentError('DOCUMENT_HAS_TOO_LITTLE_TEXT', 'Tài liệu chưa có đủ nội dung để tạo câu hỏi có nguồn. Vui lòng tải tài liệu đầy đủ hơn.')
     used = min(len(chunks), count)

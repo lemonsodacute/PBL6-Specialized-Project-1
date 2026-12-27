@@ -137,7 +137,7 @@ export function ExamMonitoringReport({ examId, attemptId }: { examId: string; at
       </>}
       <p className={styles.disclaimer}><Info size={17} aria-hidden="true"/>Cảnh báo hỗ trợ giảng viên xem xét. Điểm thi được xử lý riêng.</p>
     </>}
-    {attemptId && !event && <StudentEventTimeline key={`${examId}:${attemptId}`} examId={examId} attemptId={attemptId} simulated={simulated} revision={revision + realtime.revision} onClose={closeDetail} onEvent={setEvent} onAttempt={student}/>}
-    {event && <ProctorEventDetail key={event} id={event} examId={examId} revision={revision + realtime.revision} onClose={closeEvent} onReviewed={refresh} onStudent={student}/>}
+    {attemptId && <StudentEventTimeline suspended={!!event} key={`${examId}:${attemptId}:${simulated}`} examId={examId} attemptId={attemptId} simulated={simulated} revision={revision + realtime.revision} onClose={closeDetail} onEvent={setEvent} onAttempt={student} onReopened={refresh}/>}
+    {event && <ProctorEventDetail key={event} id={event} examId={examId} revision={revision + realtime.revision} onClose={closeEvent} onBackToTimeline={attemptId ? closeEvent : undefined} onReviewed={refresh} onStudent={student}/>}
   </div>;
 }

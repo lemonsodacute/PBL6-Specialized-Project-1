@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin';
 import { apiFetch } from './api';
 
 export type SupportOwner = { id: string; full_name: string; email: string; role: 'student' | 'teacher'; student_code: string | null };
@@ -14,7 +15,7 @@ export const supportChat = {
   read: (id: string, through_message_id: string) => apiFetch(`/chat/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: { through_message_id } }),
 };
 export function chatSocketUrl() {
-  const url = new URL(process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000', window.location.origin);
+  const url = new URL(apiOrigin(), window.location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = `${url.pathname.replace(/\/$/, '')}/api/v1/chat/ws`;
   return url.toString();

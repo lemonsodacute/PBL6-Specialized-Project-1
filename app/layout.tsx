@@ -37,7 +37,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="vi" className={publicTypography} suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeBootstrap }} /></head>
-      <body>
+      <body suppressHydrationWarning>
         <AuthProvider><ThemeProvider><ProctoringProvider><NotificationsProvider><SupportChatProvider><AppShell>{children}</AppShell></SupportChatProvider></NotificationsProvider></ProctoringProvider></ThemeProvider></AuthProvider>
       </body>
     </html>

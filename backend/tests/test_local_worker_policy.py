@@ -24,16 +24,17 @@ class LocalPolicyTests(TestCase):
         start = datetime.now(timezone.utc)
         def sample(ms, present):
             stamp = start + timedelta(milliseconds=ms)
-            observations = [RawPrediction(label='cell phone', confidence=.6, occurred_at=stamp)] if present else []
+            observations = [RawPrediction(label='cell phone', confidence=.8, occurred_at=stamp)] if present else []
             return state.normalize(context, 'local_yolo', config, observations)
         self.assertFalse(sample(0, True))
         self.assertFalse(sample(250, False))
         self.assertFalse(sample(500, True))
         self.assertFalse(sample(750, True))
-        alert = sample(1000, True)[0]
+        self.assertFalse(sample(1000, True))
+        alert = sample(1250, True)[0]
         self.assertEqual(alert.event_type, 'object_phone')
         self.assertEqual(alert.severity, SeverityLevel.high)
-        self.assertFalse(sample(1250, True))
+        self.assertFalse(sample(1500, True))
         self.assertFalse(sample(2500, True))
 
     def test_phone_continuous_holding_is_one_incident_but_removal_and_reappearance_is_two(self):
@@ -70,12 +71,13 @@ class LocalPolicyTests(TestCase):
         self.assertEqual(observe(17750), [])
         self.assertEqual(observe(18000, .84), [])
         self.assertEqual(observe(18250, .84), [])
-        second = observe(18500, .84)
+        self.assertFalse(observe(18500, .84))
+        second = observe(18750, .84)
         self.assertEqual(len(second), 1)
         self.assertNotEqual(second[0].metadata.incident_id, first_incident_id)
         self.assertEqual(second[0].event_type, 'object_phone')
         self.assertEqual(second[0].severity, SeverityLevel.high)
-        for stamp in range(18750, 19751, 250):
+        for stamp in range(19000, 19751, 250):
             self.assertFalse(observe(stamp, .84))
 
     def test_phone_confidence_upgrade_is_not_a_second_incident(self):
@@ -90,14 +92,14 @@ class LocalPolicyTests(TestCase):
                 [RawPrediction(label='cell phone', confidence=confidence, occurred_at=stamp)],
                 observed_at=stamp)
 
-        self.assertFalse(observe(0, .35))
-        self.assertFalse(observe(250, .35))
-        medium = observe(500, .35)
+        for ms in (0, 250, 500):
+            self.assertFalse(observe(ms, .55))
+        medium = observe(750, .55)
         self.assertEqual([event.severity for event in medium], [SeverityLevel.medium])
-        high = observe(750, .88)
+        high = observe(1000, .88)
         self.assertEqual([event.severity for event in high], [SeverityLevel.high])
         self.assertEqual(high[0].metadata.incident_id, medium[0].metadata.incident_id)
-        self.assertFalse(observe(1000, .88))
+        self.assertFalse(observe(1250, .88))
 
 
     def test_legacy_measurements_only_support_face_presence(self):

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, List, ListOrdered } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
@@ -12,12 +12,14 @@ import { api } from '@/lib/api';
 import { examOptions } from '@/lib/exam-answer-options';
 import { isSupportedQuestionType, normalizeQuestions, questionTypeLabel, unwrap, type SelectionQuestion } from '@/lib/question-selection';
 import { friendlyError } from '@/lib/uiErrors';
+import { PracticeExam } from './PracticeExam';
 import styles from './preview.module.css';
 
 type PreviewExam = ManagedExam & { questions: SelectionQuestion[] };
 
 export default function TeacherExamPreviewPage() {
   const { id } = useParams<{ id: string }>();
+  const practice = useSearchParams().get('practice') === '1';
   const { user, authReady } = useAuth();
   const allowed = user?.role === 'teacher' || user?.role === 'admin';
   const [exam, setExam] = useState<PreviewExam | null>(null);
@@ -58,6 +60,10 @@ export default function TeacherExamPreviewPage() {
   if (!authReady) return <div className="workspace-page"><LoadingSkeleton rows={3} /></div>;
   if (!allowed) return <div className="workspace-page"><Card role="alert">Chỉ giáo viên và quản trị viên được xem trước toàn bộ đề thi.</Card></div>;
 
+  if (practice && !loading && !error && exam?.id === id && questions.length) {
+    return <PracticeExam key={id} title={exam.title} questions={questions} minutes={exam.duration_minutes} />;
+  }
+
   return <div className={`workspace-page ${styles.page}`}>
     <div className={styles.backBar}>
       <Link href="/dashboard/exams" className={styles.back}><ArrowLeft size={17} aria-hidden="true" />Danh sách đề thi</Link>
@@ -78,6 +84,7 @@ export default function TeacherExamPreviewPage() {
         </div>
       </div>
       <div className={styles.modes} role="group" aria-label="Cách xem đề thi">
+        {!!questions.length && <Link className="ui-button ui-button-outline ui-button-sm" href={`/dashboard/exams/${id}/preview?practice=1`}>Làm thử</Link>}
         <Button type="button" variant={mode === 'all' ? 'primary' : 'outline'} size="sm" aria-pressed={mode === 'all'} onClick={() => setMode('all')}><List size={16} aria-hidden="true" /> Xem tất cả</Button>
         <Button type="button" variant={mode === 'single' ? 'primary' : 'outline'} size="sm" aria-pressed={mode === 'single'} onClick={() => setMode('single')}><ListOrdered size={16} aria-hidden="true" /> Từng câu</Button>
       </div>

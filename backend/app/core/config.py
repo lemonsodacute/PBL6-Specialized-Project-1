@@ -12,7 +12,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     ENVIRONMENT: str = 'development'
+    # Queue reads and short exam writes before entering the sync worker pool.
+    API_REQUEST_CONCURRENCY: int = Field(default=12, ge=1, le=128)
     PROCTOR_MODEL_ENABLED: bool = False
+    PROCTOR_CLIENT_SCREENING: bool = True
     PROCTOR_GAZE_CALIBRATION: bool = False
     PROCTOR_DIAGNOSTICS: bool = False
     PROCTOR_MODELS: dict = Field(default_factory=local_models)
@@ -49,12 +52,14 @@ class Settings(BaseSettings):
     QUESTION_GENERATION_BASE_URL: str = ''  # Shared OpenAI-compatible root; Gemini endpoint is configured in backend/.env.
     QUESTION_GENERATION_API_KEY: str = Field(default='', repr=False)
     QUESTION_GENERATION_MODEL: str = ''
+    QUESTION_GENERATION_FALLBACK_MODELS: str = ''  # Optional comma-separated fallback models on transient 429/503/timeout.
     SUPPORT_ASSISTANT_MODEL: str = ''  # Model-only override; empty uses QUESTION_GENERATION_MODEL.
+    SUPPORT_ASSISTANT_FALLBACK_MODELS: str = ''  # Optional comma-separated fallback models; empty uses QUESTION_GENERATION_FALLBACK_MODELS.
     QUESTION_GENERATION_SUPPORTS_VISION: bool = False  # Enable only for a verified vision-capable provider/model.
     QUESTION_GENERATION_TIMEOUT: int = Field(default=90, ge=5, le=180)
-    SUPPORT_AI_TIMEOUT: int = Field(default=25, ge=5, le=60)
-    SUPPORT_AI_PER_MINUTE: int = Field(default=6, ge=1, le=30)
-    SUPPORT_AI_PER_DAY: int = Field(default=100, ge=1, le=1000)
+    SUPPORT_AI_TIMEOUT: int = Field(default=45, ge=5, le=120)
+    SUPPORT_AI_PER_MINUTE: int = Field(default=20, ge=1, le=60)
+    SUPPORT_AI_PER_DAY: int = Field(default=300, ge=1, le=2000)
     model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[2] / '.env', extra='ignore', hide_input_in_errors=True)
 
     @model_validator(mode='after')

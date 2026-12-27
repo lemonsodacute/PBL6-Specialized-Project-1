@@ -28,8 +28,19 @@ export type DocumentSession = {
 export type DocumentConfiguration = {
   mode: 'import' | 'generate'; count: number; question_type: QuestionType;
   difficulty: QuestionDifficulty; topic: string | null;
+  custom_instructions?: string | null;
 };
-export type DocumentCapabilities = { generation_available: boolean; provider_status?: AIProviderStatus; supports_text?: boolean; vision_available?: boolean; max_file_bytes: number; max_questions: number; formats: string[] };
+export type RegenerateDraftOptions = {
+  mode?: 'regenerate' | 'improve';
+  current_draft?: DocumentDraft;
+  instruction?: string | null;
+  difficulty?: QuestionDifficulty | null;
+};
+export type DocumentCapabilities = {
+  generation_available: boolean; provider_status?: AIProviderStatus; supports_text?: boolean;
+  vision_available?: boolean; supports_custom_instructions?: boolean; supports_ai_improve?: boolean;
+  max_file_bytes: number; max_questions: number; formats: string[];
+};
 
 export function draftSelectionQuestion(draft: DocumentDraft, bankId: string): SelectionQuestion {
   return { id: draft.id, question_bank_id: bankId, content: draft.content, type: draft.type,
@@ -138,7 +149,7 @@ export function documentImportReview(drafts: DocumentDraft[], selectedIds: strin
   return { selection, problems, duplicates, invalidSelection, readyCount: selection.length - invalidSelection.length };
 }
 
-const publicCodes = new Set(['UNSUPPORTED_DOCUMENT', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_TOO_LONG', 'ENCRYPTED_DOCUMENT',
+const publicCodes = new Set(['DRAFT_CHANGED', 'UNSUPPORTED_DOCUMENT', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_TOO_LONG', 'ENCRYPTED_DOCUMENT',
   'CORRUPT_DOCUMENT', 'DOCUMENT_HAS_NO_TEXT', 'DOCUMENT_HAS_TOO_LITTLE_TEXT', 'DOCUMENT_PARSE_TIMEOUT', 'DOCUMENT_BUSY', 'DOCUMENT_NOT_FOUND',
   'DOCUMENT_EXPIRED', 'NO_IMPORTABLE_QUESTIONS', 'TOO_MANY_DRAFTS', 'GENERATION_NOT_CONFIGURED',
   'GENERATION_TIMEOUT', 'GENERATION_UNAVAILABLE', 'INVALID_GENERATION', 'UNGROUNDED_GENERATION',

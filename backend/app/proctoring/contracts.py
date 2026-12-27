@@ -28,6 +28,7 @@ class SafeMetadata(BaseModel):
     """Allowlisted summaries only. Raw images/audio, paths, URLs and embeddings are not accepted."""
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     model_version: str | None = Field(default=None, max_length=64)
+    object_context: Literal['foreground', 'background', 'ambiguous', 'unknown'] | None = None
     label: str | None = Field(default=None, max_length=64)
     inference_ms: float | None = Field(default=None, ge=0, le=60000)
     frame_count: int | None = Field(default=None, ge=1, le=100000)
@@ -78,11 +79,15 @@ class NormalizedProctorEvent(BaseModel):
         return self
 
 
+ObjectCorrection = Literal['no_object', 'background_screen', 'book', 'phone', 'other']
+
+
 class ReviewEvent(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: EventStatus
     expected_version: int = Field(ge=0)
     note: str | None = Field(default=None, max_length=1000)
+    correction: ObjectCorrection | None = None
 
     @field_validator('status')
     @classmethod

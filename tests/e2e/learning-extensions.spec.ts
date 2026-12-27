@@ -67,7 +67,7 @@ test('student submits an appeal from a result and explains an alert', async ({pa
   await expect(page.getByRole('status').filter({hasText:'Đã gửi yêu cầu'})).toBeVisible();
   expect(requests[0].kind).toBe('GRADE'); expect(requests[0].question_id).toBe('question-1');
   await page.getByRole('link',{name:'Xem cảnh báo & giải trình'}).click();
-  await page.getByRole('button',{name:'Gửi giải trình',exact:true}).click();
+  await page.getByRole('button',{name:'Báo giám sát sai',exact:true}).click();
   await page.getByLabel('Nội dung giải trình').fill('Em nhìn sang bên vì giảng viên gọi.');
   await page.getByRole('button',{name:'Gửi yêu cầu',exact:true}).click();
   await expect(page.getByText('Đã gửi giải trình.',{exact:false})).toBeVisible();

@@ -55,5 +55,9 @@ def consume_entry_verification(db, user, exam_id: UUID, verification_id: UUID | 
     if not entry_verification_is_current(verification, reference, user, exam_id, now):
         raise HTTPException(403, detail={'code': 'FINAL_IDENTITY_VERIFICATION_REQUIRED',
             'message': 'Vui lòng xác minh lại khuôn mặt ngay trước khi vào bài thi.', 'details': None})
+    # Only camera-required starts/resumes use this proof. An older proof without
+    # a calibration flag must never allow an uncalibrated start.
+    from app.proctoring.entry_gaze import prepared_baseline
+    baseline = prepared_baseline(verification.id)
     verification.liveness_json = {**verification.liveness_json, 'consumed_at': now.isoformat()}
-    return now
+    return now, baseline

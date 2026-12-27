@@ -6,13 +6,13 @@ import { learningApi } from '@/lib/learning';
 import { friendlyError } from '@/lib/uiErrors';
 import styles from './Learning.module.css';
 
-export function ReviewRequestForm({ kind, attemptId, questionId, eventId, onSent }: { kind: 'GRADE' | 'PROCTOR'; attemptId: string; questionId?: string; eventId?: string; onSent?: () => void }) {
+export function ReviewRequestForm({ kind, attemptId, questionId, eventId, onSent, duringExam = false }: { kind: 'GRADE' | 'PROCTOR'; attemptId: string; questionId?: string; eventId?: string; onSent?: () => void; duringExam?: boolean }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [sent, setSent] = useState(false);
-  const label = kind === 'GRADE' ? 'Yêu cầu phúc khảo câu này' : 'Gửi giải trình';
-  if (sent) return <p role="status" className={styles.success}>Đã gửi yêu cầu. <Link className={styles.link} href="/student/reviews">Theo dõi phản hồi</Link></p>;
+  const label = kind === 'GRADE' ? 'Yêu cầu phúc khảo câu này' : 'Báo giám sát sai';
+  if (sent) return <p role="status" className={styles.success}>Đã gửi yêu cầu cho giảng viên. {duringExam ? 'Bạn có thể tiếp tục làm bài.' : <Link className={styles.link} href={kind === 'PROCTOR' ? `/student/reviews?tab=proctor&attempt=${attemptId}` : '/student/reviews'}>Theo dõi phản hồi</Link>}</p>;
   if (!open) return <Button variant="outline" onClick={() => setOpen(true)}>{label}</Button>;
   return <form className={styles.form} onSubmit={async event => {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault(); event.stopPropagation(); setBusy(true); setError('');
     try { await learningApi.request({ kind, attempt_id: attemptId, question_id: questionId, event_id: eventId, reason: reason.trim() }); setSent(true); onSent?.(); }
     catch (cause) { setError(friendlyError(cause, 'Không gửi được yêu cầu.')); }
     finally { setBusy(false); }

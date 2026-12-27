@@ -4,7 +4,7 @@
   --z-base: 0; --z-sticky: 20; --z-floating: 30; --z-header: 35; --z-drawer: 40;
   --z-dropdown: 60; --z-modal: 80; --z-modal-dropdown: 90; --z-toast: 100; --z-skip: 120;
 }
-.workspace-page { padding-top:28px; padding-bottom:calc(32px + env(safe-area-inset-bottom)); }
+.workspace-page { padding-top:28px; padding-bottom:calc(96px + env(safe-area-inset-bottom)); }
 .page-actions-bar { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:12px; margin:0 0 16px; }
 .page-context { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin:0 0 16px; min-width:0; }
 .page-context-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px; min-width:0; }
@@ -160,7 +160,7 @@ main [id] { scroll-margin-top:calc(var(--shell-header-height) + 16px); }
   .card-toolbar > .action-row { width:100%; justify-content:flex-start; }
 }
 @media(max-width:767px) {
-  .workspace-page { padding:16px 16px calc(84px + env(safe-area-inset-bottom)); }
+  .workspace-page { padding:16px 16px calc(92px + env(safe-area-inset-bottom)); }
   .page-actions-bar { justify-content:flex-start; }
   .page-actions-bar > .ui-button { flex:1 1 auto; }
   .ui-card { padding:16px; }

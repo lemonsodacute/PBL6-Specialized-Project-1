@@ -1,14 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
+import { CameraOverlay, type PreviewSink } from './CameraOverlay';
 import type { ExamMedia } from './useExamMedia';
 
 type Position = { x: number; y: number };
 const margin = 12;
 const avoidSelector = '[data-camera-avoid], .topbar, .sidebar, .question-index-list, .ai-chat-fab, .ai-chatbox, .student-call-banner';
 
-export function FloatingCamera({ attemptId, media, requireVideo, requireAudio }: {
-  attemptId: string; media: ExamMedia; requireVideo: boolean; requireAudio: boolean;
+export function FloatingCamera({ preview, attemptId, media, requireVideo, requireAudio }: {
+  preview?: PreviewSink; attemptId: string; media: ExamMedia; requireVideo: boolean; requireAudio: boolean;
 }) {
   const widget = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; startX: number; startY: number; position: Position } | null>(null);
@@ -98,7 +99,10 @@ export function FloatingCamera({ attemptId, media, requireVideo, requireAudio }:
       <span><i className={`exam-media-dot ${monitored ? 'active' : ''}`} aria-hidden="true" />{collapsed ? 'Giám sát thiết bị' : 'Camera giám sát'}</span>
       <button type="button" aria-label={collapsed ? 'Mở rộng camera giám sát' : 'Thu nhỏ camera giám sát'} aria-expanded={!collapsed} onClick={() => { collapsedRef.current = !collapsed; setCollapsed(!collapsed); persist(); }}>{collapsed ? '□' : '−'}</button>
     </div>
-    {!collapsed && requireVideo && <video ref={media.attachVideo} autoPlay muted playsInline aria-label="Camera giám sát trực tiếp" />}
+    {requireVideo && <div className="camera-stage">
+      {!collapsed && <video ref={media.attachVideo} autoPlay muted playsInline aria-label="Camera giám sát trực tiếp" />}
+      {preview && media.cameraReady && <CameraOverlay sink={preview} collapsed={collapsed} />}
+    </div>}
     <div className="floating-camera-status" role="status">{requireVideo && <span>Camera <i className={`exam-media-dot ${media.cameraReady ? 'active' : ''}`} aria-hidden="true" />{media.cameraReady ? 'Đang bật' : 'Chưa sẵn sàng'}</span>}{requireAudio && <span>Micro <i className={`exam-media-dot ${media.microphoneReady ? 'active' : ''}`} aria-hidden="true" />{media.microphoneReady ? 'Đang bật' : 'Chưa sẵn sàng'}</span>}</div>
   </div>;
 }

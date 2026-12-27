@@ -98,13 +98,16 @@
 .contextArrow { flex: 0 0 auto; color: var(--teacher-bar-muted); }
 .currentPage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--teacher-bar-ink); font-size: 15px; font-weight: 750; }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.header-actions) { flex: 0 0 auto; gap: var(--shell-action-gap); }
-:is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-bell), :is(.shell, .headerShell) .bar:global(.topbar) :global(.shell-menu-button) {
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-bell),
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.theme-toggle-button),
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.shell-menu-button) {
   border: 1px solid var(--teacher-bar-line);
   background: var(--teacher-bar-soft);
   color: var(--teacher-bar-ink);
   box-shadow: none;
 }
-:is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-bell:is(:hover, [aria-expanded='true'])) { background: var(--teacher-bar-hover); }
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-bell:is(:hover, [aria-expanded='true'])),
+:is(.shell, .headerShell) .bar:global(.topbar) :global(.theme-toggle-button:hover) { background: var(--teacher-bar-hover); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.notification-count) { top: var(--shell-unread-offset); right: var(--shell-unread-offset); min-width: var(--shell-unread-size); height: var(--shell-unread-size); border: 2px solid var(--teacher-bar-bg); background: var(--teacher-bar-unread); color: #ffffff; font-size: var(--shell-unread-font-size); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user) { padding-left: var(--shell-action-gap); border-left: 1px solid var(--teacher-bar-line); }
 :is(.shell, .headerShell) .bar:global(.topbar) :global(.topbar-user > button) {

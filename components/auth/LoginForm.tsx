@@ -140,7 +140,7 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
     <div className={styles.content}>
     <Link href={PUBLIC_HOME_HREF} className={styles.backLink}><ArrowLeft size={18} aria-hidden="true" />Quay lại trang chủ</Link>
     <div className={styles.brand}><PublicBrand /></div>
-    <section className={`${styles.authShell} ${mode === 'register' ? styles.registerState : ''}`}
+    <section className={`${styles.authShell} ${mode === 'register' ? styles.registerState : ''} ${sliding ? styles.slidingState : ''}`}
       data-auth-layout={mode === 'register' ? 'register' : 'login'}
       aria-label="Đăng nhập và đăng ký">
       <div className={styles.formPane}>

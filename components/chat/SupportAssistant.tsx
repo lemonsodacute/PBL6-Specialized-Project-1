@@ -1,5 +1,6 @@
 'use client';
 import { aiErrorMessage } from '@/lib/ai-provider';
+import { Check, Copy, Maximize2, Minimize2, Square } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -9,9 +10,25 @@ import { chatDay, chatTime, supportChat, type SupportConversation as Conversatio
 import { Button } from '@/components/ui/Button';
 import { ActionMenu } from '@/components/ui/ActionMenu';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { ChatMarkdown } from './ChatMarkdown';
 import { useSupportChat } from './SupportChatProvider';
 import { SupportConversation } from './SupportConversation';
 import styles from './SupportChat.module.css';
+
+function CopyMessageButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {});
+  };
+  return (
+    <button type="button" className={styles.copyMsgBtn} onClick={copy} aria-label="Sao chép câu trả lời">
+      {copied ? <><Check size={12} aria-hidden="true" /> Đã chép</> : <><Copy size={12} aria-hidden="true" /> Sao chép</>}
+    </button>
+  );
+}
 
 export function SupportAssistant({ headerAction, initialConversationId, onInitialConversationHandled }: {
   headerAction: ReactNode; initialConversationId?: string | null; onInitialConversationHandled?: () => void;
@@ -20,11 +37,15 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
   const [session, setSession] = useState<AssistantSession | null>(null), [conversation, setConversation] = useState<Conversation | null>(null);
   const [draft, setDraft] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [blocked, setBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [pendingUserText, setPendingUserText] = useState('');
+  const [streamingText, setStreamingText] = useState('');
   const [confirmation, setConfirmation] = useState<'close' | 'new' | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false), [history, setHistory] = useState<SupportHistoryItem[]>([]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const startKey = useRef<string | null>(null);
+  const streamAbort = useRef<AbortController | null>(null);
   const lock = useRef(false), mounted = useRef(false), epoch = useRef(0);
   const retry = useRef<SupportCommand | null>(null), scroller = useRef<HTMLDivElement>(null);
   const report = (cause: unknown) => {
@@ -54,7 +75,7 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
     } catch (cause) { if (mounted.current && request === epoch.current) report(cause); }
     finally { if (request === epoch.current) { lock.current = false; if (mounted.current) setLoading(false); } }
   };
-  useEffect(() => { mounted.current = true; lock.current = false; void start(); return () => { mounted.current = false; epoch.current++; }; }, []);
+  useEffect(() => { mounted.current = true; lock.current = false; void start(); return () => { mounted.current = false; epoch.current++; streamAbort.current?.abort(); }; }, []);
   useEffect(() => {
     if (!session || lock.current) return;
     let active = true; const request = epoch.current;
@@ -71,24 +92,53 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
       .catch(() => { if (active) setError('Không tải được cuộc trò chuyện với quản trị viên.'); });
     return () => { active = false; };
   }, [session?.conversation_id, session?.status, revision]);
-  useEffect(() => { if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; }, [session?.messages.length, busy]);
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; }, [session?.messages.length, busy, streamingText]);
+  const stopStreaming = () => {
+    streamAbort.current?.abort();
+  };
   const act = async (action: SupportCommand['action'], value?: string) => {
     if (!session || lock.current) return;
-    const candidate = { action, ...(action === 'message' ? { text: (value ?? draft).trim() } : value ? { value } : {}), route: pathname };
+    const messageText = action === 'message' ? (value ?? draft).trim() : '';
+    const candidate = { action, ...(action === 'message' ? { text: messageText } : value ? { value } : {}), route: pathname };
     const old = retry.current;
     const command: SupportCommand = old && JSON.stringify({ ...old, client_id: undefined }) === JSON.stringify(candidate)
       ? old : { ...candidate, client_id: crypto.randomUUID() };
     retry.current = command; lock.current = true; setBusy(true); setError(''); ++epoch.current;
+    if (action === 'message') {
+      setDraft('');
+      setPendingUserText(messageText);
+      setStreamingText('');
+    }
+    const controller = new AbortController();
+    streamAbort.current = controller;
     try {
-      const result = await supportAssistant.act(session.id, command);
+      const result = action === 'message'
+        ? await supportAssistant.actStream(session.id, command, {
+            signal: controller.signal,
+            onDelta: chunk => { if (mounted.current) setStreamingText(current => current + chunk); },
+          })
+        : await supportAssistant.act(session.id, command);
       if (!mounted.current) return;
       setSession(result.data); setBlocked(false); retry.current = null;
       setActiveId(['AI_ACTIVE', 'ESCALATED', 'ADMIN_ACTIVE'].includes(result.data.status) ? result.data.id : null);
       if (action === 'close') { setConfirmation(null); setDraft(''); refresh(); }
-      if (action === 'message') setDraft('');
       if (['escalate', 'reopen'].includes(action)) refresh();
-    } catch (cause) { if (mounted.current) report(cause); }
-    finally { lock.current = false; if (mounted.current) setBusy(false); }
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (cause instanceof ApiError && cause.code === 'STREAM_ABORTED') {
+        retry.current = null;
+        try {
+          const latest = await supportAssistant.get(session.id);
+          if (mounted.current) setSession(latest.data);
+        } catch {}
+      } else {
+        report(cause);
+      }
+    } finally {
+      streamAbort.current = null;
+      lock.current = false;
+      if (mounted.current) { setBusy(false); setPendingUserText(''); setStreamingText(''); }
+    }
   };
   const showHistory = async (more = false) => {
     if (lock.current) return;
@@ -113,7 +163,13 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
   const requestNew = () => { if (activeId) setConfirmation('new'); else void start(true); };
   const terminal = session && ['CLOSED', 'RESOLVED_BY_AI'].includes(session.status);
   const humanActive = session && ['ESCALATED', 'ADMIN_ACTIVE'].includes(session.status);
-  const controls = <div className={styles.headerControls}><ActionMenu label="Tùy chọn cuộc trò chuyện" className={styles.chatMenu} disabled={busy || loading || blocked}
+  const expandButton = (
+    <button type="button" className={styles.expandBtn} onClick={() => setExpanded(value => !value)}
+      aria-label={expanded ? 'Thu gọn khung chat' : 'Mở rộng khung chat'} title={expanded ? 'Thu gọn' : 'Mở rộng'}>
+      {expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+    </button>
+  );
+  const controls = <div className={styles.headerControls}>{expandButton}<ActionMenu label="Tùy chọn cuộc trò chuyện" className={styles.chatMenu} disabled={busy || loading || blocked}
     items={[
       ...(!humanActive ? [{ label: 'Cuộc trò chuyện mới', onSelect: requestNew }] : []),
       ...(!terminal && session ? [{ label: 'Kết thúc cuộc trò chuyện', onSelect: () => setConfirmation('close'), tone: 'danger' as const }] : []),
@@ -124,8 +180,8 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
     description={confirmation === 'close' ? 'Bạn sẽ không thể gửi thêm tin nhắn trong cuộc trò chuyện này. Lịch sử vẫn được lưu.' : 'Nội dung hiện tại vẫn được lưu trong lịch sử.'}
     confirmLabel={confirmation === 'close' ? 'Kết thúc' : 'Bắt đầu mới'} busy={busy || loading} error={error || undefined}
     onCancel={() => { setConfirmation(null); setError(''); startKey.current = null; }} onConfirm={() => { if (confirmation === 'close') void act('close'); else void start(true); }} />;
-  const header = <header className={styles.header}><div className={styles.identity}><strong>ProctoOwl Support</strong><small>Trợ lý hỗ trợ</small></div>{controls}</header>;
-  if (historyOpen) return <section className={styles.conversation} aria-label="Lịch sử trò chuyện">{header}
+  const header = <header className={styles.header}><div className={styles.identity}><strong>ProctoOwl Support</strong><small>Trợ lý Gemini AI · Hỏi đáp mọi chủ đề &amp; hỗ trợ hệ thống</small></div>{controls}</header>;
+  if (historyOpen) return <section className={styles.conversation} data-expanded={expanded || undefined} aria-label="Lịch sử trò chuyện">{header}
     <div className={styles.historyHeading}><h2>Lịch sử trò chuyện</h2><Button size="sm" variant="ghost" disabled={busy} onClick={() => setHistoryOpen(false)}>Quay lại</Button></div>
     <div className={styles.messages} aria-busy={busy}>
       {busy && <p role="status">Đang tải lịch sử…</p>}{error && <p role="alert">{error}</p>}
@@ -145,7 +201,7 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
       <Button size="sm" disabled={busy || loading} onClick={requestNew}>Bắt đầu cuộc trò chuyện mới</Button>
       {error && <p role="alert">{error}</p>}</div> : undefined} />{confirmDialog}</>;
   const active = session?.status === 'AI_ACTIVE';
-  return <section className={styles.conversation} aria-label="ProctoOwl Support">
+  return <section className={styles.conversation} data-expanded={expanded || undefined} aria-label="ProctoOwl Support">
     {header}
     {active && !session.provider_configured && !blocked && <div className={styles.caseContext} role="status">
       <strong>{session.provider_error?.code && session.provider_error.code !== 'AI_NOT_CONFIGURED' ? aiErrorMessage(session.provider_error.code) : 'Trợ lý AI hiện chưa được cấu hình'}</strong><p>Bạn vẫn có thể tra cứu kết quả được cấp quyền, xem hướng dẫn theo chủ đề hoặc liên hệ quản trị viên.</p>
@@ -157,7 +213,12 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
         <div className={styles.message}><small>Trợ lý AI</small><div className={styles.bubble}>{session.greeting}</div></div>
         {session.messages.map(message => <Fragment key={message.id}>
           {message.user_text && <div className={`${styles.message} ${styles.mine}`}><small>Bạn</small><div className={styles.bubble}>{message.user_text}</div></div>}
-          <div className={styles.message}><small>{['close', 'resolved'].includes(message.action ?? '') ? 'Hệ thống' : 'Trợ lý AI'}{message.sources.some(source => source.kind === 'system_data') ? ' · Dữ liệu hệ thống' : message.sources.length ? ' · Tài liệu hỗ trợ' : ''}</small><div className={styles.bubble}>{message.assistant_text}</div>
+          <div className={styles.message}>
+            <div className={styles.messageMeta}>
+              <small>{['close', 'resolved'].includes(message.action ?? '') ? 'Hệ thống' : 'Trợ lý AI'}{message.sources.some(source => source.kind === 'system_data') ? ' · Dữ liệu hệ thống' : message.sources.length ? ' · Tài liệu hỗ trợ' : message.used_provider ? ' · Gemini AI' : ''}</small>
+              {message.assistant_text && !['close', 'resolved'].includes(message.action ?? '') && <CopyMessageButton text={message.assistant_text} />}
+            </div>
+            <div className={styles.bubble}><ChatMarkdown text={message.assistant_text} /></div>
             {message.sources.some(source => source.route) && <div className={styles.sources} aria-label={message.sources.some(source => source.kind === 'system_data') ? 'Chi tiết dữ liệu' : 'Tài liệu hướng dẫn'}>{message.sources.filter(source => source.route).map(source => <Link key={source.id} href={source.route}>{source.title} ↗</Link>)}</div>}
             {message.sources.some(source => source.links?.length) && <div className={styles.sources} aria-label="Chi tiết lượt làm bài">{message.sources.flatMap(source => source.links ?? []).map(link => <Link key={link.route} href={link.route}>{link.label} ↗</Link>)}</div>}
             {active && !blocked && message.id === session.messages.at(-1)?.id && message.sources.some(source => source.choices?.length) && <div className={styles.quickActions} aria-label="Chọn sinh viên, lớp hoặc kỳ thi">
@@ -165,7 +226,19 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
             </div>}
           </div>
         </Fragment>)}
-        {!blocked && active && <div className={styles.supportActions}>
+        {pendingUserText && <div className={`${styles.message} ${styles.mine}`}><small>Bạn</small><div className={styles.bubble}>{pendingUserText}</div></div>}
+        {streamingText && <div className={styles.message}><small>Trợ lý AI · Gemini AI</small><div className={styles.bubble}><ChatMarkdown text={streamingText} streaming /></div></div>}
+        {!blocked && active && !busy && !!session.suggestions?.length && (
+          <div className={styles.suggestionGroup} aria-label="Gợi ý câu hỏi tiếp theo">
+            <small className={styles.suggestionLabel}>Gợi ý hỏi tiếp</small>
+            <div className={styles.suggestionChips}>
+              {session.suggestions.map(suggestion => (
+                <button type="button" key={suggestion} className={styles.suggestionChip} disabled={busy} onClick={() => void act('message', suggestion)}>{suggestion}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {!blocked && active && !busy && <div className={styles.supportActions}>
           {session.phase === 'CATEGORY' && <div className={styles.quickActions} aria-label="Chọn nhóm vấn đề">{session.categories.map(category => <button type="button" key={category.id} disabled={busy} onClick={() => void act('category', category.id)}>{category.label}</button>)}</div>}
           {session.phase === 'DETAIL' && <div className={styles.quickActions} aria-label="Chọn vấn đề chi tiết">{session.topics.map(topic => <button type="button" key={topic.id} disabled={busy} onClick={() => void act('topic', topic.id)}>{topic.label}</button>)}</div>}
           {session.phase === 'FEEDBACK' && <><p>Vấn đề của bạn đã được giải quyết chưa?</p><Button size="sm" disabled={busy} onClick={() => void act('resolved')}>Đã giải quyết</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => void act('unresolved')}>Vẫn gặp lỗi</Button></>}
@@ -174,16 +247,17 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
           {session.provider_configured && ['ESCALATE', 'UNAVAILABLE'].includes(session.phase) && <Button size="sm" disabled={busy} onClick={() => void act('escalate')}>Liên hệ System Admin</Button>}
         </div>}
       </>}
-      {busy && <p role="status">Đang xử lý yêu cầu...</p>}
+      {busy && !streamingText && <div className={styles.typingStatus} role="status"><span className={styles.typingDots} aria-hidden="true"><i /><i /><i /></span><span>Gemini đang suy nghĩ...</span></div>}
       {error && <div className={styles.error} role="alert">{error}{!blocked && <button type="button" disabled={busy || loading} onClick={() => { if (retry.current) void act(retry.current.action, retry.current.text ?? retry.current.value); else void start(); }}>Thử lại</button>}</div>}
     </div>
     {terminal && <div className={styles.supportActions}><p>{session.status === 'RESOLVED_BY_AI' ? 'Vấn đề đã được đánh dấu là đã giải quyết.' : 'Cuộc trò chuyện này đã kết thúc.'}</p>
       <Button size="sm" disabled={busy || loading} onClick={requestNew}>{session.status === 'RESOLVED_BY_AI' ? 'Bắt đầu câu hỏi mới' : 'Bắt đầu cuộc trò chuyện mới'}</Button></div>}
     {active && !blocked && <form className={styles.composer} onSubmit={e => { e.preventDefault(); if (draft.trim()) void act('message'); }}>
-      <div className={styles.composeRow}><textarea aria-label="Nhập vấn đề của bạn" placeholder="Nhập vấn đề của bạn..." rows={2} maxLength={2000}
+      <div className={styles.composeRow}><textarea aria-label="Nhập vấn đề của bạn" placeholder="Hỏi bất cứ điều gì — học tập, code, giải bài hoặc hỗ trợ ProctoOwl..." rows={2} maxLength={2000}
         disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (draft.trim()) void act('message'); } }} />
-        <Button type="submit" loading={busy} disabled={!draft.trim()}>Gửi</Button></div>
-      <small className={styles.hint}>Không gửi mật khẩu hoặc thông tin bí mật. Trợ lý hướng dẫn sử dụng và tra cứu dữ liệu bạn được phép xem.</small>
+        {busy && streamingText ? <Button type="button" variant="outline" onClick={stopStreaming} aria-label="Dừng tạo phản hồi"><Square size={14} aria-hidden="true" /> Dừng</Button>
+          : <Button type="submit" loading={busy} disabled={!draft.trim()}>Gửi</Button>}</div>
+      <small className={styles.hint}>Không gửi mật khẩu hoặc thông tin bí mật. Hỏi đáp đa lĩnh vực, tra cứu điểm và hỗ trợ hệ thống.</small>
     </form>}
     {confirmDialog}
   </section>;

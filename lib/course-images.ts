@@ -1,4 +1,4 @@
-/** Local course photos, selected by subject rather than an arbitrary class ID. */
+/** Local course illustrations selected by subject. */
 export function courseImage(name: string) {
   const subject = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
   const topic = /\bai\b|proctor|tri tue|artificial intelligence|machine learning|deep learning|hoc may/.test(subject) ? 'ai'
@@ -9,5 +9,5 @@ export function courseImage(name: string) {
     : /\bweb\b|html|css|front.?end/.test(subject) ? 'web'
     : /lap trinh|programming|python|java|javascript|typescript|\bapi\b|\brest\b|c\+\+|c#|giai thuat|algorithm|cau truc du lieu/.test(subject) ? 'code'
     : 'general';
-  return `/images/courses/${topic}.webp`;
+  return `/images/courses/illustrated/${topic}.webp`;
 }

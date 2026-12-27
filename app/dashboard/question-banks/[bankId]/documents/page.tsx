@@ -16,7 +16,13 @@ import { difficultyLabels, typeLabels, questionTypeLabel, unwrap, type Bank, typ
 import { confirmedDocumentDuplicates, documentError, documentImportReview, documentUploadError, draftProblems, draftSelectionQuestion, normalizeDraftContent, updateDocumentDraft,
   type ConfirmedDocumentDuplicate, type DocumentCapabilities, type DocumentConfiguration, type DocumentDraft, type DocumentSession } from '@/lib/question-documents';
 
-const initialConfig: DocumentConfiguration = { mode: 'import', count: 20, question_type: 'mcq_single', difficulty: 'medium', topic: null };
+const initialConfig: DocumentConfiguration = { mode: 'import', count: 20, question_type: 'mcq_single', difficulty: 'medium', topic: null, custom_instructions: null };
+const guidancePresets = [
+  'Ưu tiên câu hỏi tình huống vận dụng thực tế',
+  'Tránh hỏi thuộc lòng định nghĩa đơn thuần',
+  'Tập trung so sánh, phân biệt khái niệm và bảng biểu',
+  'Tạo phương án nhiễu sát kiến thức chuyên môn',
+];
 const emptyDrafts: DocumentDraft[] = [];
 const normalize = normalizeDraftContent;
 const steps = ['Tài liệu', 'Cấu hình', 'Duyệt câu hỏi', 'Xác nhận'];
@@ -42,6 +48,9 @@ export default function DocumentQuestionsPage() {
   const [confirmedDuplicates, setConfirmedDuplicates] = useState<ConfirmedDocumentDuplicate[]>([]);
   const [comparisonIds, setComparisonIds] = useState<[string, string] | null>(null);
   const [editing, setEditing] = useState<DocumentDraft | null>(null);
+  const [improvingDraft, setImprovingDraft] = useState<DocumentDraft | null>(null);
+  const [improveInstruction, setImproveInstruction] = useState('');
+  const [improveDifficulty, setImproveDifficulty] = useState<DocumentConfiguration['difficulty']>('medium');
   const [quality, setQuality] = useState<Record<string, QualityFeedback>>({});
   const [savingReviews, setSavingReviews] = useState<Set<string>>(new Set());
   const [sourceImage, setSourceImage] = useState<string | null>(null);
@@ -87,6 +96,7 @@ export default function DocumentQuestionsPage() {
   const importDisabled = importBlockers.length > 0;
   const generated = document?.config?.mode === 'generate';
   const passedChecks = drafts.filter(draft => draft.quality_check?.status === 'pass').length;
+  const flaggedDrafts = drafts.filter(draft => draft.quality_check?.status === 'review' && quality[draft.id]?.decision !== 'rejected');
 
   useEffect(() => {
     if (previousStep.current === step) return;
@@ -221,10 +231,21 @@ export default function DocumentQuestionsPage() {
     }
     working.current = true; setBusy(true); setError(''); setProgress('Đang chuẩn bị bản nháp…');
     try {
-      const requestConfig = { ...requested, topic: requested.topic?.trim() || null };
+      const cleanedGuidance = requested.custom_instructions?.trim() || null;
+      const requestConfig: DocumentConfiguration = {
+        mode: requested.mode, count: requested.count, question_type: requested.question_type,
+        difficulty: requested.difficulty, topic: requested.topic?.trim() || null,
+        ...(cleanedGuidance ? { custom_instructions: cleanedGuidance } : {}),
+      };
       setConfig(requestConfig);
+      const sameConfig = (left?: DocumentConfiguration | null, right?: DocumentConfiguration | null) =>
+        !!left && !!right
+        && left.mode === right.mode && left.count === right.count
+        && left.question_type === right.question_type && left.difficulty === right.difficulty
+        && (left.topic?.trim() || null) === (right.topic?.trim() || null)
+        && (left.custom_instructions?.trim() || null) === (right.custom_instructions?.trim() || null);
       const resume = requestConfig.mode === 'generate' && document.batches.some(batch => !batch.complete)
-        && (retryOnly || JSON.stringify(document.config) === JSON.stringify(requestConfig));
+        && (retryOnly || sameConfig(document.config, requestConfig));
       const reviewedIds = new Set([...document.questions.map(question => question.id), ...removedDraftIds.current]);
       if (!resume) removedDraftIds.current.clear();
       let session = resume ? document : await api.questionBanks.prepareDocumentDrafts(bankId, document.id, requestConfig);
@@ -284,6 +305,65 @@ export default function DocumentQuestionsPage() {
       if (alive.current) setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === draft.id ? next : question) } : current);
     } catch (cause) { if (alive.current) setError(documentError(cause, 'Chưa tạo lại được câu hỏi. Bản nháp hiện tại được giữ nguyên.')); }
     finally { working.current = false; if (alive.current) setBusy(false); }
+  }
+  function openImproveModal(draft: DocumentDraft) {
+    if (draftEditDisabled(draft.id)) return;
+    setError('');
+    setImprovingDraft(draft);
+    setImproveInstruction('');
+    setImproveDifficulty(draft.difficulty ?? config.difficulty ?? 'medium');
+  }
+  async function runImproveSingle() {
+    if (!document || !improvingDraft || working.current || expired) return;
+    const target = improvingDraft;
+    working.current = true; setBusy(true); setError(''); setProgress('Đang dùng Gemini AI cải thiện câu hỏi…');
+    try {
+      const next = await api.questionBanks.regenerateDocumentDraft(bankId, document.id, target.id, {
+        mode: 'improve', current_draft: target,
+        instruction: improveInstruction.trim() || null,
+        difficulty: improveDifficulty,
+      });
+      setQuality(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+      if (alive.current) {
+        setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === target.id ? next : question) } : current);
+        if (next.quality_check?.status === 'pass' && !next.duplicate && !draftProblems(next).length) {
+          setSelected(current => current.includes(next.id) ? current : [...current, next.id]);
+        }
+        setImprovingDraft(null);
+      }
+    } catch (cause) { if (alive.current) setError(documentError(cause, 'Chưa cải thiện được câu hỏi. Bản nháp hiện tại được giữ nguyên.')); }
+    finally { working.current = false; if (alive.current) { setBusy(false); setProgress(''); } }
+  }
+  async function improveAllFlagged() {
+    if (!document || working.current || expired || !flaggedDrafts.length) return;
+    const targets = [...flaggedDrafts];
+    working.current = true; setBusy(true); setError('');
+    let improved = 0;
+    let lastFailure = '';
+    try {
+      for (const [index, target] of targets.entries()) {
+        if (!alive.current) return;
+        setProgress(`Đang dùng Gemini AI cải thiện câu cần xem lại (${index + 1}/${targets.length})…`);
+        try {
+          const next = await api.questionBanks.regenerateDocumentDraft(bankId, document.id, target.id, {
+            mode: 'improve', current_draft: target,
+            difficulty: target.difficulty ?? config.difficulty ?? 'medium',
+          });
+          improved++;
+          setQuality(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+          if (alive.current) {
+            setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === target.id ? next : question) } : current);
+            if (next.quality_check?.status === 'pass' && !next.duplicate && !draftProblems(next).length) {
+              setSelected(current => current.includes(next.id) ? current : [...current, next.id]);
+            }
+          }
+        } catch (cause) {
+          lastFailure = documentError(cause, 'Một số câu chưa cải thiện được. Các câu còn lại được giữ nguyên.');
+          if (cause instanceof ApiError && ['AI_RATE_LIMITED', 'AI_AUTH_FAILED', 'AI_NOT_CONFIGURED', 'AI_MODEL_UNSUPPORTED'].includes(cause.code ?? '')) break;
+        }
+      }
+      if (alive.current && lastFailure) setError(improved ? `Đã cải thiện ${improved}/${targets.length} câu. ${lastFailure}` : lastFailure);
+    } finally { working.current = false; if (alive.current) { setBusy(false); setProgress(''); } }
   }
   async function importQuestions() {
     if (!document || working.current || importDisabled) return;
@@ -377,6 +457,26 @@ export default function DocumentQuestionsPage() {
               <label>Độ khó<Select value={config.difficulty} disabled={busy || expired} onChange={event => setConfig(current => ({ ...current, difficulty: event.target.value as DocumentConfiguration['difficulty'] }))}>{Object.entries(difficultyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></label>
             </div>}
             <label>Chủ đề / chương<Input maxLength={255} value={config.topic ?? ''} disabled={busy || expired} placeholder="Không bắt buộc" onChange={event => setConfig(current => ({ ...current, topic: event.target.value || null }))} /></label>
+            {config.mode === 'generate' && (
+              <div className="document-guidance-field">
+                <label>Yêu cầu bổ sung cho AI (tùy chọn)
+                  <Textarea rows={2} maxLength={500} value={config.custom_instructions ?? ''} disabled={busy || expired}
+                    placeholder="Ví dụ: Tập trung vào chương 2, ưu tiên tình huống vận dụng thực tế, tránh câu hỏi thuộc lòng..."
+                    onChange={event => setConfig(current => ({ ...current, custom_instructions: event.target.value || null }))} />
+                </label>
+                <div className="document-guidance-presets" aria-label="Gợi ý yêu cầu cho AI">
+                  {guidancePresets.map(preset => (
+                    <button key={preset} type="button" className="document-preset-chip" disabled={busy || expired}
+                      onClick={() => setConfig(current => {
+                        const existingText = current.custom_instructions?.trim() ?? '';
+                        if (existingText.includes(preset)) return current;
+                        const next = existingText ? `${existingText}. ${preset}` : preset;
+                        return { ...current, custom_instructions: next.slice(0, 500) };
+                      })}>+ {preset}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             {!!document.questions.length && !complete && <p className="document-inline-note">Đã tạo {document.questions.length}/{config.count} câu. Bạn có thể tiếp tục các lượt còn lại.</p>}
           </div>
           <div className="document-stage-actions"><Button variant="outline" disabled={busy} onClick={() => { setError(''); setStep(1); }}><ArrowLeft aria-hidden="true" />Quay lại tài liệu</Button>
@@ -404,6 +504,7 @@ export default function DocumentQuestionsPage() {
           <div className="document-review-toolbar">
             <div><h2 ref={stageHeading} tabIndex={-1}>Duyệt {drafts.length} câu hỏi đề xuất</h2><p className="field-helper">Các câu đang ở dạng bản nháp.</p></div>
             <div className="document-controls">
+              {generated && flaggedDrafts.length > 0 && <Button variant="outline" disabled={busy || expired || savingReviews.size > 0} onClick={() => void improveAllFlagged()}><Sparkles aria-hidden="true" />Cải thiện {flaggedDrafts.length} câu cần xem lại</Button>}
               {generated && <Button variant="outline" disabled={busy || expired || !drafts.length || savingReviews.size > 0} onClick={() => void checkQuality()}><ListChecks aria-hidden="true" />Kiểm tra chất lượng</Button>}
               <Button variant="outline" disabled={busy || expired} onClick={chooseAll}>Chọn tất cả</Button>
               <Button variant="ghost" disabled={busy} onClick={() => setSelected([])}>Bỏ chọn tất cả</Button>
@@ -436,7 +537,8 @@ export default function DocumentQuestionsPage() {
                 {!expired && !!draft.images?.length && <div className="document-controls">{draft.images.map((image, imageIndex) => <Button key={image.id} variant="outline" onClick={() => setSourceImage(image.temp_url)}>Xem hình nguồn {imageIndex + 1}</Button>)}</div>}
                 {draft.warning_codes?.includes('IMAGE_REQUIRES_VISION') && <p className="document-warning"><TriangleAlert className="inline-icon" aria-hidden="true" /> Hình ảnh chưa được AI phân tích. Hãy kiểm tra hình và đáp án trước khi nhập.</p>}
                 <DocumentDraftAnswers draft={draft} />
-                {generated && <GeneratedQuestionQuality check={draft.quality_check} selectedDifficulty={draft.difficulty} />}
+                {generated && <GeneratedQuestionQuality check={draft.quality_check} selectedDifficulty={draft.difficulty}
+                  onImprove={() => openImproveModal(draft)} improveDisabled={draftEditDisabled(draft.id)} />}
                 {problems.map(problem => <p className="document-warning" key={problem}><TriangleAlert className="inline-icon" aria-hidden="true" /> {problem}</p>)}
                 {!!duplicates?.length && <ul className="document-duplicate-list">
                   {duplicates.map(({ otherDraftId, kind }) => {
@@ -452,7 +554,7 @@ export default function DocumentQuestionsPage() {
                   <summary className="document-disclosure-toggle">
                     <FileText aria-hidden="true" />
                     <span><strong>{draft.explanation ? 'Giải thích và đoạn nguồn' : 'Đoạn nguồn'}</strong>
-                      <small>{draft.source_page ? `Trang ${draft.source_page}` : 'Trang chưa xác định'} · {draft.source_section || 'Tài liệu đã tải'}{draft.images?.length ? ` · ${draft.images.length} hình đi kèm` : ''}</small>
+                      <small>{[...new Set([draft.source_page ? `Trang ${draft.source_page}` : '', draft.source_section].filter(Boolean))].join(' · ') || 'Tài liệu đã tải'}{draft.images?.length ? ` · ${draft.images.length} hình đi kèm` : ''}</small>
                     </span>
                     <ChevronDown className="document-disclosure-chevron" aria-hidden="true" />
                   </summary>
@@ -531,6 +633,25 @@ export default function DocumentQuestionsPage() {
         setComparisonIds(null);
         requestAnimationFrame(() => window.document.getElementById(`document-draft-selection-${keepId}`)?.focus());
       }} />}
+    <Modal open={!!improvingDraft} title="Cải thiện câu hỏi bằng Gemini AI" onClose={() => { if (!busy) setImprovingDraft(null); }}>
+      {improvingDraft && <div className="document-improve-form">
+        <p className="field-helper">AI sẽ dựa vào bản bạn vừa sửa và tài liệu gốc. Kết quả sẽ thay thế câu hỏi hiện tại. Hãy kiểm tra lại trước khi thêm vào ngân hàng.</p>
+        <label>Độ khó mục tiêu
+          <Select value={improveDifficulty} disabled={busy} onChange={event => setImproveDifficulty(event.target.value as DocumentConfiguration['difficulty'])}>
+            {Object.entries(difficultyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </Select>
+        </label>
+        <label>Hướng dẫn thêm cho AI (tùy chọn)
+          <Textarea rows={3} maxLength={400} value={improveInstruction} disabled={busy}
+            placeholder="Ví dụ: Chuyển thành tình huống thực tế, làm rõ đáp án đúng, nâng cấp phương án nhiễu..."
+            onChange={event => setImproveInstruction(event.target.value)} />
+        </label>
+        <div className="document-stage-actions">
+          <Button variant="outline" disabled={busy} onClick={() => setImprovingDraft(null)}>Hủy</Button>
+          <Button disabled={busy} onClick={() => void runImproveSingle()}><Sparkles aria-hidden="true" />{busy ? 'Đang cải thiện…' : 'Cải thiện ngay'}</Button>
+        </div>
+      </div>}
+    </Modal>
     <Modal open={!!sourceImage} title="Hình nguồn" size="extra-large" onClose={() => setSourceImage(null)}>{sourceImage && <ProtectedDocumentImage path={sourceImage} alt="Hình ảnh nguồn tài liệu" />}</Modal>
     {editing && <QuestionEditor key={editing.id} documentImages={document?.images} question={draftSelectionQuestion(editing, bankId)} onClose={() => setEditing(null)} onSaveDraft={edited => {
       const next = updateDocumentDraft(editing, edited, document?.images);

@@ -127,6 +127,19 @@ def eye_from_blendshapes(scores):
     return horizontal, vertical, blink
 
 
+def face_rectangle(landmarks):
+    # Clip the preview to the camera image, never the measurements used for pose.
+    if len(landmarks) < 468:
+        return None, False
+    xy = np.array([(p.x, p.y) for p in landmarks[:468]])
+    if not np.isfinite(xy).all():
+        return None, False
+    low, high = xy.min(axis=0), xy.max(axis=0)
+    partial = bool(np.any(low < 0) or np.any(high > 1))
+    x1, y1, x2, y2 = np.clip([*low, *high], 0., 1.)
+    return ((x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None), partial
+
+
 def valid_landmarks(landmarks, width, height):
     if len(landmarks) < 478:
         return False
@@ -165,13 +178,17 @@ class GazeAndHeadTracker:
         result = self.mesh.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
         if not result.face_landmarks:
             return Gaze(status='OK', face_detected=False, raw_status='KHONG_THAY_MAT')
-        def invalid(reason):
-            return Gaze(status='OK', face_detected=True, tracking_valid=False,
-                        quality_reason=reason, raw_status='TRACKING_UNRELIABLE')
         if len(result.face_landmarks) != 1:
-            return invalid('multiple_faces')
+            return Gaze(status='OK', face_detected=True, tracking_valid=False,
+                        quality_reason='multiple_faces', raw_status='TRACKING_UNRELIABLE')
+        bbox, partial = face_rectangle(result.face_landmarks[0])
+
+        def invalid(reason):
+            return Gaze(status='OK', face_detected=True, face_bbox=bbox, tracking_valid=False,
+                        quality_reason=reason, raw_status='TRACKING_UNRELIABLE')
+
         if not valid_landmarks(result.face_landmarks[0], w, h):
-            return invalid('landmarks')
+            return invalid('out_of_frame' if partial else 'landmarks')
         if not result.facial_transformation_matrixes:
             return invalid('pose')
         try:
@@ -201,14 +218,15 @@ class GazeAndHeadTracker:
             # Blendshapes only guard blink/occlusion; directions use iris geometry.
             _, _, blink = eye_from_blendshapes(scores)
             if blink:
-                return Gaze(status='OK', face_detected=True, tracking_valid=False,
-                            quality_reason='eyes', blink=True, raw_status='GAZE_INVALID')
+                return Gaze(status='OK', face_detected=True, face_bbox=bbox, tracking_valid=False,
+                            quality_reason='eyes', blink=True, raw_status='GAZE_INVALID',
+                            measurement_source='iris_pnp', reference_pose=reference_pose)
             irises = normalized_irises(result.face_landmarks[0], w, h)
             eye_h = (irises['iris_left_x'] + irises['iris_right_x']) / 2
             eye_v = (irises['iris_left_y'] + irises['iris_right_y']) / 2
         except ValueError:
             return invalid('eyes')
-        return Gaze(status='OK', face_detected=True, yaw=yaw, pitch=pitch, roll=roll,
+        return Gaze(status='OK', face_detected=True, face_bbox=bbox, yaw=yaw, pitch=pitch, roll=roll,
                     gaze_ratio=ratio, eye_h=eye_h, eye_v=eye_v, blink=blink,
                     measurement_source='iris_pnp', reference_pose=reference_pose,
                     **irises, raw_status='UNCALIBRATED')

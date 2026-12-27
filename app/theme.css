@@ -42,3 +42,8 @@ html[data-theme='dark'] :is(.bg-white, .bg-slate-50, .bg-gray-50) { background: 
 html[data-theme='dark'] :is(.text-slate-500, .text-slate-600, .text-slate-700, .text-gray-500) { color: var(--text-secondary); }
 
 html[data-theme='dark'] :is(.text-red-500, .text-red-600) { color:var(--error); }
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}

@@ -1,0 +1,8 @@
+logs/
+*.lock
+*.request
+*.exe
+*.txt
+chrome-local/
+web-screened/
+web-release-*/

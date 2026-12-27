@@ -38,6 +38,16 @@ The browser reuses the exam video. Its sampler is single-flight. The backend req
 
 The main backend defaults to monitoring off. Set `PROCTOR_MODEL_ENABLED=true` in an appropriate deployment and leave `PROCTOR_MODELS` unset to use the local profiles. Existing explicit custom profiles retain precedence. Neither camera capture nor the inference key belongs in a frontend environment variable.
 
+### Student camera and neutral pose
+
+Camera-required exams need a working local gaze provider. The API requires a fresh calibration tied to the student's single-use entry proof on start and resume, even if a client omits or disables the preparation flag. Exams without a camera keep their existing behavior. The page posts fresh JPEG frames to `/api/v1/proctoring/entry/{proof_id}/gaze/frame` and waits for `READY` before starting the attempt. Look straight ahead with both eyes open. The worker needs at least 15 stable samples spanning at least three seconds. If the proof expires, retry final verification. The server keeps only temporary measurements during this step and starts no exam clock or alert history.
+
+The API freezes the baseline when the attempt starts. Reopening the same attempt preserves the first stored baseline. A reload requires fresh verification and neutral samples before continuing. The original deadline keeps running. Missing calibration returns HTTP 409 (GAZE_NOT_READY), and an unavailable provider blocks entry. Restart both the API and the local worker together after updating the protocol. Run one backend process locally. For multiple processes, route calibration and attempt creation to the same process or move the short-lived state to a shared store.
+
+The floating camera requests `preview=true` on regular frame uploads. The face rectangle uses the MediaPipe face mesh in source coordinates, independently of the six YOLO labels. Green means centered, amber indicates a deviation, and red indicates unreliable or incomplete tracking. A missing face clears the rectangle and prompts the student, including when the camera is collapsed. The preview expires after one second and is never written into the baseline. An ordinary blink contributes no sample. A short blink with a valid neutral reference pose can span the existing 600 ms collection gap, but always interrupts direction timing. Warnings and locks use the existing event policy. Head direction is relative to the student's neutral pose and eye direction is relative to the eyes' neutral position. A student can turn their head while their eyes remain centered. The overlay is drawn separately from the video so it cannot appear in the next inference input.
+
+For local debugging, **Xem khung YOLO gốc** also shows detections excluded from the regular preview. The backend provides this option in development, dev and local environments. A missing raw label indicates that the worker returned no detection for that class in that frame.
+
 ### Temporary live-frame diagnostics
 
 Set `PROCTOR_DIAGNOSTICS=true` in the backend environment and restart the backend. Also set `$env:PROCTOR_DIAGNOSTICS='true'` before starting the worker in PowerShell, then reload the Student exam page. The worker reads its process environment, not `backend/.env`. Disable the flag in both processes after verification.
@@ -55,8 +65,8 @@ The trusted Backend assigns severity through `app/proctoring/local_policy.py` an
 
 | Actual Worker observation | Backend event | Review severity (provisional demonstration policy) |
 | --- | --- | --- |
-| `cell phone` | `object_phone` | MEDIUM at 25–59% confidence; HIGH from 60%, observed ≥450 ms |
-| `book` | `object_book` | MEDIUM at 25–59%; HIGH from 60%, observed ≥450 ms |
+| `cell phone` | `object_phone` | MEDIUM from 50%, HIGH from 75%, same region observed ≥750 ms |
+| `book` | `object_book` | MEDIUM from 50%, HIGH from 75%, same region observed ≥750 ms |
 | `smartwatch` | `object_prohibited` | MEDIUM at 25–69%; HIGH from 70%, observed ≥450 ms |
 | `headphone` | `object_headphone` | MEDIUM at 25–79%; HIGH from 80%, observed ≥900 ms; **class has weak validation performance** |
 | two or more detected `person` boxes | `person_in_background` | MEDIUM when second confidence is 25–69%; HIGH from 70%, observed ≥600 ms |
@@ -65,6 +75,10 @@ The trusted Backend assigns severity through `app/proctoring/local_policy.py` an
 | `QUAY_SANG_TRAI`, `QUAY_SANG_PHAI`, `CUI_XUONG_BAN`, `NGUA_LEN_TREN`, `NGHIENG_DAU` | `head_turned` | HIGH after ≥2 seconds continuous head deviation |
 | `BINH_THUONG` | No event | No alert |
 | `laptop` | Not configured | No automatic prohibition without an exam-specific rule |
+
+Phone and book suggestions with ambiguous labels, uncertain position or low confidence go to the invigilator. A clear foreground detection can prompt the student. Only confirmed phone and book events count toward the lock threshold. Students can report a warning during the exam or from their alert history. In the event detail, invigilators can select the actual object and dismiss the warning.
+
+For offline evaluation, run `python -m scripts.export_proctor_feedback` from `backend`. Its JSONL output pairs each current reviewer correction with the predicted class and available evidence IDs. Evidence keeps its existing expiry. Inspect the proposed boxes before using a sample for training.
 
 The max observation gap is 900ms for objects and 600ms for gaze; the default event cooldown is 15 seconds, followed by the database's existing deduplication. A later stronger observation can raise an already aggregated MEDIUM event to HIGH, updating its teacher-visible priority; it never lowers an earlier priority.
 

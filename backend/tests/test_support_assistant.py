@@ -48,6 +48,64 @@ class SupportAssistantTests(TestCase):
         session = self.data(self.act(session, 'unresolved', actor))
         return self.data(self.act(session, 'escalate', actor))
 
+
+    def _stream_turn(self, stream, text='Hãy so sánh TCP và UDP bằng bảng'):
+        from sqlalchemy.orm import sessionmaker
+        from app.core.database import SessionLocal
+        from app.models.entities import AIActivity
+        session = self.start(fresh=True)
+        url = f"/api/v1/support-assistant/sessions/{session['id']}"
+        headers = {**self.headers(self.student), 'Accept': 'text/event-stream, application/json'}
+        factory = sessionmaker(**{**SessionLocal.kw, 'bind': self.db.bind})
+        request = {'client_id': str(uuid4()), 'action': 'message', 'text': text}
+        with patch('app.api.v1.support_assistant.SessionLocal', factory), \
+                patch('app.api.v1.support_assistant.get_support_provider') as provider:
+            provider.return_value.stream_chat.return_value = stream
+            response = self.client.post(url + '/turns', headers=headers, json=request)
+            self.assertIn('text/event-stream', response.headers['content-type'])
+            frames = [(event[7:], json.loads(data[6:])) for event, data in
+                      (frame.splitlines() for frame in response.text.split('\n\n') if frame)]
+            self.assertEqual(frames[-1][0], 'done')
+            saved = frames[-1][1]['data']
+            self.db.expire_all()
+            self.assertEqual(saved['messages'], self.data(self.client.get(url, headers=headers))['messages'])
+            retry = self.data(self.client.post(url + '/turns', headers=headers, json=request))
+            self.assertEqual(retry['messages'], saved['messages'])
+            provider.return_value.stream_chat.assert_called_once()
+        self.assertEqual(len(saved['messages']), 1)
+        self.assertEqual(saved['messages'][0]['user_text'], text)
+        return saved, self.db.scalar(select(AIActivity)).metrics
+
+    def test_stream_done_includes_persisted_turn_without_autoflush(self):
+        saved, metrics = self._stream_turn(iter(['TCP ', 'và UDP']))
+        self.assertEqual(saved['messages'][0]['assistant_text'], 'TCP và UDP')
+        self.assertEqual(saved['phase'], 'CHAT')
+        self.assertTrue(metrics['success'])
+
+    def test_interrupted_stream_is_incomplete_and_retryable(self):
+        def interrupted():
+            yield 'TCP'
+            raise SupportProviderUnavailable('AI_TIMEOUT')
+        saved, metrics = self._stream_turn(interrupted())
+        self.assertEqual(saved['phase'], 'UNAVAILABLE')
+        self.assertEqual(saved['ai_error']['code'], 'AI_TIMEOUT')
+        self.assertIn('TCP', saved['messages'][0]['assistant_text'])
+        self.assertIn('gián đoạn', saved['messages'][0]['assistant_text'])
+        self.assertFalse(metrics['success'])
+        self.assertGreaterEqual(metrics['provider_failure_count'], 1)
+        self.assertEqual(metrics['error_code'], 'AI_TIMEOUT')
+        with patch('app.api.v1.support_assistant.get_support_provider') as provider:
+            provider.return_value.chat.return_value = 'TCP và UDP'
+            retried = self.data(self.act(saved, 'retry'))
+        self.assertEqual(retried['phase'], 'CHAT')
+        self.assertEqual(retried['messages'][-1]['assistant_text'], 'TCP và UDP')
+
+    def test_stream_without_content_does_not_report_success(self):
+        saved, metrics = self._stream_turn(iter([' ']))
+        self.assertEqual(saved['phase'], 'UNAVAILABLE')
+        self.assertEqual(metrics['error_code'], 'AI_INVALID_RESPONSE')
+        self.assertFalse(metrics['success'])
+
     def test_guidance_resolution_creates_no_admin_conversation_or_unread(self):
         session = self.start()
         self.assertEqual(len(session['categories']), 9)
@@ -135,8 +193,13 @@ class SupportAssistantTests(TestCase):
         session = self.start()
         self.data(self.act(session, 'category', value='other'))
         with patch('app.api.v1.support_assistant.get_support_provider') as provider:
+            provider.return_value.chat.return_value = 'Để giải phương trình lượng giác, ta đưa về dạng cơ bản sin(x) = a...'
             result = self.data(self.act(session, 'message', text='Giải phương trình lượng giác giúp tôi'))
-            self.assertEqual(result['phase'], 'ESCALATE'); provider.assert_not_called()
+            self.assertEqual(result['phase'], 'CHAT')
+            self.assertTrue(result['messages'][-1]['used_provider'])
+            self.assertIn('lượng giác', result['messages'][-1]['assistant_text'])
+            provider.return_value.chat.assert_called_once()
+            provider.reset_mock()
             result = self.data(self.act(session, 'message', text='Làm sao tạo đề thi?'))
             self.assertIn('không có quyền', result['messages'][-1]['assistant_text']); provider.assert_not_called()
 

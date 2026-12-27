@@ -18,14 +18,49 @@ def _policy(*, duration, gap, severity, confidence=None, elevated_at=None, eleva
     return policy
 
 
+def touches_frame(box):
+    x1, y1, x2, y2 = box
+    # Camera input is scaled to 640px wide. YOLO's normalized float can
+    # be 0.99998 even when the box ends on the final pixel of the image.
+    return min(x1, y1, 1 - x2, 1 - y2) <= 0.5 / 640
+
+
+def box_area(box):
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def box_iou(a, b):
+    intersection = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = box_area(a) + box_area(b) - intersection
+    return intersection / union if union else 0
+
+
+OBJECT_MIN_CONFIDENCE = .50
+OBJECT_WARNING_CONFIDENCE = .75
+
+
+def object_review_reason(provider, kind, prediction):
+    if provider != 'local_yolo' or kind not in ('object_phone', 'object_book'):
+        return None
+    boxes = prediction.evidence.bounding_boxes if prediction.evidence else ()
+    if boxes and all(map(touches_frame, boxes)):
+        return 'clipped'
+    if not boxes:
+        return 'unknown'
+    if prediction.metadata.object_context != 'foreground':
+        return prediction.metadata.object_context or 'unknown'
+    if (prediction.confidence or 0) < OBJECT_WARNING_CONFIDENCE:
+        return 'low_confidence'
+    return None
+
+
 def local_models():
-    # The worker already applies YOLO confidence >= 0.25. Keep weaker detections
-    # visible for teacher review as MEDIUM, but do not mark them HIGH.
+    # The worker's proposal threshold is lower than the event thresholds.
     object_policies = {
-        'object_phone': _policy(duration=450, gap=900, severity='medium',
-                                confidence=.25, elevated_at=.60, elevated='high'),
-        'object_book': _policy(duration=450, gap=900, severity='medium',
-                               confidence=.25, elevated_at=.60, elevated='high'),
+        'object_phone': _policy(duration=750, gap=900, severity='medium',
+                                confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
+        'object_book': _policy(duration=750, gap=900, severity='medium',
+                               confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
         'object_prohibited': _policy(duration=450, gap=900, severity='medium',
                                      confidence=.25, elevated_at=.70, elevated='high'),
         # The headphone class has lower measured AP; require stronger evidence.
@@ -56,7 +91,7 @@ def local_models():
             }, policies=object_policies),
         # Blendshape inference adds CPU work. 200ms gaze sampling avoids
         # oversubscribing the same local worker; YOLO keeps its own 250ms
-        # cadence and every phone/book confidence + duration threshold unchanged.
+        # cadence independently.
         'local_gaze': dict(enabled=True, source='FACE', label='Theo dõi hiện diện và hướng nhìn',
             frame_interval_ms=200,
             label_map={

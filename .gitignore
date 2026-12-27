@@ -41,6 +41,17 @@ node_modules/
 
 /TheSV/
 /artifacts/
+/public/proctor-v1/runtime/
 .vscode/
 .agents/
 *.session.sql
+
+# Local compilation, private benchmark output and training previews
+/.next-audit-*/
+/.next-turbo-*/
+/tests/qa/results/
+/backend/models/proctoring/multitier/yolo26_results_lan4/**
+!/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/
+!/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/
+!/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/best.onnx
+!/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/best.pt

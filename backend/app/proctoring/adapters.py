@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.proctoring.contracts import EvidenceSummary, ModelConfig, NormalizedProctorEvent, SafeMetadata
 from app.models.entities import SeverityLevel
 from app.proctoring.diagnostics import diagnostic
+from app.proctoring.local_policy import box_iou, object_review_reason
 
 # The browser submits one frame at a time. A stalled gaze HTTP call must not
 # consume the generic 5s timeout and repeatedly break YOLO's 900ms continuity.
@@ -96,6 +97,7 @@ class TemporalState:
     frames: int = 1
     incident_id: UUID = field(default_factory=uuid4)
     direction: str | None = None
+    box: tuple[float, float, float, float] | None = None
 
 
 # Display labels for trusted gaze observations; other model providers remain unchanged.
@@ -142,19 +144,29 @@ class TemporalPolicy:
                 # One weak/missing frame is not proof the object was removed.
                 continue
             key = (kind, prediction.label) if provider == 'local_gaze' else kind
+            # A cropped background screen must not supply elapsed time or a
+            # confidence upgrade to a fully visible phone (or vice versa).
+            reason = object_review_reason(provider, kind, prediction)
+            if reason:
+                key = (kind, reason)
+            box = None
+            if provider == 'local_yolo' and kind in ('object_phone', 'object_book') and prediction.evidence and prediction.evidence.bounding_boxes:
+                box = prediction.evidence.bounding_boxes[0]
             present.add(key)
             stamp = prediction.occurred_at
             state = self.states.get(key)
             if state and stamp <= state.last: continue
             direction = prediction.label if provider == 'local_gaze' else None
             if (not state or (stamp-state.last).total_seconds()*1000>policy.maximum_gap_ms
-                    or state.direction != direction):
+                    or state.direction != direction or (box and state.box and box_iou(box, state.box) < .2)):
                 if state: diagnostic('temporal_reset', trace=trace, provider=provider, event_type=kind,
                     reason='direction_change' if state.direction != direction else 'observation_gap',
                     gap_ms=round((stamp-state.last).total_seconds()*1000), maximum_gap_ms=policy.maximum_gap_ms)
                 state = TemporalState(stamp,stamp,direction=direction); self.states[key]=state
             else:
                 state.last=stamp; state.frames+=1
+            state.box = box
+            if box and state.frames < 3: continue
             if (stamp-state.first).total_seconds()*1000<policy.minimum_duration_ms: continue
             proposed_severity = policy.severity_for(prediction.confidence)
             if state.emitted_severity is not None:
@@ -253,6 +265,22 @@ class AdapterRuntime:
         if window.current and not window.current.sustained:
             glances.append(window.current)
         return buffer.select(stamp, intervals=[interval for glance in glances for interval in glance.intervals])
+
+    def camera_preview(self, attempt_id, stamp, states):
+        """Only observations from this frame. A skipped provider has no update."""
+        preview = {}
+        for provider, state, _ in states:
+            record = self.sessions.get((attempt_id, provider))
+            adapter = record[0] if state == 'ACTIVE' and record and record[2] == stamp else None
+            if provider == 'local_yolo':
+                preview['boxes'] = getattr(adapter, 'preview_boxes', [])
+                if settings.ENVIRONMENT.lower() in {'development', 'dev', 'local'}:
+                    preview['raw_boxes'] = getattr(adapter, 'raw_preview_boxes', [])
+            if provider == 'local_gaze':
+                preview['head'] = getattr(adapter, 'head_state', 'HEAD_INVALID')
+                preview['eyes'] = getattr(adapter, 'gaze_state', 'GAZE_INVALID')
+                preview['face'] = getattr(adapter, 'preview_face', None)
+        return preview
 
     def calibration_progress(self, attempt_id):
         record = self.sessions.get((attempt_id, 'local_gaze'))

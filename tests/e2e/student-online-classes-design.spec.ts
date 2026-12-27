@@ -146,14 +146,25 @@ test('recording/detail/join links, notices and error refresh preserve existing b
   expect(state.requests.filter(request => request.method !== 'GET')).toHaveLength(0);
 });
 
-test('page decoration releases on client navigation to another Student page', async ({ page }) => {
+test('student navigation and card sizing stay consistent between live classes and courses', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await setup(page);
   await page.goto('/student/live-classes');
   await expect(cards(page)).toHaveCount(4);
+  const activeLink = page.locator('.sidebar a[aria-current="page"]');
+  const navSize = () => activeLink.evaluate(el => [getComputedStyle(el).fontSize, el.clientHeight]);
+  const liveNav = await navSize();
+  const liveCard = cards(page).first();
+  const padding = await liveCard.evaluate(el => getComputedStyle(el).padding);
+  const titleSize = await liveCard.locator('h2').evaluate(el => getComputedStyle(el).fontSize);
+  await expect(page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ', exact: true })).toHaveCSS('width', '50px');
   await page.locator('.sidebar').getByRole('link', { name: 'Lớp học phần', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Danh sách học phần', level: 2, exact: true })).toBeVisible();
   await expect(page.locator('[data-student-online-classes]')).toHaveCount(0);
+  expect(await navSize()).toEqual(liveNav);
+  const course = page.locator('[data-student-class]').first();
+  await expect(course).toHaveCSS('padding', padding);
+  await expect(course.locator('h3')).toHaveCSS('font-size', titleSize);
   await expect(page.locator('.sidebar a[aria-current="page"]')).toHaveCSS('background-color', 'rgb(255, 224, 138)');
   await expect(page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ', exact: true })).toHaveCSS('width', '50px');
   // The shared pastel topbar now stays consistent across Student routes.

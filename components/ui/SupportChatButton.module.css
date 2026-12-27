@@ -71,17 +71,10 @@
 }
 .button:active { transform: scale(.97); }
 .floating:is(:hover, :active) { transform: none; }
-/* The Student online-classroom reference uses a pink circle; the viewport anchor stays shared. */
+/* Keep the circular shape while sharing the launcher size and colors. */
 :global(body:has(.student-app-shell [data-student-online-classes])) .floating {
-  width: 64px;
-  height: 64px;
-  border: 1.5px solid var(--student-online-accent-ink);
   border-radius: 50%;
-  background: var(--student-online-pink);
-  color: var(--student-online-accent-ink);
-  box-shadow: var(--student-online-small-shadow);
 }
-:global(body:has(.student-app-shell [data-student-online-classes])) .floating:hover { background: var(--student-online-pink-hover); }
 /* Match the existing dark-theme filled buttons while keeping a white icon. */
 :global(html[data-theme='dark']) .button { background: var(--color-primary); }
 @media (hover: hover) and (pointer: fine) {
@@ -94,7 +87,6 @@
   .button { width: 48px; height: 48px; }
   .close { width: 42px; height: 42px; }
   .floating { right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom) + var(--workspace-docked-action-height, 0px)); }
-  :global(body:has(.student-app-shell [data-student-online-classes])) .floating { width: 56px; height: 56px; }
   .tooltip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -82,3 +82,38 @@ test(`Support configured banner and provider failure ${code} reflect backend sta
   await expect(page.getByText('Trợ lý AI hiện chưa được cấu hình', { exact: true })).toHaveCount(0);
 });
 }
+
+test('Support renders streamed Markdown boundaries and keeps the completed answer', async ({ page }) => {
+  await uiSession(page, 'student');
+  const session: AssistantSession = {
+    id: '11111111-1111-4111-8111-111111111112', status: 'AI_ACTIVE', phase: 'CHAT',
+    provider_configured: true, category: null, conversation_id: null, categories: [], topics: [],
+    greeting: 'Xin chào!', messages: [],
+  };
+  const reply = '***Quan trọng***\n--- Lưu ý\n---\n**TCP** và UDP\n\n|Tên|Tin cậy|\n|---|---|\n|TCP|Có|';
+  await page.route('**/api/v1/support-assistant/**', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': req.headers().origin, 'access-control-allow-credentials': 'true',
+      'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (!req.url().endsWith('/turns')) return route.fulfill({ headers, json: { data: session } });
+    expect(req.headers().accept).toContain('text/event-stream');
+    session.messages.push({ id: 'answer', user_text: req.postDataJSON().text, assistant_text: reply,
+      used_provider: true, sources: [], created_at: new Date().toISOString() });
+    return route.fulfill({ headers, contentType: 'text/event-stream', body:
+      'event: delta\ndata: ' + JSON.stringify({ text: reply }) + '\n\n' +
+      'event: done\ndata: ' + JSON.stringify({ data: session }) + '\n\n' });
+  });
+  await page.goto('/student/help');
+  await page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ' }).click();
+  const input = page.getByRole('textbox', { name: 'Nhập vấn đề của bạn' });
+  await input.fill('So sánh TCP và UDP');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Trao đổi với trợ lý AI' });
+  await expect(log).toContainText('Quan trọng');
+  await expect(log).toContainText('--- Lưu ý');
+  await expect(log.locator('hr')).toHaveCount(1);
+  await expect(log.locator('table')).toContainText('TCP');
+  await expect(log).toHaveAttribute('aria-busy', 'false');
+  await expect(input).toBeEnabled();
+});

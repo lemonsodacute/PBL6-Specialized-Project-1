@@ -37,6 +37,31 @@ class GazeRegressions(TestCase):
                                                 predictions, observed_at=stamp))
         return events, labels
 
+    def test_face_overlay_is_ephemeral_and_never_becomes_an_object_alert(self):
+        from app.proctoring.adapters import AdapterRuntime
+        instance = AdapterRuntime()
+        attempt = self.context.attempt_id
+        box = (.1, .2, .6, .9)
+        self.run_frames(reading(face_bbox=box), 16)
+        self.assertNotIn('face_bbox', self.adapter.baseline_snapshot()['values'])
+        stamp = self.adapter.previous
+        instance.sessions[attempt, 'local_gaze'] = self.adapter, self.policy, stamp
+        states = [('local_gaze', 'ACTIVE', None)]
+        self.assertEqual(instance.camera_preview(attempt, stamp, states)['face'], {'bbox': box, 'status': 'detected'})
+        self.assertIsNone(instance.camera_preview(attempt, stamp + timedelta(seconds=1), states)['face'])
+        partial = Gaze(status='OK', face_detected=True, tracking_valid=False, quality_reason='out_of_frame',
+                       face_bbox=box, raw_status='TRACKING_UNRELIABLE')
+        self.assertFalse(self.run_frames(partial, 16)[0])
+        self.assertEqual(self.adapter.preview_face['status'], 'out_of_frame')
+        self.assertEqual(self.adapter.head_state, 'HEAD_INVALID')
+        self.run_frames(Gaze(status='OK', face_detected=False, raw_status='KHONG_THAY_MAT'), 1)
+        self.assertEqual(self.adapter.preview_face, {'status': 'missing', 'bbox': None})
+
+    def test_rejects_invalid_face_rectangles(self):
+        for box in [(-.1, 0, .2, 1), (0, 0, 1.1, 1), (0, 0, .3, 0), (.6, 0, .2, .3), (0, 0, float('nan'), 1)]:
+            with self.assertRaises(ValueError):
+                reading(face_bbox=box)
+
     def calibrate(self):
         self.assertFalse(self.run_frames(reading(), 16)[0])
         self.assertIsNotNone(self.adapter.gaze_baseline)
@@ -57,6 +82,38 @@ class GazeRegressions(TestCase):
         self.calibrate()
         events, _ = self.run_frames(reading(yaw=6, eye_h=-.4), 24)
         self.assertEqual([e.metadata.label for e in events], ['LIEC_SANG_TRAI'])
+
+    def test_neutral_blink_does_not_count_and_long_blink_clears_collection(self):
+        self.run_frames(reading(), 10)
+        self.run_frames(reading(blink=True), 1)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 10)
+        self.run_frames(reading(blink=True), 3)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 0)
+        self.run_frames(reading(), 8)
+        self.assertIsNone(self.adapter.gaze_baseline)
+        self.run_frames(reading(blink=True, yaw=30), 1)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 0)
+
+    def test_real_worker_blink_preserves_only_a_short_verified_neutral_gap(self):
+        good = reading(measurement_source='iris_pnp', iris_left_x=0, iris_left_y=0,
+                       iris_right_x=0, iris_right_y=0, reference_pose=(0, 0, 0))
+        blink = Gaze(status='OK', face_detected=True, blink=True, tracking_valid=False,
+                     quality_reason='eyes', measurement_source='iris_pnp', reference_pose=(0, 0, 0),
+                     raw_status='GAZE_INVALID')
+        self.run_frames(good, 10)
+        self.run_frames(blink, 1)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 10)
+        self.run_frames(blink.model_copy(update={'reference_pose': (21, 0, 0)}), 1)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 0)
+        self.run_frames(good, 10)
+        self.run_frames(blink, 4)
+        self.assertEqual(self.adapter.calibration_progress()['valid_frames'], 0)
+        self.run_frames(good, 10)
+        self.run_frames(blink, 1)
+        self.run_frames(good, 5)
+        self.assertEqual(self.adapter.calibration_progress()['status'], 'READY')
+        self.assertFalse(self.run_frames(blink, 12)[0])
+        self.assertEqual(self.adapter.head_state, 'HEAD_INVALID')
 
     def test_blink_does_not_replay_previous_away_eyes(self):
         self.calibrate()
@@ -176,6 +233,20 @@ class GazeRegressions(TestCase):
             self.run_frames(observation,20)
             self.assertEqual(self.adapter.gaze_state,'GAZE_INVALID')
             self.assertEqual(self.adapter.baseline_snapshot(),frozen)
+
+    def test_iris_disagreement_drops_eye_label_but_not_validated_head_pose(self):
+        def sample(yaw, left, right):
+            return reading(yaw=yaw, eye_h=(left+right)/2, measurement_source='iris_pnp',
+                iris_left_x=left, iris_right_x=right, iris_left_y=0., iris_right_y=0.)
+        self.run_frames(sample(4, 0, 0), 16)
+        self.assertFalse(self.run_frames(sample(4, .65, .25), 18)[0])
+        self.assertFalse(self.adapter.valid_direction_sample())
+        for yaw, direction in [(32, 'QUAY_SANG_PHAI'), (-23, 'QUAY_SANG_TRAI')]:
+            events, _ = self.run_frames(sample(yaw, .65, .25), 20)
+            self.assertEqual([(e.event_type, e.metadata.label) for e in events], [('head_turned', direction)])
+            self.assertGreaterEqual((events[0].last_seen-events[0].first_seen).total_seconds(), 2)
+            self.assertEqual(self.adapter.gaze_state, 'GAZE_INVALID')
+            self.assertTrue(self.adapter.valid_direction_sample())
 
     def test_simultaneous_head_and_eye_directions_have_separate_timers(self):
         self.calibrate()

@@ -38,6 +38,7 @@
 .content { display: grid; gap: 10px; width: 100%; min-width: 0; max-height: 45dvh; overflow-y: auto; text-align: left; }
 .item { padding: 12px 14px; border-radius: 12px; background: var(--color-chalk-canvas, #f5f7fb); }
 .item strong { display: block; font-size: 14px; line-height: 1.4; }
+.report { margin-top: 8px; }
 .item p { margin: 5px 0 4px; font-size: 13px; line-height: 1.5; }
 .item small { color: var(--color-slate-veil, #607086); font-size: 11px; line-height: 1.5; }
 .more { margin: 0; color: var(--color-slate-veil, #607086); font-size: 12px; }

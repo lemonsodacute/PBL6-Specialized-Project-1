@@ -76,9 +76,9 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1024,
       const item = card(page, row.title);
       const shadow = await item.evaluate(el => getComputedStyle(el).boxShadow);
       if (row.id === 'working') {
-        await expect(item).toHaveCSS('border-top-width', '3px');
-        await expect(item).toHaveCSS('border-left-width', '3px');
-        expect(shadow).toContain('5px 5px 0px');
+        await expect(item).toHaveCSS('border-top-width', '1px');
+        await expect(item).toHaveCSS('border-left-width', '1px');
+        expect(shadow).toBe('none');
       } else if (row.attempt?.status === 'submitted') {
         await expect(item).toHaveCSS('border-top-width', '1px');
         expect(shadow).toBe('none');
@@ -104,7 +104,21 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1024,
     const action = card(page, rows[1].title).getByRole('link', { name: 'Bắt đầu làm bài' });
     await expect(action).toBeEnabled();
     await expect(card(page, rows[2].title).getByRole('button', { name: 'Chưa đến giờ bắt đầu' })).toBeDisabled();
-    expect(await page.locator('[data-exam-group="upcoming"] .student-exam-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(width >= 768 ? 2 : 1);
+    const list = page.locator('[data-exam-group="upcoming"] .student-exam-grid');
+    const listBox = (await list.boundingBox())!;
+    const upcoming = card(page, rows[3].title);
+    const upcomingBox = (await upcoming.boundingBox())!;
+    expect(upcomingBox.width).toBeCloseTo(listBox.width, 0);
+    const [opens, closes] = await upcoming.locator('dt').all();
+    const openBox = (await opens.boundingBox())!;
+    const closeBox = (await closes.boundingBox())!;
+    expect(closeBox.y).toBeCloseTo(openBox.y, 0);
+    expect(closeBox.x).toBeGreaterThan(openBox.x);
+    if (listBox.width > 920) {
+      const button = (await upcoming.getByRole('button').boundingBox())!;
+      expect(button.x).toBeGreaterThan(closeBox.x);
+      expect(upcomingBox.height).toBeLessThan(165);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await action.focus(); await expect(action).toHaveCSS('outline-style', 'solid'); await action.blur();
     await page.evaluate(() => { window.scrollTo(0, 0); return document.fonts.ready; });
@@ -129,6 +143,7 @@ test('filter, completion refresh and empty state retain exam behavior', async ({
   const { session, rows } = await setup(page);
   const cards = page.locator('.student-exam-card');
   const completed = page.locator('[data-exam-group="completed"]');
+  const notice = page.getByText('Hiện bạn chưa có bài kiểm tra nào cần làm.', { exact: true });
   await page.goto('/student/exams?period=upcoming');
   await expect(cards).toHaveCount(2);
   const filter = page.getByRole('combobox', { name: 'Trạng thái', exact: true });
@@ -138,6 +153,7 @@ test('filter, completion refresh and empty state retain exam behavior', async ({
   await filter.selectOption('completed');
   await expect(cards).toHaveCount(2);
   await expect(completed.getByRole('heading', { name: rows[4].title, exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
   await page.goto('/student/exams');
   await expect(cards).toHaveCount(rows.length);
   await expect(card(page, rows[0].title).getByRole('link', { name: 'Tiếp tục làm bài' })).toBeVisible();
@@ -149,8 +165,17 @@ test('filter, completion refresh and empty state retain exam behavior', async ({
   await expect(page.locator('[data-exam-group="current"]')).toHaveCount(0);
   await expect(cards).toHaveCount(rows.length);
   await expect(card(page, rows[1].title)).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  session.exams = [rows[4]];
+  await page.reload();
+  await expect(notice).toBeVisible();
+  const noticeCard = page.getByRole('status').filter({ hasText: 'Hiện bạn chưa có bài kiểm tra nào cần làm.' });
+  await expect(noticeCard).toHaveCSS('border-top-width', '1px');
+  expect(await noticeCard.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('5px 5px 0px');
+  await expect(completed.getByRole('heading', { name: rows[4].title, exact: true })).toBeVisible();
   session.exams = [];
   await page.reload();
   await expect(page.getByText('Chưa có bài kiểm tra được giao trong danh sách.', { exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Xem điểm số / kết quả', exact: true })).toHaveAttribute('href', '/student/grades');
 });

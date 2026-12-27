@@ -17,6 +17,7 @@ from app.services.face_recognition import MAX_IMAGE_BYTES, face_error, get_face_
 from app.services.student_card_identity import active_reference, require_reference, reference_status
 from app.services.student_identity_profile import lock_user
 from app.services.exam_entry import ENTRY_PURPOSE, ENTRY_MISMATCH, ENTRY_FACE_ERRORS
+from app.proctoring.adapters import configured_models
 from app.services.student_card_previews import utc
 from app.services.face_embeddings import FaceEmbeddingError, get_face_embedding, delete_face_embedding
 from app.services.student_card_previews import _try_remove
@@ -247,7 +248,7 @@ async def _verify(exam_id, image, consent, db, user, *, final_entry=False):
         # Consistent lock order with attempts.start: exam, then student.
         db.scalar(select(Exam).where(Exam.id == exam_id).with_for_update())
         current = lock_user(db, user_id)
-        _require_exam(db, exam_id, current)
+        exam = _require_exam(db, exam_id, current)
         reference = require_reference(db, current)
         if reference.id != version or current.identity_profile_version != profile_version:
             raise face_error('REFERENCE_CHANGED', 'Ảnh định danh đã thay đổi. Vui lòng xác minh lại.', 409)
@@ -259,6 +260,11 @@ async def _verify(exam_id, image, consent, db, user, *, final_entry=False):
         metadata = {'checked': False, 'frame_sha256': frame_hash}
         if final_entry:
             metadata.update(purpose=ENTRY_PURPOSE, frame_received_at=received_at.isoformat(), profile_version=profile_version)
+            # The server chooses the entry requirements, regardless of form fields.
+            if verified and exam.require_camera:
+                if not any(p == 'local_gaze' for p, _, _ in configured_models()):
+                    raise face_error('GAZE_UNAVAILABLE', 'Chưa bật bộ theo dõi hướng nhìn. Vui lòng báo giám thị.', 503)
+                metadata['prepare_gaze'] = result['prepare_gaze'] = True
         verification = IdentityVerification(student_id=user_id, exam_id=exam_id, reference_version=version,
             image_path=None, liveness_json=metadata, status=result['status'], score=result['score'],
             failure_reason=None if verified else 'FACE_MISMATCH', created_at=datetime.now(timezone.utc))

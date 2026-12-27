@@ -7,18 +7,20 @@ import { Badge, Button, Card, LoadingSkeleton, Modal, Textarea } from '@/compone
 import { api, ApiError } from '@/lib/api';
 import { QuestionImages } from '@/components/questions/QuestionImages';
 import { friendlyError } from '@/lib/uiErrors';
-import { entryMismatchMessage, identityError } from '@/lib/identity';
+import { verifyCameraEntry } from '@/components/proctoring/verifyCameraEntry';
+import { identityError } from '@/lib/identity';
 import { isCompletedAttempt } from '@/lib/studentExamStatus';
 import {isSupportedQuestionType} from '@/lib/question-selection';
 import type { AttemptStatus, JsonValue, Question, SeverityLevel, ViolationType } from '@/types';
 import { StudentCallResponder } from '@/components/proctoring/StudentCallResponder';
 import { useExamMedia } from '@/components/proctoring/useExamMedia';
-import { useProctorInput } from '@/components/proctoring/useProctorInput';
+import { useProctorInput, type ScreeningMode } from '@/components/proctoring/useProctorInput';
 import { forgetExamDeviceSetup, hasExamDeviceSetup } from '@/components/proctoring/examMediaTransfer';
 import { GazeCalibrationPanel } from '@/components/proctoring/GazeCalibrationPanel';
 import type { GazeCalibrationSample, GazeCalibrationProgress } from '@/components/proctoring/useProctorInput';
 import { GazeCalibrationStatus } from '@/components/proctoring/GazeCalibrationStatus';
 import { ExamDeviceSetup } from '@/components/proctoring/ExamDeviceSetup';
+import type { PreviewSink } from '@/components/proctoring/CameraOverlay';
 import { FloatingCamera } from '@/components/proctoring/FloatingCamera';
 import { examEssay, examOptions, examSelection } from '@/lib/exam-answer-options';
 import { StudentWarnings, useStudentWarnings } from '@/components/proctoring/StudentWarnings';
@@ -87,12 +89,15 @@ function RealStudentAttemptPage() {
   const studentWarnings = useStudentWarnings(id, attempt?.status === 'in_progress' && !finished && entryComplete);
   const { recordBrowser, delivery: warningDelivery } = studentWarnings;
   const [entryBusy, setEntryBusy] = useState(false);
+  const [entryNeutral, setEntryNeutral] = useState<GazeCalibrationProgress | null>(null);
   const [entryError, setEntryError] = useState('');
   const entryWorking = useRef(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [fullscreenBlocked, setFullscreenBlocked] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const cameraPreview: PreviewSink = useRef(null);
+  const [screeningMode, setScreeningMode] = useState<ScreeningMode>(null);
   const [gazeCalibrationEnabled, setGazeCalibrationEnabled] = useState(false);
   const [gazeCalibrationSample, setGazeCalibrationSample] = useState<GazeCalibrationSample | null>(null);
   const [gazeCalibrationProgress, setGazeCalibrationProgress] = useState<GazeCalibrationProgress | null>(null);
@@ -111,7 +116,10 @@ function RealStudentAttemptPage() {
   const entryMediaConfirmed = media.entryConfirmed;
   const stopEntryMedia = media.stopStream;
   const confirmDeviceEntry = media.confirmEntry, hasRequiredTracks = media.hasRequiredTracks, restoreMedia = media.restore, captureFrame = media.captureFrame;
-  const stopRecording = useAttemptRecorder(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready, media.stream);
+  // A screened exam uploads short verification sequences only. Do not buffer
+  // the whole exam in memory, even if the local model is still loading.
+  const recordWholeAttempt = !requireVideo || screeningMode === 'legacy';
+  const stopRecording = useAttemptRecorder(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && recordWholeAttempt, media.stream);
   const monitorVideoRef = useRef<HTMLVideoElement | null>(null);
   const attachMonitor = useCallback((element: HTMLVideoElement | null) => { monitorVideoRef.current = element; media.attachVideo(element); }, [media.attachVideo]);
   const receiveCalibrationSample = useCallback((sample: GazeCalibrationSample) => {
@@ -135,7 +143,7 @@ function RealStudentAttemptPage() {
   }, [id, media.stopStream, router, stopRecording]);
 
   const onProctorLocked = useCallback(() => finishAttempt('terminated'), [finishAttempt]);
-  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked);
+  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked, cameraPreview, setScreeningMode);
 
   useEffect(() => {
     if (fullscreenCleanup.current !== null) clearTimeout(fullscreenCleanup.current);
@@ -193,12 +201,11 @@ function RealStudentAttemptPage() {
         if (!await restoreMedia()) { if (active) setEntryState({ attemptId: id, phase: 'required' }); return; }
         if (!active || submittedRef.current) return;
         if (exam.require_camera) {
-          const frame = await captureFrame(true);
-          if (!active || submittedRef.current) return;
-          const proof = await api.identity.verifyEntry(attempt.exam_id, frame, true);
-          if (!proof.verified || proof.status !== 'verified' || !proof.id) throw new Error(entryMismatchMessage);
-          if (!active || submittedRef.current) return;
-          const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, proof.id, attempt.id));
+          const proofId = await verifyCameraEntry(attempt.exam_id, true, captureFrame, setEntryNeutral,
+            () => active && !submittedRef.current);
+          if (!proofId || !active || submittedRef.current) return;
+          if (!hasRequiredTracks(true, Boolean(exam.require_mic))) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
+          const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, proofId, attempt.id));
           if (resumed.id !== attempt.id) throw new Error('Lượt thi đã thay đổi. Vui lòng tải lại trang.');
         }
         if (!active || submittedRef.current) return;
@@ -218,7 +225,7 @@ function RealStudentAttemptPage() {
       }
     })();
     return () => { active = false; };
-  }, [id, attempt?.id, exam?.require_camera, exam?.require_mic, exam?.require_fullscreen, entryState.attemptId, entryState.phase, restoreMedia, captureFrame, confirmDeviceEntry]);
+  }, [id, attempt?.id, exam?.require_camera, exam?.require_mic, exam?.require_fullscreen, entryState.attemptId, entryState.phase, restoreMedia, captureFrame, confirmDeviceEntry, hasRequiredTracks]);
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || finished || !entryComplete || !media.ready || (!requireVideo && !requireAudio)) return;
@@ -361,14 +368,11 @@ function RealStudentAttemptPage() {
     setEntryError('');
     try {
       if (requireVideo) {
-        const frame = await media.captureFrame();
-        const final = await api.identity.verifyEntry(attempt.exam_id, frame, true);
-        if (!final.verified || final.status !== 'verified') {
-          setEntryError(entryMismatchMessage);
-          return;
-        }
-        if (!final.id) throw new Error('Chưa nhận được xác nhận danh tính. Vui lòng thử lại.');
-        const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, final.id, attempt.id));
+        const proofId = await verifyCameraEntry(attempt.exam_id, true, media.captureFrame, setEntryNeutral,
+          () => mounted.current && !submittedRef.current);
+        if (!proofId || !mounted.current || submittedRef.current) return;
+        if (!media.hasRequiredTracks()) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
+        const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, proofId, attempt.id));
         if (resumed.id !== attempt.id) throw new Error('Lượt thi đã thay đổi. Vui lòng tải lại trang.');
       }
       if (submittedRef.current) return;
@@ -428,7 +432,9 @@ function RealStudentAttemptPage() {
   if (!attempt || !exam) return null;
   if (entryState.attemptId !== id || entryState.phase === 'pending') return <div className="workspace-page">
     <video ref={attachMonitor} autoPlay muted playsInline className="proctor-stream-hidden" aria-hidden="true" />
-    <Card role="status"><p>Đang khôi phục thiết bị cho lượt thi...</p><LoadingSkeleton rows={3} /></Card>
+    {entryNeutral ? <ExamDeviceSetup neutral={entryNeutral} open verifying media={media} requireVideo={requireVideo}
+      requireAudio={requireAudio} onEnter={() => {}} onClose={() => {}} />
+      : <Card role="status"><p>Đang khôi phục thiết bị cho lượt thi...</p><LoadingSkeleton rows={3} /></Card>}
   </div>;
   const currentQuestion = attempt.questions[currentIndex];
   const locked = attempt.status !== 'in_progress' || submitting;
@@ -445,15 +451,23 @@ function RealStudentAttemptPage() {
     </header>
     {entryComplete && <StudentWarnings state={studentWarnings} visible={!settingsOpen && !confirmOpen && !fullscreenBlocked} />}
     {entryComplete && !finished && requireVideo && <GazeCalibrationStatus progress={gazeCalibrationProgress} />}
+    {entryComplete && !finished && requireVideo && screeningMode && <p role="status" className="camera-processing-mode">
+      {{local: 'AI đang chạy trên máy bạn. Chỉ gửi ảnh để kiểm tra khi có dấu hiệu bất thường.',
+        legacy: 'Máy chủ đang phân tích ảnh camera định kỳ. Hệ thống ghi lại buổi thi.',
+        server: 'Máy chủ đang phân tích ảnh camera định kỳ.',
+        loading: 'Đang tải mô hình giám sát trên thiết bị…',
+        calibrating: 'Máy chủ đang nhận ảnh để hiệu chuẩn hướng nhìn.',
+        unavailable: 'Giám sát tạm gián đoạn. Hệ thống đang kết nối lại.'}[screeningMode]}
+    </p>}
     {media.lostMessage && <div className="device-loss-banner" role="alert">{media.lostMessage}<Button variant="outline" onClick={() => setSettingsOpen(true)}>Kiểm tra thiết bị</Button></div>}
     {error && <div className="device-loss-banner" role="alert">{error}{submitError && <Button variant="warning" disabled={submitting} onClick={() => void submitAttempt()}>Thử lại</Button>}</div>}
     <div className="attempt-layout"><aside className="question-sidebar"><p>{answeredCount}/{attempt.questions.length} câu đã làm</p><div className="question-index-list">{attempt.questions.map((item, index) => <button key={item.id} disabled={locked} className={index === currentIndex ? 'active' : ''} onClick={() => setCurrentIndex(index)}><span>{index + 1}</span>{isAnswered(answers[item.id]) && <i><Check className="inline-icon" aria-hidden="true" /></i>}</button>)}</div></aside>
       <main className="question-main"><div className="question-main-top"><Badge>{typeLabel(currentQuestion?.type)}</Badge><span>Câu {currentIndex + 1} / {attempt.questions.length}</span>{saving && <span className="save-status">Đang lưu...</span>}{!saving && savedAt && <span className="save-status saved">Đã lưu lúc {savedAt}</span>}</div>{currentQuestion && <QuestionAnswer attemptId={attempt.id} question={currentQuestion} value={answers[currentQuestion.id]} disabled={locked || fullscreenBlocked || gateOpen} onChange={value => saveAnswer(currentQuestion.id, value)} />}</main>
     </div>
     <div className="attempt-footer" data-camera-avoid><Button variant="outline" disabled={locked || currentIndex === 0} onClick={() => setCurrentIndex(value => value - 1)}><ArrowLeft className="inline-icon" aria-hidden="true" /> Câu trước</Button><span>Thời gian còn lại {formatTime(secondsLeft)}</span><Button variant="outline" disabled={locked || currentIndex >= attempt.questions.length - 1} onClick={() => setCurrentIndex(value => value + 1)}>Câu tiếp theo <ArrowRight className="inline-icon" aria-hidden="true" /></Button></div>
-    {entryComplete && (requireVideo || requireAudio) && <FloatingCamera attemptId={attempt.id} media={media} requireVideo={requireVideo} requireAudio={requireAudio} />}
+    {entryComplete && (requireVideo || requireAudio) && <FloatingCamera preview={cameraPreview} attemptId={attempt.id} media={media} requireVideo={requireVideo} requireAudio={requireAudio} />}
     {gazeCalibrationEnabled && entryComplete && !finished && <GazeCalibrationPanel sample={gazeCalibrationSample} />}
-    <ExamDeviceSetup open={gateOpen} media={media} requireVideo={requireVideo} requireAudio={requireAudio} verifying={entryBusy} entryError={entryError} onEnter={() => void enterRoom()} onClose={() => { if (!requireVideo && !requireAudio) setEntryState({ attemptId: id, phase: 'complete' }); }} />
+    <ExamDeviceSetup neutral={entryNeutral} open={gateOpen} media={media} requireVideo={requireVideo} requireAudio={requireAudio} verifying={entryBusy} entryError={entryError} onEnter={() => void enterRoom()} onClose={() => { if (!requireVideo && !requireAudio) setEntryState({ attemptId: id, phase: 'complete' }); }} />
     <ExamDeviceSetup open={settingsOpen && !gateOpen} settings media={media} requireVideo={requireVideo} requireAudio={requireAudio} onEnter={() => { if (media.ready) setSettingsOpen(false); }} onClose={() => setSettingsOpen(false)} />
     <Modal open={confirmOpen} size="small" title="Nộp bài kiểm tra?" onClose={() => { if (!submitting) setConfirmOpen(false); }}><p className="modal-copy">Bạn đã làm <strong>{answeredCount}/{attempt.questions.length}</strong> câu.</p><div className="modal-actions"><Button variant="outline" disabled={submitting} onClick={() => setConfirmOpen(false)}>Tiếp tục làm</Button><Button variant="success" disabled={submitting} onClick={() => { setConfirmOpen(false); void submitAttempt(); }}>Xác nhận nộp bài</Button></div></Modal>
     {fullscreenBlocked && <div className="fullscreen-overlay" role="dialog" aria-modal="true" aria-labelledby="fullscreen-requirement-title"><div className="fullscreen-panel">

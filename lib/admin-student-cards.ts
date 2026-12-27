@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin';
 import { apiFetch, getSessionToken } from './api';
 import type { AvatarFields } from '@/types';
 
@@ -31,7 +32,7 @@ export const adminCards = {
   notify: (id: string, title: string, message: string) => apiFetch(`${root}/${encodeURIComponent(id)}/notifications`, { method: 'POST', body: { title, message } }),
   image: async (path: string, signal: AbortSignal) => {
     if (!/^\/api\/v1\/admin\/student-cards\/[0-9a-f-]+\/references\/[0-9a-f-]+\/face$/.test(path)) throw new Error('Ảnh không hợp lệ.');
-    const base = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+    const base = apiOrigin().replace(/\/$/, '');
     const token = getSessionToken();
     const response = await fetch(`${base}${path}`, { signal, cache: 'no-store', credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('image/jpeg')) throw new Error('Ảnh định danh không còn khả dụng.');

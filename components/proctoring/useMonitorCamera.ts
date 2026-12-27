@@ -1,8 +1,9 @@
 'use client';
+import { apiOrigin } from '@/lib/api-origin';
 
 import { useEffect, useRef, useState } from 'react';
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+const API_URL = apiOrigin().replace(/\/$/, '');
 type CameraState = { status: 'connecting' | 'live' | 'unavailable'; message: string };
 
 /** One receive-only connection per attempt. Never opens the teacher's devices. */

@@ -11,6 +11,22 @@ from proctor_worker.protocol import Gaze, Objects
 
 
 class WorkerIsolationTests(IsolatedAsyncioTestCase):
+    async def test_simultaneous_candidates_queue_then_release_or_time_out(self):
+        from fastapi import HTTPException
+        lock = asyncio.Lock()
+        with patch.object(worker.app.state,'object_lock',lock,create=True):
+            await lock.acquire()
+            waiting = asyncio.create_task(worker.acquire_slot('object_lock', .5))
+            await asyncio.sleep(0)
+            self.assertFalse(waiting.done())
+            lock.release()
+            self.assertIs(await waiting, lock)
+            with self.assertRaises(HTTPException) as busy:
+                await worker.acquire_slot('object_lock', .01)
+            self.assertEqual(busy.exception.status_code,429)
+            self.assertTrue(lock.locked())
+            lock.release()
+
     async def test_gaze_timeout_never_blocks_yolo_or_reuses_delayed_result(self):
         await self.assert_isolation('gaze')
 

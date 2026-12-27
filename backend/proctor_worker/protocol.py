@@ -35,10 +35,12 @@ class Objects(Raw):
 class Gaze(Raw):
     status: Literal['OK', 'UNAVAILABLE']
     face_detected: bool | None = None
+    # Display only. These normalized coordinates never enter the exam baseline.
+    face_bbox: tuple[float, float, float, float] | None = None
     # Presence is distinct from usable geometry. An occluded/partial face is
     # not a direction observation and must break temporal continuity.
     tracking_valid: bool = True
-    quality_reason: Literal['multiple_faces', 'landmarks', 'pose', 'eyes'] | None = None
+    quality_reason: Literal['multiple_faces', 'landmarks', 'out_of_frame', 'pose', 'eyes'] | None = None
     yaw: float | None = Field(default=None, ge=-90, le=90)
     pitch: float | None = Field(default=None, ge=-180, le=180)
     roll: float | None = Field(default=None, ge=-180, le=180)
@@ -59,6 +61,11 @@ class Gaze(Raw):
 
     @model_validator(mode='after')
     def measurements(self):
+        if self.face_bbox is not None:
+            x1, y1, x2, y2 = self.face_bbox
+            if (self.status != 'OK' or not self.face_detected or self.quality_reason == 'multiple_faces'
+                    or not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1)):
+                raise ValueError('Invalid face rectangle')
         if self.reference_pose is not None and max(map(abs, self.reference_pose)) > 180:
             raise ValueError('Invalid reference pose')
         if self.measurement_source == 'iris_pnp' and self.tracking_valid and self.status == 'OK' and self.face_detected:

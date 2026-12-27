@@ -1,4 +1,5 @@
 'use client';
+import { faceHint } from './FaceFrame';
 import type { GazeCalibrationProgress } from './useProctorInput';
 
 const messages: Record<GazeCalibrationProgress['status'], string> = {
@@ -11,8 +12,14 @@ const messages: Record<GazeCalibrationProgress['status'], string> = {
 
 export function GazeCalibrationStatus({ progress }: { progress: GazeCalibrationProgress | null }) {
   if (!progress) return null;
+  const collecting = progress.status === 'COLLECTING' || progress.status === 'NEEDS_NEUTRAL';
   return <div className="gaze-calibration-status" role="status" aria-label="Hiệu chuẩn hướng nhìn" aria-atomic="true"
     style={{ padding: '12px 16px', marginBottom: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
     {messages[progress.status]}
+    {collecting && faceHint(progress.face) && <strong className="camera-direction" data-tone="lost">{faceHint(progress.face)}</strong>}
+    {collecting && <div aria-live="off">
+      <progress value={progress.valid_frames} max={progress.required_frames} aria-label="Số khung hình nhìn thẳng" />{' '}
+      {progress.valid_frames}/{progress.required_frames} khung hình hợp lệ. Chỉ theo dõi hướng nhìn sau khi hiệu chuẩn thành công.
+    </div>}
   </div>;
 }

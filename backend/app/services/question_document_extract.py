@@ -1,4 +1,7 @@
 """Bounded PDF/DOCX extraction, executed in a disposable subprocess by HTTP routes."""
+import os
+import subprocess
+import time
 from io import BytesIO
 import base64
 from pathlib import Path
@@ -37,6 +40,22 @@ def validate_file(filename: str, mime: str | None, content: bytes) -> str:
 
 def clean_text(text):
     return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text).strip()
+
+
+def _scan_text(image, deadline):
+    """Keep scan recognition within the existing document worker's time budget."""
+    backend = Path(__file__).resolve().parents[2]
+    python = backend / '.venv-ocr' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    remaining = deadline - time.monotonic()
+    if remaining < 1 or not python.is_file():
+        return ''
+    try:
+        result = subprocess.run([str(python), '-I', str(backend / 'scripts/question_scan_ocr.py')],
+                                input=base64.b64decode(image['data_base64']), capture_output=True,
+                                timeout=min(remaining, 8), check=True)
+        return clean_text(result.stdout.decode('utf-8'))
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ''
 
 
 def extract_document(content: bytes, extension: str) -> dict:
@@ -84,7 +103,8 @@ def extract_document(content: bytes, extension: str) -> dict:
                 raise DocumentError('ENCRYPTED_DOCUMENT', 'PDF có mật khẩu. Vui lòng tải bản không có mật khẩu.')
             if len(reader.pages) > MAX_PAGES:
                 raise DocumentError('DOCUMENT_TOO_LONG', 'Chỉ hỗ trợ tài liệu tối đa 200 trang. Vui lòng chia nhỏ file.')
-            empty_pages = []
+            empty_pages, scanned_pages = [], []
+            scan_deadline = time.monotonic() + 20
             page_count = len(reader.pages)
             for number, page in enumerate(reader.pages, 1):
                 # Coordinates are approximate for complex PDF transforms. Keep
@@ -124,7 +144,16 @@ def extract_document(content: bytes, extension: str) -> dict:
 
                 text = page.extract_text(visitor_text=visit_text, visitor_operand_before=visit_operand) or ''
                 if not text.strip():
-                    empty_pages.append(number)
+                    # A full-page scan is source material, not a question attachment.
+                    # Keep its original available for preview without giving students the answer sheet.
+                    candidates = [item for item in images if item['page'] == number]
+                    recognized = _scan_text(candidates[0], scan_deadline) if len(candidates) == 1 else ''
+                    if recognized:
+                        scanned_pages.append(number)
+                        candidates[0]['position'] = {**(candidates[0]['position'] or {}), 'scan': True}
+                        events = [(0, 0, recognized, None)]
+                    else:
+                        empty_pages.append(number)
                 if events:
                     for y, x, value, image_id in sorted(events, key=lambda item: (-item[0], item[1])):
                         add(value, number, f'Trang {number}', [image_id] if image_id else [],
@@ -137,6 +166,9 @@ def extract_document(content: bytes, extension: str) -> dict:
                             image_id = add_image(data, number, None)
                             # No invented question association for unknown positions.
                             add('', number, f'Trang {number}', [image_id], {'association_unknown': True})
+            if scanned_pages:
+                warnings.append('Đã đọc bằng OCR tại máy các trang ' + ', '.join(map(str, scanned_pages))
+                                + '. Hãy đối chiếu chữ và số với ảnh gốc trước khi sử dụng.')
             if empty_pages:
                 warnings.append('Các trang không có text chưa được đọc: ' + ', '.join(map(str, empty_pages)) + '. Có thể đây là trang ảnh scan.')
         elif extension == 'docx':
@@ -193,16 +225,38 @@ def extract_document(content: bytes, extension: str) -> dict:
                         add('', None, section_label, [image_id], position)
                 add(buffer, None, section_label)
 
+            def cell_has_media_or_nested(cell):
+                for node in cell._tc.iter():
+                    if node.tag in {qn('a:blip'), '{urn:schemas-microsoft-com:vml}imagedata', qn('w:tbl')}:
+                        return True
+                return False
+
             def contents(container):
                 for item in container.iter_inner_content():
                     if hasattr(item, '_p'):
                         paragraph(item)
                     else:
-                        seen = set()
                         for row in item.rows:
+                            seen = set()
+                            unique_cells = []
                             for cell in row.cells:
                                 if cell._tc not in seen:
-                                    seen.add(cell._tc); contents(cell)
+                                    seen.add(cell._tc)
+                                    unique_cells.append(cell)
+                            # Preserve row/column relationships for plain structured tables
+                            # (e.g., comparison tables, specs) while keeping exact cell traversal
+                            # whenever a row holds embedded images, nested tables, or question headings.
+                            plain_row = (len(unique_cells) >= 2
+                                and not any(cell_has_media_or_nested(cell) for cell in unique_cells))
+                            if plain_row:
+                                row_cells = [' '.join(clean_text(p.text) for p in cell.paragraphs if clean_text(p.text)) for cell in unique_cells]
+                                if any(QUESTION_START.match(cell_text) for cell_text in row_cells if cell_text):
+                                    plain_row = False
+                                elif any(row_cells):
+                                    add(' | '.join(cell_text for cell_text in row_cells if cell_text), None, section_label)
+                                    continue
+                            for cell in unique_cells:
+                                contents(cell)
             contents(document)
             # Keep media embedded outside the body (e.g. header/footer) available
             # for review, without assigning it to the last body question.
@@ -222,7 +276,7 @@ def extract_document(content: bytes, extension: str) -> dict:
     except Exception as exc:
         raise DocumentError('CORRUPT_DOCUMENT', 'Không đọc được tài liệu. File có thể bị hỏng hoặc sai định dạng.') from exc
     if not any(section['text'] for section in sections):
-        raise DocumentError('DOCUMENT_HAS_NO_TEXT', 'Tài liệu không có text đọc được. Với PDF scan, vui lòng dùng bản có text hoặc chuyển đổi trước khi tải.')
+        raise DocumentError('DOCUMENT_HAS_NO_TEXT', 'Không đọc được chữ trong tài liệu. Hãy dùng PDF có lớp văn bản hoặc bản scan rõ, mỗi trang một ảnh.')
     # Split text at actual lines so pictures between paragraphs/runs remain
     # associated with the preceding question, never the whole document.
     ordered, current_number, nearby, current_page = [], None, '', None

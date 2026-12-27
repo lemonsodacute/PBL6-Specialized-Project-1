@@ -10,6 +10,19 @@ from proctor_worker.gaze_detector import (GazeAndHeadTracker, head_pose, eye_fro
 
 
 class GazeGeometryTests(TestCase):
+    def test_cropped_chin_is_visible_as_clipped_preview_not_valid_pose(self):
+        points = [SimpleNamespace(x=.5, y=.4, z=0) for _ in range(478)]
+        points[0].x, points[1].x, points[152].y = .25, .7, 1.1
+        tracker = GazeAndHeadTracker.__new__(GazeAndHeadTracker)
+        tracker.mesh = SimpleNamespace(detect=lambda _: SimpleNamespace(face_landmarks=[points]))
+        result = tracker.analyze_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+        self.assertEqual(result.face_bbox, (.25, .4, .7, 1.))
+        self.assertFalse(result.tracking_valid)
+        self.assertEqual(result.quality_reason, 'out_of_frame')
+        self.assertEqual(points[152].y, 1.1)
+        points[152].y = float('nan')
+        self.assertIsNone(tracker.analyze_frame(np.zeros((480, 640, 3), dtype=np.uint8)).face_bbox)
+
     def test_known_metric_rotations(self):
         # Canonical face normal +Z. Positive metric Rx points the nose DOWN;
         # positive metric Ry points it image-right (the student's LEFT).

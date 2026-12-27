@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin';
 import { listQuery, type ListParams } from './collection-query';
 import { isCompletedAttempt } from './studentExamStatus';
 /** Typed-ish API boundary for the FastAPI service described in IMPLEMENTATION_SPEC.md. */
@@ -7,8 +8,8 @@ import type { CardStatus } from './student-card';
 import { parseCardPreview } from './student-card';
 import { readPersonalSettings } from './settings';
 import type { ProfileRequest, ProfileRequestStatus } from './profile-requests';
-import type { DocumentCapabilities, DocumentConfiguration, DocumentDraft, DocumentSession } from './question-documents';
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+import type { DocumentCapabilities, DocumentConfiguration, DocumentDraft, DocumentSession, RegenerateDraftOptions } from './question-documents';
+const API_URL = apiOrigin().replace(/\/$/, '');
 const API_PREFIX = `${API_URL}/api/v1`;
 export async function downloadAPIFile(path:string,filename:string) {
   const token=getSessionToken();
@@ -269,7 +270,7 @@ export const api = {
     prepareDocumentDrafts: async (id: string, documentId: string, body: DocumentConfiguration) => (await apiFetch<{ data: DocumentSession }>(`/question-banks/${id}/documents/${documentId}/drafts`, { method: 'POST', body })).data,
     generateDocumentBatch: async (id: string, documentId: string, batch: number) => (await apiFetch<{ data: DocumentSession }>(`/question-banks/${id}/documents/${documentId}/batches/${batch}`, { method: 'POST', body: {}, timeoutMs: 195_000 })).data,
     checkDocumentQuality: async (id: string, documentId: string, questions: DocumentDraft[]) => (await apiFetch<{ data: DocumentSession }>(`/question-banks/${id}/documents/${documentId}/quality`, { method: 'POST', body: { questions }, timeoutMs: 195_000 })).data,
-    regenerateDocumentDraft: async (id: string, documentId: string, draftId: string) => (await apiFetch<{ data: DocumentDraft }>(`/question-banks/${id}/documents/${documentId}/drafts/${draftId}/regenerate`, { method: 'POST', body: {}, timeoutMs: 195_000 })).data,
+    regenerateDocumentDraft: async (id: string, documentId: string, draftId: string, options?: RegenerateDraftOptions) => (await apiFetch<{ data: DocumentDraft }>(`/question-banks/${id}/documents/${documentId}/drafts/${draftId}/regenerate`, { method: 'POST', body: options ?? {}, timeoutMs: 195_000 })).data,
     importDocumentDrafts: async (id: string, documentId: string, questions: DocumentDraft[]) => (await apiFetch<{ data: { imported_count: number; question_ids: string[] } }>(`/question-banks/${id}/documents/${documentId}/import`, { method: 'POST', body: { questions }, timeoutMs: 60_000 })).data,
     list: (params: ListParams={}) => apiFetch<unknown>(`/question-banks${listQuery(params)?'?'+listQuery(params):''}`),
     get: (id: string, params:ListParams={}) => apiFetch<unknown>(`/question-banks/${id}${listQuery(params)?'?'+listQuery(params):''}`),
@@ -382,7 +383,18 @@ export const api = {
     detectionEvent: (body: unknown) => apiFetch<unknown>('/proctoring/detection-events', { method: 'POST', body }),
   },
   identity: {
-    verifyEntry: (examId: string, image: Blob, consent: boolean) => { const form = new FormData(); form.append('image', image, 'entry-verification.jpg'); form.append('consent', String(consent)); return apiUpload<EntryIdentityResult>(`/identity/exams/${examId}/verify-entry`, form); },
+    verifyEntry: (examId: string, image: Blob, consent: boolean) => {
+      const form = new FormData();
+      form.append('image', image, 'entry-verification.jpg');
+      form.append('consent', String(consent));
+      form.append('prepare_gaze', 'true');
+      return apiUpload<EntryIdentityResult>(`/identity/exams/${examId}/verify-entry`, form);
+    },
+    sampleEntryGaze: (proofId: string, image: Blob) => {
+      const form = new FormData();
+      form.append('frame', image, 'neutral.jpg');
+      return apiUpload<unknown>(`/proctoring/entry/${proofId}/gaze/frame`, form);
+    },
     status: async () => (await apiFetch<{ data: IdentityStatus }>('/identity/status')).data,
     enroll: (images: Blob[], consent: boolean) => { const form = new FormData(); images.forEach((image, index) => form.append(['front', 'left', 'right'][index], image, `identity-${index}.jpg`)); form.append('consent', String(consent)); return apiUpload<IdentityStatus>('/identity/enroll', form); },
     delete: () => apiFetch<void>('/identity', { method: 'DELETE' }),

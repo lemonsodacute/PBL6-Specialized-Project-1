@@ -15,7 +15,7 @@ const rows: AuditRow[] = [base,
   { ...base, id: 'settings', action: 'SYSTEM_SETTINGS_UPDATED', entity_type: 'system_settings', entity_id: null, target: null, metadata: { changes: { exam_require_camera: { old: false, new: true }, support_text: { old: 'Nội dung cũ', new: 'Nội dung mới' } } } },
   { ...base, id: 'unknown', action: 'unexpected_future_action', target: null, metadata: { unknown: { nested: ['do not render'] }, reason: { invalid: true } } },
 ];
-async function setup(page: Page) {
+async function setup(page: Page, total?: number) {
   await uiSession(page, 'admin');
   await page.context().addCookies([{ name: 'auth_token', value: `fixture.${Buffer.from(JSON.stringify({ role: 'admin' })).toString('base64url')}.signature`, url: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000' }]);
   const queries: URLSearchParams[] = [];
@@ -24,10 +24,33 @@ async function setup(page: Page) {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     const query = new URL(route.request().url()).searchParams; queries.push(query);
     const filtered = rows.filter(row => !query.get('action') || row.action === query.get('action'));
-    await route.fulfill({ headers, json: { data: filtered, meta: { total: filtered.length, page: 1, limit: 20 } } });
+    await route.fulfill({ headers, json: { data: filtered, meta: { total: total ?? filtered.length, page: Number(query.get('page') || 1), limit: 20 } } });
   });
   return queries;
 }
+
+test('audit log pagination keeps multi-digit numbers on one line', async ({ page }) => {
+  await setup(page, 1025);
+  await page.goto('/dashboard/action-logs?page=52');
+  const nav = page.getByRole('navigation', { name: 'Phân trang' });
+  const current = nav.getByRole('button', { name: 'Trang 52', exact: true });
+  await expect(current).toHaveAttribute('aria-current', 'page');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const number of [51, 52]) {
+      const button = nav.getByRole('button', { name: `Trang ${number}`, exact: true });
+      await expect(button).toHaveText(String(number));
+      const fits = await button.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length === 1 && element.scrollWidth <= element.clientWidth;
+      });
+      expect(fits, `Page ${number} at ${width}px`).toBe(true);
+    }
+    expect(await nav.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+});
 
 test('malformed and unknown metadata stays out of human summaries and is preserved for audit', () => {
   for (const metadata of [null, [], ['phone'], '{malformed', '{"fields":["phone"]}', { fields: [null, {}, ['phone']], reason: {}, unknown: { nested: true } }]) {

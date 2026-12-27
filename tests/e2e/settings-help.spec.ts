@@ -78,6 +78,23 @@ test('theme saves only after response, persists reload and system follows OS', a
   await expect(page.locator('input[type=file]')).toHaveCount(0);
 });
 
+test('topbar switches both themes and keeps settings in sync across reloads', async ({page}) => {
+  const state = await setup(page, 'student');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/student/settings');
+  const scheme = page.getByRole('combobox', { name: 'Chế độ giao diện', exact: true });
+  await expect(scheme).toHaveValue('light');
+  await page.getByRole('button', { name: 'Chuyển sang chế độ tối' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(scheme).toHaveValue('dark');
+  await page.reload();
+  await expect(scheme).toHaveValue('dark');
+  await page.getByRole('button', { name: 'Chuyển sang chế độ sáng' }).press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(scheme).toHaveValue('light');
+  expect(state.patches).toEqual([{ theme: 'dark' }, { theme: 'light' }]);
+});
+
 test('failed save leaves preference unchanged, exposes safe retry and no success', async ({page}) => {
   const state=await setup(page,'student'); await page.goto('/student/settings');
   const form=page.getByRole('form',{name:'Giao diện'});await form.getByLabel('Chế độ giao diện').selectOption('dark');

@@ -61,6 +61,7 @@
 }
 .bar:global(.topbar) :global(.topbar-title > svg),
 .bar:global(.topbar) :global(.notification-bell > svg),
+.bar:global(.topbar) .themeToggle > svg,
 .bar:global(.topbar) :global(.shell-menu-button > svg) {
   width: var(--shell-control-icon-size);
   height: var(--shell-control-icon-size);
@@ -68,6 +69,7 @@
 .bar:global(.topbar) :global(.header-actions) { gap: var(--shell-action-gap); flex: 0 1 auto; min-width: 0; }
 .bar:global(.topbar) :global(.notification-bell-wrap) { flex: 0 0 auto; }
 .bar:global(.topbar) :global(.notification-bell),
+.bar:global(.topbar) .themeToggle,
 .bar:global(.topbar) :global(.shell-menu-button) {
   flex-shrink: 0;
   width: var(--shell-control-size);
@@ -82,8 +84,21 @@
 .bar:global(.topbar) :global(.shell-menu-button) {
   background: var(--workspace-topbar-mint);
 }
+.bar:global(.topbar) .themeToggle:hover,
 .bar:global(.topbar) :global(.notification-bell):is(:hover, [aria-expanded='true']) {
   background: var(--workspace-topbar-yellow-hover);
+}
+.themeControl { position: relative; flex: none; }
+.themeError {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 12rem;
+  padding: 8px 12px;
+  border: 1px solid var(--workspace-topbar-outline);
+  border-radius: 8px;
+  color: var(--workspace-topbar-ink);
+  background: var(--workspace-topbar-bg);
 }
 .bar:global(.topbar) :global(.notification-count) {
   display: grid;

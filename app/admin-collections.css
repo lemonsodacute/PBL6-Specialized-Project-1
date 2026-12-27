@@ -9,7 +9,7 @@
 .app-shell[data-role='admin'] .admin-collection-toolbar { padding:0 24px 24px; container-type:inline-size; }
 .app-shell[data-role='admin'] .admin-collection-toolbar fieldset[role='search'] { margin:0; padding:0; border:0; border-radius:0; background:transparent; gap:12px; }
 .app-shell[data-role='admin'] .admin-collection-toolbar fieldset > label { min-width:110px; }
-.app-shell[data-role='admin'] .admin-collection-toolbar fieldset > label:first-child { flex:2 1 180px; }
+.app-shell[data-role='admin'] .admin-collection-toolbar fieldset > label:first-child { flex:2.6 1 250px; }
 .app-shell[data-role='admin'] .admin-collection-toolbar fieldset > label:not(:first-child) { flex:1 1 120px; }
 .app-shell[data-role='admin'] .admin-collection-toolbar fieldset > label:has(input[type='date']) { min-width:min(100%,140px); flex-basis:140px; }
 .app-shell[data-role='admin'] .admin-collection-toolbar :is(input,select) { height:44px; min-height:44px; border:1px solid var(--border-control); border-radius:10px; background:var(--surface); color:var(--text-primary); font-size:13px; font-weight:400; }
@@ -46,7 +46,15 @@
 .app-shell[data-role='admin'] .admin-collection .action-menu-trigger:hover { border-color:var(--border); background:var(--surface-muted); }
 .app-shell[data-role='admin'] .admin-collection-footer { padding:0 24px; }
 .app-shell[data-role='admin'] .admin-collection-footer > div { margin:0; padding:18px 0; font-size:12px; }
-.app-shell[data-role='admin'] .admin-collection-footer .ui-button { width:36px; min-width:36px; height:36px; min-height:36px; border-radius:9px; }
+.app-shell[data-role='admin'] .admin-collection-footer .ui-button {
+  width:max-content;
+  min-width:36px;
+  height:36px;
+  min-height:36px;
+  padding:0 6px;
+  white-space:nowrap;
+  border-radius:9px;
+}
 .app-shell[data-role='admin'] .admin-collection-footer .ui-field { height:36px; min-height:36px; border-radius:9px; font-size:12px; }
 .app-shell[data-role='admin'] .admin-collection-body > :is(.empty-state,.loading-skeleton,.admin-list-error,.admin-list-empty) { padding:24px; }
 .app-shell[data-role='admin'] .admin-list-error { color:var(--text-secondary); }

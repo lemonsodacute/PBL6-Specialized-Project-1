@@ -11,6 +11,7 @@ import { AIChatbox } from '@/components/ui/AIChatbox';
 import { LoadingSkeleton } from '@/components/ui/Feedback';
 import { useDialogFocus } from '@/components/ui/useDialogFocus';
 import { NotificationBell } from './NotificationBell';
+import { ThemeToggle } from './ThemeToggle';
 import { AccountMenu } from './AccountMenu';
 import { SidebarNavGroup } from './SidebarNavGroup';
 import { SidebarHint } from './SidebarHint';
@@ -158,7 +159,7 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
           <ArrowRight className={teacherStyles.contextArrow} size={17} aria-hidden="true"/>
           <span className={teacherStyles.currentPage} aria-current="page" title={currentSection}>{currentSection}</span>
         </nav>:<div className="topbar-title">{area}</div>}
-        <div className="header-actions">{showNotifications && <NotificationBell />}<AccountMenu user={user} onLogout={() => { logout(); router.push('/login'); }} /></div>
+        <div className="header-actions"><ThemeToggle />{showNotifications && <NotificationBell />}<AccountMenu user={user} onLogout={() => { logout(); router.push('/login'); }} /></div>
       </header>}
       <main id="main-content" tabIndex={-1} className={`shell-content ${contentClassName}`}>{children}</main>
       {student && !examFocus && <footer className="student-footer">Hệ thống thi trực tuyến ProctoOwl</footer>}

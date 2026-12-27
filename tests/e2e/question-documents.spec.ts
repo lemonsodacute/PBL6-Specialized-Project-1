@@ -962,3 +962,36 @@ test('student attempt renders a private question image with its attempt scope', 
   await expect.poll(() => picture.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole('radio')).toHaveCount(2);
 });
+
+test('single and bulk improvement both use current teacher edits', async ({ page }) => {
+  const state = await setup(page, true);
+  state.session.config = { mode: 'generate', count: 2, question_type: 'mcq_single', difficulty: 'medium', topic: null };
+  state.session.batches = [{ index: 0, count: 2, complete: true }];
+  const check = { status: 'pass' as const, flags: [], grounded: true, assessed_difficulty: null, fingerprint: 'a'.repeat(64) };
+  state.session.questions = [draft(1, { quality_check: check }), draft(2, { quality_check: check })];
+  const sent: DocumentDraft[] = [];
+  await page.route('**/documents/*/drafts/*/regenerate', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    const { mode, current_draft: current } = route.request().postDataJSON();
+    expect(mode).toBe('improve');
+    sent.push(current);
+    return respond(route, { ...current, content: 'Đã cải thiện. ' + current.content, quality_check: check });
+  });
+  await page.goto(base + '?document=' + documentId);
+  const edits = ['Thẻ nào dùng để tạo một liên kết?', 'CSS quy định màu chữ bằng thuộc tính nào?'];
+  for (const [index, content] of edits.entries()) {
+    await page.getByRole('button', { name: 'Sửa', exact: true }).nth(index).click();
+    await page.locator('.question-form textarea').first().fill(content);
+    await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
+    if (index === 0) {
+      await page.getByRole('button', { name: 'Cải thiện bằng AI' }).click();
+      await page.getByRole('button', { name: 'Cải thiện ngay' }).click();
+    } else {
+      await page.getByRole('button', { name: 'Cải thiện 1 câu cần xem lại' }).click();
+    }
+    await expect(page.getByText('Đã cải thiện. ' + content, { exact: true })).toBeVisible();
+  }
+  expect(sent.map(item => item.content)).toEqual(edits);
+  expect(sent.map(item => item.id)).toEqual(state.session.questions.map(item => item.id));
+  expect(state.imported).toHaveLength(0);
+});

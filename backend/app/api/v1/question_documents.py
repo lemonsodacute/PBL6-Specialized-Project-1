@@ -22,7 +22,7 @@ from app.api.deps import roles
 from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import Question, QuestionBank, User, UserRole
-from app.schemas.question_documents import DraftConfiguration, ImportDrafts, QualityReviewInput
+from app.schemas.question_documents import DraftConfiguration, ImportDrafts, QualityReviewInput, RegenerateDraftInput
 from app.core.config import get_settings
 from app.services.question_document_extract import DocumentError, MAX_FILE_BYTES, validate_file
 from app.services import question_document_drafts as storage
@@ -31,7 +31,7 @@ from app.services.question_generation import generation_available, get_question_
 from app.services.ai_provider import provider_status, ai_trace
 from app.services.ai_metrics import generation as measured_generation
 from app.services.audit import record_audit
-from app.services.question_quality import near_duplicate, review_drafts, summarize
+from app.services.question_quality import fingerprint, near_duplicate, review_drafts, summarize
 
 _extract_slots = BoundedSemaphore(2)
 WORKER = Path(__file__).resolve().parents[3] / 'scripts' / 'question_document_worker.py'
@@ -47,7 +47,7 @@ class DocumentRoute(APIRoute):
             except DocumentError as exc:
                 ai_trace('document_error', error_code=exc.code, error_type='DocumentError')
                 status = (404 if exc.code == 'DOCUMENT_NOT_FOUND' else 410 if exc.code == 'DOCUMENT_EXPIRED'
-                          else 409 if exc.code in {'DOCUMENT_BUSY', 'DOCUMENT_ALREADY_IMPORTED', 'DUPLICATE_QUESTIONS'}
+                          else 409 if exc.code in {'DRAFT_CHANGED', 'DOCUMENT_BUSY', 'DOCUMENT_ALREADY_IMPORTED', 'DUPLICATE_QUESTIONS'}
                           else 413 if exc.code == 'DOCUMENT_TOO_LARGE'
                           else 503 if exc.code in {'AI_NOT_CONFIGURED', 'AI_PROVIDER_UNAVAILABLE', 'GENERATION_NOT_CONFIGURED', 'GENERATION_UNAVAILABLE', 'DOCUMENT_STORAGE_ERROR'}
                           else 429 if exc.code == 'AI_RATE_LIMITED'
@@ -122,7 +122,8 @@ def capabilities(bank_id: UUID, db: Session = Depends(get_db), user: User = Depe
     return ok({'generation_available': generation_available(), 'max_file_bytes': MAX_FILE_BYTES,
                'provider_status': provider_status(), 'supports_text': True,
                'max_questions': 100, 'formats': ['pdf', 'docx'],
-               'vision_available': get_question_generation_provider().supports_vision})
+               'vision_available': get_question_generation_provider().supports_vision,
+               'supports_custom_instructions': True, 'supports_ai_improve': True})
 
 
 @router.post('/{bank_id}/documents')
@@ -269,6 +270,20 @@ def generate_batch(bank_id: UUID, document_id: UUID, batch_index: int,
         return ok(storage.public_session(session))
 
 
+def _apply_draft_edits(session, original, incoming):
+    # Only editable values come from the browser. Resolve all references on the server.
+    if str(incoming.id) != original['id'] or incoming.source_chunk_id != original['source_chunk_id']:
+        raise DocumentError('INVALID_DRAFT', 'Bản nháp không khớp với nguồn của câu hỏi.')
+    images = {image['id']: image for image in session.get('images', [])}
+    expected = {image['id'] for image in original.get('images', [])}
+    selected = [str(image.id) for image in incoming.images]
+    if not expected.issubset(selected) or not set(selected).issubset(images) or len(set(selected)) != len(selected):
+        raise DocumentError('INVALID_DRAFT', 'Hình ảnh đi kèm chưa khớp với tài liệu.')
+    fields = {'content', 'type', 'difficulty', 'topic', 'default_points', 'options', 'answers', 'explanation'}
+    return {**original, **incoming.model_dump(mode='json', include=fields),
+            'images': [images[image_id] for image_id in selected]}
+
+
 @router.post('/{bank_id}/documents/{document_id}/quality')
 def check_draft_quality(bank_id: UUID, document_id: UUID, payload: QualityReviewInput,
                        db: Session = Depends(get_db), user: User = Depends(actor)):
@@ -285,16 +300,7 @@ def check_draft_quality(bank_id: UUID, document_id: UUID, payload: QualityReview
                 drafts = [dict(draft) for draft in originals.values()]
                 break
             original = originals[str(incoming.id)]
-            draft = dict(original)
-            for key in ('content', 'type', 'difficulty', 'topic', 'default_points', 'options', 'answers', 'explanation'):
-                draft[key] = incoming.model_dump(mode='json')[key]
-            images = {image['id']: image for image in session.get('images', [])}
-            expected = {image['id'] for image in original.get('images', [])}
-            selected = {str(image.id) for image in incoming.images}
-            if not expected.issubset(selected) or not selected.issubset(images) or len(selected) != len(incoming.images):
-                raise DocumentError('INVALID_DRAFT', 'Hình ảnh đi kèm chưa khớp với tài liệu.')
-            draft['images'] = [images[str(image.id)] for image in incoming.images]
-            drafts.append(draft)
+            drafts.append(_apply_draft_edits(session, original, incoming))
         excluded = list(db.scalars(select(Question.content).where(Question.question_bank_id == bank_id)))
         db.rollback()
         settings = get_settings()
@@ -313,6 +319,7 @@ def check_draft_quality(bank_id: UUID, document_id: UUID, payload: QualityReview
 
 @router.post('/{bank_id}/documents/{document_id}/drafts/{draft_id}/regenerate')
 def regenerate_draft(bank_id: UUID, document_id: UUID, draft_id: UUID,
+                     payload: RegenerateDraftInput | None = None,
                      db: Session = Depends(get_db), user: User = Depends(actor)):
     require_bank(db, bank_id, user)
     user_id = user.id
@@ -324,14 +331,46 @@ def regenerate_draft(bank_id: UUID, document_id: UUID, draft_id: UUID,
         source = next((chunk for chunk in session['chunks'] if chunk['id'] == old['source_chunk_id']), None)
         if source is None:
             raise DocumentError('INVALID_DRAFT', 'Không tìm thấy phần nguồn của câu hỏi.')
-        excluded = [question['content'] for question in session['questions']]
+        mode = payload.mode if payload else 'regenerate'
+        instruction = payload.instruction if payload else None
+        effective_config = dict(session['config'])
+        if payload and payload.current_draft is not None:
+            if mode != 'improve':
+                raise DocumentError('INVALID_DRAFT', 'Chỉ gửi bản chỉnh sửa khi cải thiện câu hỏi.')
+            current = payload.current_draft
+            if current.quality_check and current.quality_check.fingerprint != fingerprint(old):
+                raise DocumentError('DRAFT_CHANGED', 'Bản nháp đã thay đổi. Hãy sao chép phần bạn sửa trước khi tải lại.')
+            edited = _apply_draft_edits(session, old, current)
+            if fingerprint(edited) != fingerprint(old):
+                # The saved assessment describes the old question, not the teacher's edits.
+                edited['quality_check'] = None
+            if not instruction and edited['content'] != old['content']:
+                effective_config['preserve_stem'] = True
+            old = edited
+            effective_config.update(question_type=old['type'], topic=old['topic'],
+                                    difficulty=old.get('difficulty') or effective_config['difficulty'])
+            source = {**source, 'image_ids': list(dict.fromkeys(
+                [*source.get('image_ids', []), *(image['id'] for image in old['images'])]))}
+        if payload and payload.difficulty:
+            effective_config['difficulty'] = payload.difficulty
+        if instruction and mode == 'regenerate':
+            base_guidance = effective_config.get('custom_instructions')
+            effective_config['custom_instructions'] = (f'{base_guidance}\n{instruction}'[:500] if base_guidance else instruction)
+        bank_contents = list(db.scalars(select(Question.content).where(Question.question_bank_id == bank_id)))
+        if mode == 'improve':
+            excluded = bank_contents + [question['content'] for question in session['questions'] if question['id'] != str(draft_id)]
+        else:
+            excluded = bank_contents + [question['content'] for question in session['questions']]
         db.rollback()
         replacements = measured_generation(db, user, session, storage.generation_sources(session, [source]),
-            {source['id']: 1}, excluded, get_question_generation_provider(), replacement_id=draft_id)
+            {source['id']: 1}, excluded, get_question_generation_provider(), replacement_id=draft_id,
+            config_override=effective_config, improve_draft=old if mode == 'improve' else None, instruction=instruction)
         if not replacements:
             raise DocumentError('INVALID_GENERATION', 'Phần nguồn chưa đủ thông tin để tạo câu khác. Bản nháp hiện tại được giữ nguyên.')
         generated = replacements[0]
         generated['id'] = str(draft_id)
+        if mode == 'improve':
+            generated['default_points'] = old['default_points']
         require_bank(db, bank_id, user)
         session['questions'] = [generated if question['id'] == str(draft_id) else question for question in session['questions']]
         duplicate_flags(db, bank_id, session['questions'])

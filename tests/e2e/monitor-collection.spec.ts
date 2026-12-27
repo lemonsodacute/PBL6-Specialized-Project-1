@@ -65,6 +65,7 @@ for (const width of [375, 768, 1440]) test(`monitor collection layout, metrics a
   await expect(active.locator('dd').first()).toHaveText('6');
   await expect(active.getByRole('link', { name: 'Mở giám sát: Đề thi active-0', exact: true })).toHaveAttribute('href', '/dashboard/monitor/active-0');
   await expect(page.getByRole('link', { name: 'Xem báo cáo: Đề thi ended', exact: true })).toHaveAttribute('href', '/dashboard/monitor/ended');
+  await expect(page.getByRole('link', { name: 'Làm thử: Đề thi ended', exact: true })).toHaveAttribute('href', '/dashboard/exams/ended/preview?practice=1');
   await expect(page.getByRole('navigation', { name: 'Phân trang', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Số kết quả mỗi trang' })).toHaveCount(0);
   await expect(page.getByText('Đã xuất bản', { exact: true })).toHaveCount(0);
@@ -104,4 +105,24 @@ test('monitor pagination retains filters and missing summary never creates zero 
   await page.reload();
   await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toHaveValue('ended');
   await expect(page.getByRole('link', { name: 'Xem báo cáo: Đề thi ended', exact: true })).toBeVisible();
+});
+
+test('completed exams form a compact archive with separate practice and report links', async ({page}, info) => {
+  await monitoringAPI(page);
+  const titles = ['Test AI procto','Thực hành Quản trị mạng','Quản trị mạng','Bài tập Quản trị mạng','Kiểm tra giữa kỳ học phần Công nghệ phần mềm','Demo Exam 1'];
+  const rows = titles.map((title, i) => ({...exam(String(i),'closed'), title}));
+  const headers = {'access-control-allow-origin':'http://localhost:3000','access-control-allow-credentials':'true'};
+  await page.route('**/api/v1/exams?**', route => {
+    const data = new URL(route.request().url()).searchParams.get('status') === 'closed' ? rows : [];
+    return route.fulfill({headers, json:{data,meta:{total:data.length}}});
+  });
+  await page.goto('/dashboard/monitor');
+  const table = page.getByRole('table', {name:'Đã kết thúc'});
+  await expect(table.getByRole('link', {name:/Làm thử:/})).toHaveCount(rows.length);
+  await expect(table.getByRole('link', {name:/Xem báo cáo:/})).toHaveCount(rows.length);
+  for (const width of [1880, 1200, 390]) {
+    await page.setViewportSize({width,height:900});
+    expect(await table.evaluate(t => t.scrollWidth <= t.parentElement!.clientWidth + 1)).toBe(true);
+    await page.screenshot({path:info.outputPath('archive-' + width + '.png')});
+  }
 });

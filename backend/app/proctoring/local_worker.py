@@ -9,6 +9,8 @@ from app.proctoring.adapters import RawPrediction
 from app.proctoring.contracts import EvidenceSummary, SafeMetadata
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.gaze_window import GazeWindow
+from app.proctoring.local_policy import (OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
+    box_area, box_iou, touches_frame)
 from app.proctoring.evidence_buffer import GazeEvidenceBuffer
 from proctor_worker.protocol import KEY_FILE, URL, Result
 
@@ -43,16 +45,51 @@ DIRECTION_STATES = {
 
 
 
+def handheld_candidates(groups, label):
+    people = [p.bbox for p in groups['person'] if p.confidence >= OBJECT_MIN_CONFIDENCE]
+    rival = 'book' if label == 'cell phone' else 'cell phone'
+    candidates = []
+    for box in groups[label]:
+        if box.confidence < OBJECT_MIN_CONFIDENCE or not box_area(box.bbox):
+            continue
+        conflicts = [b for b in groups[rival] if b.confidence >= OBJECT_MIN_CONFIDENCE
+                     and box_iou(b.bbox, box.bbox) >= .45]
+        # One region with competing labels produces at most one review suggestion.
+        if any((b.confidence, b.class_id) > (box.confidence, box.class_id) for b in conflicts):
+            continue
+        if conflicts or any(box_iou(b.bbox, box.bbox) >= .35 for b in groups['laptop']):
+            context = 'ambiguous'
+        elif len(people) != 1:
+            context = 'unknown'
+        else:
+            left, top, right, bottom = people[0]
+            x1, y1, x2, y2 = box.bbox
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            if not (left < cx < right and top < cy < bottom):
+                context = 'background'
+            elif cy < top + (bottom - top) / 3:
+                # A hand resting on the face can resemble a handset.
+                context = 'ambiguous'
+            else:
+                context = 'foreground'
+        complete = not touches_frame(box.bbox)
+        clear = complete and context == 'foreground' and box.confidence >= OBJECT_WARNING_CONFIDENCE
+        candidates.append(((clear, complete, box.confidence), box, context))
+    return candidates
+
+
 class LocalWorkerAdapter:
     def __init__(self, module):
         self.module = module
         self.client = None
         self.previous = None
         self.latest_calibration_sample = None
+        self.preview_face = None
         # Stored on the per-attempt adapter, never in the shared inference
         # worker, to prevent baseline mixing between different students.
         self.gaze_baseline = None
         self.gaze_calibration_start = None
+        self.last_neutral_sample = None
         self.gaze_calibration_samples = deque(maxlen=120)
         self.gaze_smooth = defaultdict(lambda: deque(maxlen=3))
         self.gaze_direction = None
@@ -90,7 +127,7 @@ class LocalWorkerAdapter:
     def calibration_progress(self):
         # Public status only. No biometric coordinates or behavioral verdicts.
         return {'status': self.gaze_calibration_status,
-                'valid_frames': min(GAZE_CALIBRATION_MIN_FRAMES, len(self.gaze_calibration_samples)),
+                'valid_frames': GAZE_CALIBRATION_MIN_FRAMES if self.gaze_baseline is not None else min(GAZE_CALIBRATION_MIN_FRAMES, len(self.gaze_calibration_samples)),
                 'required_frames': GAZE_CALIBRATION_MIN_FRAMES}
 
     async def start(self, context):
@@ -105,7 +142,7 @@ class LocalWorkerAdapter:
         if self.client:
             await self.client.aclose()
 
-    async def process_frame(self, frame):
+    async def read_observation(self, frame):
         diagnostic('worker_request', trace=frame.trace_id, module=self.module)
         response = await self.client.post('/infer', params={'module':self.module},
             headers={'Content-Type':frame.content_type, **({'X-Proctor-Trace':frame.trace_id} if frame.trace_id else {})}, content=frame.content)
@@ -122,10 +159,14 @@ class LocalWorkerAdapter:
                     for label in ('cell phone','person','book','smartwatch'))} if observation else {}))
         if observation is None or observation.status != 'OK':
             raise RuntimeError('Module unavailable')
+        return observation
+
+    async def process_frame(self, frame):
+        observation = await self.read_observation(frame)
         if self.module == 'gaze':
             predictions = self.gaze_predictions(observation, frame.occurred_at)
             self.evidence_buffer.observe(frame, self.gaze_directions,
-                valid=self.gaze_baseline is not None and self.gaze_state != 'GAZE_INVALID')
+                valid=self.valid_direction_sample())
             if settings.ENVIRONMENT.lower() in {'development', 'dev', 'local'} and settings.PROCTOR_GAZE_CALIBRATION:
                 self.latest_calibration_sample = {
                     'timestamp': frame.occurred_at.isoformat(),
@@ -157,14 +198,29 @@ class LocalWorkerAdapter:
         for box in observation.detections:
             groups[box.class_name].append(box)
         candidates = []
+        preview = [b for b in observation.detections if b.class_name not in ('cell phone', 'book')]
         for label in ('cell phone', 'book', 'smartwatch', 'headphone', 'person'):
             boxes = sorted(groups[label], key=lambda box: box.confidence, reverse=True)
+            metadata = SafeMetadata()
+            if label in ('cell phone', 'book'):
+                ranked = handheld_candidates(groups, label)
+                if not ranked:
+                    continue
+                (clear, _, _), best, context = max(ranked, key=lambda item: item[0])
+                boxes = [best]
+                metadata = SafeMetadata(object_context=context, label=label, model_version='yolo26n_lan4_6cls')
+                if clear:
+                    preview.append(best)
             needed = 2 if label == 'person' else 1
             if len(boxes) < needed:
                 continue
             candidates.append(RawPrediction(label='multiple_people' if needed == 2 else label,
-                confidence=boxes[needed-1].confidence, occurred_at=frame.occurred_at,
+                confidence=boxes[needed-1].confidence, occurred_at=frame.occurred_at, metadata=metadata,
                 evidence=EvidenceSummary(timestamp=frame.occurred_at, bounding_boxes=[b.bbox for b in boxes[:20]])))
+        self.preview_boxes = [{'class_id': b.class_id, 'bbox': b.bbox} for b in preview[:32]]
+        if settings.ENVIRONMENT.lower() in {'development', 'dev', 'local'}:
+            self.raw_preview_boxes = [{'class_id': b.class_id, 'bbox': b.bbox}
+                                      for b in observation.detections[:32]]
         return candidates
 
     def reset_tracking(self):
@@ -177,18 +233,34 @@ class LocalWorkerAdapter:
         self.gaze_last_pose = None
         if self.gaze_baseline is None:
             self.gaze_calibration_start = None
+            self.last_neutral_sample = None
             self.gaze_calibration_samples.clear()
+
+    def valid_direction_sample(self):
+        # Unknown eyes alone are not a neutral return. A measured head turn
+        # is still usable for the short-glance window and its evidence.
+        return self.gaze_baseline is not None and (
+            self.gaze_state != 'GAZE_INVALID' or bool(self.gaze_directions))
 
     def gaze_predictions(self, observation, stamp):
         predictions = self.direction_predictions(observation, stamp)
         pattern = self.gaze_window.update(stamp.timestamp(), self.gaze_directions,
-            valid=self.gaze_baseline is not None and self.gaze_state != 'GAZE_INVALID')
+            valid=self.valid_direction_sample())
         if pattern:
             predictions.append(RawPrediction(label='LIEC_LAP_LAI', occurred_at=stamp,
                 metadata=SafeMetadata(label='LIEC_LAP_LAI', gaze_window=pattern)))
         return predictions
 
     def direction_predictions(self, observation, stamp):
+        self.preview_face = None
+        if observation.status == 'OK':
+            reason = observation.quality_reason
+            if not observation.face_detected:
+                reason = 'missing'
+            elif observation.blink:
+                reason = 'eyes'
+            if reason or observation.face_bbox:
+                self.preview_face = {'bbox': observation.face_bbox, 'status': reason or 'detected'}
         neutral = [RawPrediction(label='BINH_THUONG', occurred_at=stamp)]
         if self.previous is not None and stamp <= self.previous:
             self.reset_tracking()
@@ -207,6 +279,20 @@ class LocalWorkerAdapter:
         if not observation.face_detected:
             self.reset_tracking()
             return [RawPrediction(label='KHONG_THAY_MAT', occurred_at=stamp)]
+        # An ordinary blink is not a calibration sample. Allow it to drop out
+        # only inside the existing gap between valid neutral observations.
+        # Never bridge a blink while timing a head turn or an eye movement.
+        if self.gaze_baseline is None and self.last_neutral_sample is not None:
+            if (stamp-self.last_neutral_sample).total_seconds() > GAZE_MAX_GAP_SECONDS:
+                self.reset_tracking()
+            elif (observation.blink is True
+                  and (observation.tracking_valid or (observation.quality_reason == 'eyes'
+                       and observation.reference_pose is not None))
+                  and observation.measurement_source == self.gaze_measurement_source
+                  and all(value is not None and abs(value) <= limit for value, limit in
+                          zip(observation.reference_pose or (observation.yaw, observation.pitch, observation.roll),
+                              (CALIBRATION_LIMITS['yaw'], CALIBRATION_LIMITS['pitch'], CALIBRATION_LIMITS['roll'])))):
+                return neutral
         # Missing blendshapes must not fall back to uncalibrated absolute pitch
         # or an iris ratio that cannot resolve vertical gaze.
         if (not observation.tracking_valid or observation.blink is not False
@@ -258,6 +344,7 @@ class LocalWorkerAdapter:
                 return neutral
             if self.gaze_calibration_start is None:
                 self.gaze_calibration_start = stamp
+            self.last_neutral_sample = stamp
             self.gaze_calibration_samples.append(values)
             elapsed = (stamp-self.gaze_calibration_start).total_seconds()
             if elapsed < GAZE_CALIBRATION_SECONDS or len(self.gaze_calibration_samples) < GAZE_CALIBRATION_MIN_FRAMES:
@@ -288,13 +375,17 @@ class LocalWorkerAdapter:
         hy = (smooth['pitch']-base['pitch']) / GAZE_PITCH_SCALE
         ex = (smooth['eye_h']-base['eye_h']) / GAZE_EYE_H_SCALE
         ey = (smooth['eye_v']-base['eye_v']) / GAZE_EYE_V_SCALE
+        eyes_valid = True
         if source == 'iris_pnp':
             dx = [smooth[f'iris_{side}_x']-base[f'iris_{side}_x'] for side in ('left', 'right')]
             dy = [smooth[f'iris_{side}_y']-base[f'iris_{side}_y'] for side in ('left', 'right')]
             if abs(dx[0]-dx[1]) > .35 or abs(dy[0]-dy[1]) > .35:
-                self.reset_tracking()
-                return neutral
-            ex, ey = sum(dx) / (2 * GAZE_EYE_H_SCALE), sum(dy) / (2 * GAZE_EYE_V_SCALE)
+                # The worker already validated pose and tracking. During a
+                # turn one iris can be foreshortened. Drop only eye directions.
+                eyes_valid = False
+                ex = ey = 0.
+            else:
+                ex, ey = sum(dx) / (2 * GAZE_EYE_H_SCALE), sum(dy) / (2 * GAZE_EYE_V_SCALE)
         roll = (smooth['roll']-base['roll']) / GAZE_ROLL_THRESHOLD
         strengths = {
             'QUAY_SANG_PHAI': max(0., hx), 'QUAY_SANG_TRAI': max(0., -hx),
@@ -311,7 +402,8 @@ class LocalWorkerAdapter:
         self.gaze_direction = max(self.gaze_directions, key=strengths.get) if self.gaze_directions else None
         eyes = [label for label in self.gaze_directions if label.startswith('LIEC_')]
         heads = [label for label in self.gaze_directions if label not in eyes]
-        self.gaze_state = DIRECTION_STATES[max(eyes, key=strengths.get)] if eyes else 'GAZE_CENTER'
+        self.gaze_state = DIRECTION_STATES[max(eyes, key=strengths.get)] if eyes else (
+            'GAZE_CENTER' if eyes_valid else 'GAZE_INVALID')
         self.head_state = DIRECTION_STATES[max(heads, key=strengths.get)] if heads else 'HEAD_NEUTRAL'
         if not self.gaze_directions:
             return neutral
