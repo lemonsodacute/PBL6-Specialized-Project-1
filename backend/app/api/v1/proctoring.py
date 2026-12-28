@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket
 from sqlalchemy import select
@@ -15,6 +15,8 @@ from app.services.attempts import finalize_expired_attempt
 # Preserve the existing recording feature; media routes enforce private access.
 RECORDING_DIR = Path(__file__).resolve().parents[3] / 'uploads' / 'recordings'
 MAX_RECORDING_BYTES = 500 * 1024 * 1024
+MAX_RECORDING_PARTS = 30
+MAX_ATTEMPT_RECORDING_BYTES = 2 * 1024 * 1024 * 1024
 
 router = APIRouter()
 
@@ -31,6 +33,25 @@ def _attempt_access(attempt: ExamAttempt | None, user: User, db: Session) -> tup
         from fastapi import HTTPException
         raise HTTPException(403, detail={'code': 'FORBIDDEN', 'message': 'You cannot access this attempt', 'details': None})
     return attempt, exam
+
+
+def recording_parts(attempt_id: UUID) -> list[Path]:
+    """Every upload of an attempt, oldest first: <id>.webm, <id>-2.webm, ..."""
+    names = [f'{attempt_id}.webm', *(f'{attempt_id}-{number}.webm' for number in range(2, MAX_RECORDING_PARTS + 1))]
+    return [path for path in (RECORDING_DIR / name for name in names) if path.is_file()]
+
+
+def _store_part(attempt_id: UUID, temporary: Path) -> Path | None:
+    """Move an upload to the first free name. An existing recording is never replaced."""
+    for number in range(1, MAX_RECORDING_PARTS + 1):
+        target = RECORDING_DIR / (f'{attempt_id}.webm' if number == 1 else f'{attempt_id}-{number}.webm')
+        try:
+            target.touch(exist_ok=False)  # Atomically reserve the name against a simultaneous upload.
+        except FileExistsError:
+            continue
+        temporary.replace(target)
+        return target
+    return None
 
 
 @router.post('/sessions/{attempt_id}')
@@ -81,22 +102,31 @@ async def upload_recording(
     if not session:
         raise HTTPException(404, detail={'code': 'PROCTORING_SESSION_NOT_FOUND', 'message': 'Proctoring session not found', 'details': None})
     RECORDING_DIR.mkdir(parents=True, exist_ok=True)
-    destination = RECORDING_DIR / f'{attempt.id}.webm'
+    # The browser uploads once per camera stream, so one attempt can have several
+    # parts. Keep all of them: a later upload must not erase earlier evidence.
+    previous = sum(path.stat().st_size for path in recording_parts(attempt.id))
+    temporary = RECORDING_DIR / f'{uuid4().hex}.part'
     size = 0
     try:
-        with destination.open('wb') as output:
+        with temporary.open('wb') as output:
             while chunk := await recording.read(1024 * 1024):
                 size += len(chunk)
-                if size > MAX_RECORDING_BYTES:
-                    destination.unlink(missing_ok=True)
-                    raise HTTPException(413, detail={'code': 'RECORDING_TOO_LARGE', 'message': 'Recording exceeds the 500 MB limit', 'details': None})
+                if size > MAX_RECORDING_BYTES or previous + size > MAX_ATTEMPT_RECORDING_BYTES:
+                    raise HTTPException(413, detail={'code': 'RECORDING_TOO_LARGE', 'message': 'Recording exceeds the size limit', 'details': None})
                 output.write(chunk)
+        if not size:
+            raise HTTPException(422, detail={'code': 'EMPTY_RECORDING', 'message': 'Recording is empty', 'details': None})
+        stored = _store_part(attempt.id, temporary)
+        if stored is None:
+            raise HTTPException(409, detail={'code': 'TOO_MANY_RECORDINGS', 'message': 'This attempt already has the maximum number of recordings', 'details': None})
     finally:
+        temporary.unlink(missing_ok=True)
         await recording.close()
+    # The first part stays the primary link; the attempt timeline lists every part.
     session.full_recording_url = f'/uploads/recordings/{attempt.id}.webm'
     session.ended_at = datetime.now(timezone.utc)
     db.commit()
-    return ok({'attempt_id': attempt.id, 'recording_url': session.full_recording_url, 'size_bytes': size})
+    return ok({'attempt_id': attempt.id, 'recording_url': f'/uploads/recordings/{stored.name}', 'size_bytes': size})
 
 
 @router.post('/detection-events')

@@ -1066,6 +1066,27 @@ for (const scenario of ['quiet','blue-obstruction','missing-face','fallback'] as
   });
 }
 
+test('client screening: a random server check gets frames even when nothing looks wrong', async ({ page }) => {
+  test.setTimeout(65000);
+  await setup(page);
+  await page.addInitScript(() => sessionStorage.setItem('qa-plain', '1'));
+  let uploads = 0;
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route, { data: {
+    enabled: true, frame_interval_ms: 250, client_screening: { version: 1, objects: true, gaze: false },
+    spot_check_frames: Math.max(0, 3 - uploads),
+  } }));
+  await page.route('**/proctoring/sessions/attempt-ux/frame', route => {
+    if (route.request().method() === 'POST') uploads++;
+    return respond(route, { data: { processed: true } });
+  });
+  await enter(page);
+  await expect(page.getByText(/AI đang chạy trên máy bạn/)).toBeVisible({ timeout: 28000 });
+  await expect.poll(() => uploads, { timeout: 12000 }).toBe(3);
+  // The burst ends by itself; the browser then goes back to local screening.
+  await page.waitForTimeout(3000);
+  expect(uploads).toBe(3);
+});
+
 test('client screening switches back to quiet after checking a recorded head turn', async ({page})=>{
   test.setTimeout(65000);
   const fs = await import('node:fs');

@@ -196,6 +196,7 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
       {lock && <ReopenPanel lock={lock} busy={reopening || loading || error} onReopen={reopen} />}
       {reopenError && <p role="alert">{reopenError}</p>}
       <dl className={styles.facts}><div><dt>Trạng thái lượt thi</dt><dd>{lock ? 'Tạm khóa' : attemptLabels[data.status]||data.status}</dd></div><div><dt>Mức cảnh báo cao nhất</dt><dd>{data.summary?.highest_severity?severityLabels[data.summary.highest_severity]:'Không có cảnh báo'}</dd></div><div><dt>Bắt đầu làm bài</dt><dd>{data.started_at?eventDate(data.started_at):'Chưa bắt đầu'}</dd></div><div><dt>{lock ? 'Tạm khóa lúc' : 'Nộp bài'}</dt><dd>{data.submitted_at?eventDate(data.submitted_at):'Chưa nộp'}</dd></div></dl>
+      {data.camera_input === 'missing' && <p className={styles.disclaimer} role="status">AI ở máy chủ không nhận được ảnh từ bài thi này trong 3 phút qua. Nguyên nhân có thể là mạng yếu, đóng trang hoặc trình duyệt bị can thiệp. Hãy xem camera hoặc liên hệ sinh viên.</p>}
       {data.gaze_calibrated === false && <p className={styles.disclaimer}>Chưa có mốc nhìn thẳng cho lượt thi này. Hệ thống chưa thể xác định hướng quay đầu hoặc liếc mắt. Nhận diện vật thể hoạt động độc lập.</p>}
       {data.gaze_calibrated === true && <p className={styles.muted}>Đã hiệu chuẩn hướng nhìn cho lượt thi này.</p>}
       {data.summary && <div className={styles.metrics}>{[['Tổng cảnh báo',data.summary.total],['Chưa xem',data.summary.new],['Đã xác nhận',data.summary.confirmed],['Đã bỏ qua',data.summary.dismissed]].map(([label,count])=><div className={styles.metric} key={label}><span>{label}</span><strong>{count}</strong></div>)}</div>}
@@ -203,7 +204,9 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
       {simulated && <p className={styles.simulation}>Mô phỏng · Chỉ các cảnh báo kiểm thử.</p>}
       {((data.status === 'in_progress' && onCamera) || data.recording_url) && <div className={styles.detailActions}>
         {data.status === 'in_progress' && onCamera && <Button onClick={() => onCamera(attemptId, data.student.full_name)}>Xem camera realtime</Button>}
-        {data.recording_url && <a className="ui-button ui-button-outline" href={root + data.recording_url} target="_blank" rel="noreferrer">Mở video bản ghi</a>}
+        {(data.recordings?.length ? data.recordings : data.recording_url ? [{ url: data.recording_url, uploaded_at: '' }] : []).map((part, index, parts) =>
+          <a key={part.url} className="ui-button ui-button-outline" href={root + part.url} target="_blank" rel="noreferrer">
+            {parts.length === 1 ? 'Mở video bản ghi' : `Bản ghi ${index + 1} (${eventDate(part.uploaded_at)})`}</a>)}
       </div>}
       <ol className={styles.history}>{data.entries.map(item => <li key={item.id} className={item.event?.has_snapshot ? styles.withImage : undefined}><time dateTime={item.at}>{eventDate(item.at)}</time><div>
         {item.event ? <button type="button" className={styles.timelineLink} onClick={() => onEvent(item.event!.id)}>{eventLabel(item.event)}</button>

@@ -12,3 +12,10 @@
 8. **Dependency/lint:** runtime npm audit đã hết advisory sau cập nhật Next.js/PostCSS. Dev toolchain ESLint/fast-glob còn advisory braces chưa có bản vá upstream tương thích; chỉ chạy với pattern cấu hình tin cậy. Lint còn cảnh báo hooks/image optimization; không che chúng bằng tắt toàn bộ rule. Đây không phải kiểm toán dependency Python hoặc penetration test độc lập.
 9. **Secret scan có phạm vi hữu hạn.** Đã quét first-party source/docs và browser production chunks, so với secret cấu hình local và pattern phổ biến; private/env/uploads/artifacts không thuộc bản source public. Workspace không có Git metadata nên chưa kiểm tra được lịch sử commit hoặc danh sách file đã track. Cần kiểm tra lại repository thật trước publish.
 10. **Lượt frontend full cuối chưa xanh trong một command.** Máy 8 GB chạy 450 ca trong 24.4 phút: 448 pass, 2 lỗi đồng bộ test; sau sửa chờ render/cuộn thực, recheck 4/4 pass. Không có product change sau full, nhưng vẫn cần một lượt full exit 0 trên CI ổn định trước release production. Log gốc được giữ, không báo full PASS.
+
+## Giám sát bằng AI ở máy chủ
+
+- Trình duyệt lọc ảnh trước và chỉ gửi ảnh nghi vấn. Máy chủ quyết định cảnh báo, đồng thời yêu cầu mỗi bài thi gửi 12 ảnh liên tiếp vào thời điểm ngẫu nhiên, cách nhau 45–105 giây. Nếu quá 3 phút không nhận được ảnh, giáo viên thấy ghi chú "Không nhận được ảnh". Đây là lời nhắc kiểm tra, không phải kết luận gian lận.
+- Kiểm tra ngẫu nhiên không phát hiện được camera ảo, video quay sẵn hoặc trình duyệt bị sửa để chỉ gửi ảnh đẹp khi được yêu cầu. Hệ thống không có liveness/anti-spoofing.
+- Trạng thái kiểm tra nằm trong bộ nhớ của tiến trình API, vì vậy chỉ chạy một tiến trình API. Sau khi khởi động lại, thời gian im lặng được tính lại từ đầu.
+- Máy chủ chỉ có một tiến trình YOLO và chạy bằng CPU. Đo ngày 28/12/2026 trên máy đám mây 4 lõi CPU, trường hợp xấu nhất là mọi máy học sinh gửi ảnh liên tục: 5 học sinh được trả lời 100%; 10 học sinh chỉ còn 46% ảnh vật thể và 90% ảnh hướng nhìn; 20 học sinh còn 16% và 35%. Bình thường trình duyệt tự lọc nên tải thấp hơn nhiều. Hãy đo lại trên máy sẽ dùng để thi bằng `tests/qa/performance/proctor_worker_load.py`.

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LayoutGrid, UserRound, Video, VideoOff } from 'lucide-react';
+import { LayoutGrid, TriangleAlert, UserRound, Video, VideoOff } from 'lucide-react';
 import { Button, Input, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { readCollection } from '@/lib/collections';
@@ -9,7 +9,7 @@ import { getWebRtcIceServers } from '@/lib/dataSource';
 import { useMonitorCamera } from './useMonitorCamera';
 import styles from './ExamCameraMonitor.module.css';
 
-type Session = { id: string; status: string; student: { full_name: string; student_code?: string | null } | null };
+type Session = { id: string; status: string; camera_input?: 'ok' | 'missing' | null; student: { full_name: string; student_code?: string | null } | null };
 type CameraRequest = { id: string; name: string };
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi').trim();
 
@@ -32,6 +32,7 @@ function CameraTile({ session, iceServers, single, onSelect }: { session: Sessio
     <p className={`${styles.status} ${camera.status === 'live' ? styles.live : ''}`} role="status">
       <span aria-hidden="true" />{camera.status === 'live' ? 'Đang trực tiếp' : camera.status === 'connecting' ? 'Đang kết nối' : 'Chưa có hình ảnh'}
     </p>
+    {session.camera_input === 'missing' && <p className={styles.missing} role="status"><TriangleAlert size={14} aria-hidden="true" />AI ở máy chủ không nhận được ảnh trong 3 phút qua. Hãy xem camera hoặc liên hệ sinh viên.</p>}
   </article>;
 }
 

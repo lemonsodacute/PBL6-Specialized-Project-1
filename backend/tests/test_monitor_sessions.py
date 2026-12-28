@@ -31,7 +31,7 @@ class MonitorSessionsTests(TestCase):
         self.assertEqual(compact.status_code, 200, compact.text)
         self.assertEqual([(row['id'], row['status'], row['student']['id']) for row in compact.json()['data']],
                          [(row['id'], row['status'], row['student']['id']) for row in full.json()['data']])
-        self.assertTrue(all(set(row) == {'id', 'status', 'student'} for row in compact.json()['data']))
+        self.assertTrue(all(set(row) == {'id', 'status', 'student', 'camera_input'} for row in compact.json()['data']))
         self.assertFalse(any('from answers' in query for query in queries))
         self.assertLess(len(queries), full_count)
         print(f'Compact monitor SQL statements: {full_count} -> {len(queries)}')

@@ -36,6 +36,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     let profileKey = '', calibrated = false;
     let lastProgress = '';
     let localCooldown = 0;
+    // Frames the server asked for at random, whatever local screening says.
+    let spotFrames = 0;
     const publishProgress = (progress: GazeCalibrationProgress | null) => {
       calibrated = progress?.status === 'READY';
       const key = JSON.stringify(progress);
@@ -73,11 +75,12 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           signal: controller.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} });
         if (disposed) return;
         if (!response.ok) throw new Error(`Input capabilities unavailable (${response.status})`);
-        const payload = await response.json() as { data?: { enabled?: boolean; frame_interval_ms?: number | null; gaze_calibration_enabled?: boolean; gaze_calibration?: unknown; diagnostics_enabled?: boolean; client_screening?: ClientProfile } };
+        const payload = await response.json() as { data?: { enabled?: boolean; frame_interval_ms?: number | null; gaze_calibration_enabled?: boolean; gaze_calibration?: unknown; diagnostics_enabled?: boolean; client_screening?: ClientProfile; spot_check_frames?: number } };
         if (disposed) return;
         const result = payload.data;
         if (!result) throw new Error('Input capabilities response was incomplete');
         interval = result.enabled && typeof result.frame_interval_ms === 'number' && result.frame_interval_ms >= 100 ? result.frame_interval_ms : 0;
+        spotFrames = Number.isInteger(result.spot_check_frames) ? Math.max(0, result.spot_check_frames!) : 0;
         diagnostics = Boolean(result.diagnostics_enabled);
         diagnose('capabilities', { enabled: Boolean(interval), frame_interval_ms: interval });
         if (!interval) warn('models_disabled_or_unconfigured');
@@ -133,7 +136,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
             const local = await screening.inspect(canvas);
             if (disposed) return;
             onMode?.('local');
-            if (!local.verify) {
+            if (!local.verify && !spotFrames) {
               // Reserve time for typing and scrolling on slower devices. A
               // candidate bypasses this pause so verification keeps its cadence.
               localCooldown = Math.min(200, Math.round((performance.now() - started) / 2));
@@ -172,6 +175,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           if (response.status === 503) { warn('models_unavailable', response.status); onMode?.('unavailable'); unavailable(); stopScreening(); interval = 0; failures = 1; return; }
           if (!response.ok) throw new Error('Monitoring input unavailable');
           const acknowledgement = await response.json();
+          if (spotFrames) spotFrames--;
           if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
           if (disposed) return;
           const overlay = acknowledgement?.data?.preview;

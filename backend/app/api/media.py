@@ -32,15 +32,16 @@ def file_at(root: Path, filename: str, media_type: str):
 
 @router.get('/uploads/recordings/{filename}')
 def recording(filename: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    if not re.fullmatch(r'[0-9a-fA-F-]{36}\.webm', filename):
+    match = re.fullmatch(r'([0-9a-fA-F-]{36})(-[0-9]{1,2})?\.webm', filename)
+    if not match:
         raise missing()
     try:
-        attempt_id = UUID(filename[:-5])
+        attempt_id = UUID(match.group(1))
     except ValueError:
         raise missing() from None
     _attempt_access(db.get(ExamAttempt, attempt_id), user, db)
     session = db.scalar(select(ProctoringSession).where(ProctoringSession.attempt_id == attempt_id))
-    if not session or session.full_recording_url != f'/uploads/recordings/{filename}':
+    if not session or session.full_recording_url != f'/uploads/recordings/{match.group(1)}.webm':
         raise missing()
     return file_at(RECORDING_DIR, filename, 'video/webm')
 

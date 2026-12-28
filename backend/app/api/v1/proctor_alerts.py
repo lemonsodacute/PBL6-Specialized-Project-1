@@ -19,7 +19,7 @@ from app.services import proctor_events as domain, proctor_realtime as realtime
 from app.proctoring.adapters import configured_models, runtime, AdapterContext, MonitoringFrame
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.baseline_store import load_baseline, freeze_baseline
-from app.proctoring import entry_gaze, readiness
+from app.proctoring import entry_gaze, readiness, spot_check
 from app.proctoring.local_worker import GAZE_CALIBRATION_MIN_FRAMES
 from app.models.entities import IdentityVerification
 from app.services.exam_entry import ENTRY_TTL, entry_verification_is_current
@@ -309,10 +309,15 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
         value=severity.value
         if priorities[value]>priorities.get(summary['highest_severity'],0):summary['highest_severity']=value
     session=db.scalar(select(ProctoringSession).where(ProctoringSession.attempt_id==attempt.id,ProctoringSession.deleted_at.is_(None)))
-    from app.api.v1.proctoring import RECORDING_DIR
-    recording_path=RECORDING_DIR / f'{attempt.id}.webm'
-    recording_url=(session.full_recording_url if session and session.full_recording_url==f'/uploads/recordings/{attempt.id}.webm'
-        and recording_path.is_file() and recording_path.stat().st_size>0 else None)
+    from app.api.v1.proctoring import recording_parts
+    recordings=[]
+    if session and session.full_recording_url==f'/uploads/recordings/{attempt.id}.webm':
+        for path in recording_parts(attempt.id):
+            info=path.stat()
+            if info.st_size>0:
+                recordings.append({'url':f'/uploads/recordings/{path.name}','size_bytes':info.st_size,
+                    'uploaded_at':datetime.fromtimestamp(info.st_mtime,timezone.utc)})
+    recording_url=recordings[0]['url'] if recordings else None
     attempts = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id == exam.id,
         ExamAttempt.student_id == attempt.student_id).order_by(ExamAttempt.attempt_number.desc(), ExamAttempt.id)).all()
     return ok({'attempt_id':attempt.id,'attempt_number':attempt.attempt_number,'exam_id':exam.id,'student':{'id':student.id,'full_name':student.full_name,'student_code':student.student_code},
@@ -321,7 +326,9 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
         'status':attempt.status,'started_at':attempt.started_at,'submitted_at':attempt.submitted_at,
         'attempt_lock':lock,
         'gaze_calibrated':bool(load_baseline(db,attempt.id)) if not simulated and exam.require_camera else None,
-        'recording_url':recording_url,'entries':entries,'total_events':total,'truncated':page*100<total,'page':page,'summary':summary})
+        'camera_input':spot_check.input_status(attempt.id, attempt.started_at) if not simulated and exam.require_camera
+            and attempt.status==AttemptStatus.in_progress and configured_models() else None,
+        'recording_url':recording_url,'recordings':recordings,'entries':entries,'total_events':total,'truncated':page*100<total,'page':page,'summary':summary})
 
 
 @router.websocket('/ws')
@@ -357,6 +364,9 @@ def input_capabilities(attempt_id: UUID, db: Session = Depends(get_db), user: Us
             and providers <= {'local_gaze', 'local_yolo'}):
         result['client_screening'] = {'version': 1, 'objects': 'local_yolo' in providers,
                                       'gaze': 'local_gaze' in providers}
+        # Ask for frames at random times so that a silent browser is still checked here.
+        if wanted := spot_check.frames_wanted(attempt_id):
+            result['spot_check_frames'] = wanted
     if any(provider == 'local_gaze' for provider, _, _ in models):
         progress = runtime.calibration_progress(attempt_id)
         if progress is None:
@@ -458,6 +468,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
         raise
     content = await _read_camera_frame(frame)
     diagnostic('frame_received', trace=trace, content_type=frame.content_type, bytes=len(content))
+    spot_check.frame_received(attempt_id)
     observed_at = datetime.now(timezone.utc)
     events,states=await runtime.process_frame(context,MonitoringFrame(content,frame.content_type,observed_at,trace))
     overlay = runtime.camera_preview(attempt_id, observed_at, states) if preview is True else None

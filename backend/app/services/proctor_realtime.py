@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text, select
 from app.core.config import settings
 from app.core.database import engine
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, session_is_current
 from app.models.entities import User, UserRole
 from app.services.monitoring import ConnectionManager, manager as legacy_manager
 from app.services.proctor_events import exam_access, recipients
@@ -90,7 +90,7 @@ async def socket(websocket: WebSocket, db, exam_id: UUID | None = None):
             if payload['exp'] <= datetime.now(timezone.utc).timestamp(): raise ValueError('Expired authentication')
             db.expire_all()
             user = db.get(User,user_id)
-            if not user or not user.is_active or user.role not in (UserRole.teacher,UserRole.admin):
+            if not user or not user.is_active or not session_is_current(payload, user) or user.role not in (UserRole.teacher,UserRole.admin):
                 raise ValueError('Forbidden monitoring subscription')
             if exam_id: exam_access(db,exam_id,user)
             db.rollback()
