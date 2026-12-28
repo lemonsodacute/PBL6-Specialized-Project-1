@@ -155,7 +155,6 @@ CREATE TABLE question_banks (
 COMMENT ON TABLE question_banks IS 'Bộ đề / ngân hàng câu hỏi, dùng lại được cho nhiều đề thi khác nhau';
 
 CREATE TABLE questions (
-    source_record       JSON,
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     question_bank_id    UUID NOT NULL REFERENCES question_banks(id) ON DELETE RESTRICT,
     type                question_type NOT NULL,

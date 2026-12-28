@@ -17,7 +17,7 @@ from app.api.v1 import identity as routes
 from app.api.deps import get_current_user
 from app.api.v1.attempts import start
 from app.main import app
-from app.models.entities import AttemptStatus, UserRole
+from app.models.entities import AttemptStatus, ExamStatus, UserRole
 from app.schemas.attempts import AttemptStart
 from app.services.face_recognition import FaceEngine, MAX_IMAGE_BYTES, face_error, compare_embeddings
 
@@ -210,7 +210,7 @@ class IdentityTests(TestCase):
 
     def test_unassigned_exam_cannot_verify(self):
         db = MagicMock()
-        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None)
+        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published)
         db.scalar.return_value = None
         with patch.object(routes, '_compare') as compare, self.assertRaises(HTTPException) as raised:
             asyncio.run(routes.verify(uuid4(), upload(), True, db, self.user))
@@ -220,7 +220,7 @@ class IdentityTests(TestCase):
     def test_verification_never_succeeds_when_model_is_unavailable(self):
         db = MagicMock()
         db.scalar.side_effect = [uuid4(), self.identity]
-        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None)
+        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published)
         with patch.object(routes, 'get_face_engine', side_effect=face_error('MODEL_ERROR', 'Unavailable', 503)), \
                 patch.object(routes, 'lock_user', return_value=self.user), patch.object(routes, 'require_reference', return_value=self.reference), \
                 patch.object(routes, 'get_face_embedding'), self.assertRaises(HTTPException) as raised:
@@ -230,7 +230,7 @@ class IdentityTests(TestCase):
 
     def test_camera_exam_requires_server_verification(self):
         db = MagicMock()
-        exam = SimpleNamespace(id=uuid4(), deleted_at=None, start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1), require_camera=True, max_attempts=2)
+        exam = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published, start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1), require_camera=True, max_attempts=2)
         db.scalar.side_effect = [exam, uuid4(), None, self.user]
         with patch('app.services.exam_entry.require_reference', return_value=self.reference), self.assertRaises(HTTPException) as raised:
             start(AttemptStart(exam_id=exam.id), db, self.user)
@@ -239,7 +239,7 @@ class IdentityTests(TestCase):
 
     def test_existing_attempt_requires_a_final_recheck_too(self):
         db = MagicMock()
-        exam = SimpleNamespace(id=uuid4(), deleted_at=None, start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1), require_camera=True)
+        exam = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published, start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1), require_camera=True)
         attempt = SimpleNamespace(id=uuid4(), status=AttemptStatus.in_progress)
         db.scalar.side_effect = [exam, uuid4(), None, self.user]
         with patch('app.services.exam_entry.require_reference', return_value=self.reference), self.assertRaises(HTTPException) as raised:

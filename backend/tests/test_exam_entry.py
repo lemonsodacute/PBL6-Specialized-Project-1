@@ -76,7 +76,7 @@ class ExamEntryTests(TestCase):
         self.db.add(self.reference); self.db.flush()
         self.db.add(StudentFaceEmbedding(student_id=self.user.id, reference_version=self.reference.id, embedding=b'\0' * 512,
             model_name='sface', model_version='2021dec', preprocessing_version='yunet-sface-v1', embedding_dimension=128))
-        self.exam = Exam(id=uuid4(), created_by=self.user.id, title='Entry gate test', start_time=self.now-timedelta(hours=1),
+        self.exam = Exam(id=uuid4(), created_by=self.user.id, title='Entry gate test', status='published', start_time=self.now-timedelta(hours=1),
             end_time=self.now+timedelta(hours=1), duration_minutes=30, max_attempts=3, require_camera=True, require_mic=True)
         self.db.add(self.exam); self.db.flush()
         self.db.add(ExamAssignment(exam_id=self.exam.id, student_id=self.user.id)); self.db.commit()
@@ -343,7 +343,7 @@ class EntryConcurrencyTests(TestCase):
                 ref = StudentCardReference(id=uuid4(), student_id=user.id, identity_profile_version=1, status='ACTIVE', created_at=now-timedelta(hours=1))
                 db.add(ref); db.flush()
                 db.add(StudentFaceEmbedding(student_id=user.id, reference_version=ref.id, embedding=b'\0' * 512, model_name='sface', model_version='2021dec', preprocessing_version='yunet-sface-v1', embedding_dimension=128))
-                exam = Exam(id=uuid4(), title='Test', created_by=user.id, start_time=now, end_time=now+timedelta(hours=1), duration_minutes=30)
+                exam = Exam(id=uuid4(), title='Test', status='published', created_by=user.id, start_time=now, end_time=now+timedelta(hours=1), duration_minutes=30)
                 db.add(exam); db.flush()
                 verification = IdentityVerification(id=uuid4(), student_id=user.id, exam_id=exam.id, reference_version=ref.id, status='verified', created_at=now,
                     liveness_json={'purpose': exam_entry.ENTRY_PURPOSE, 'frame_received_at': now.isoformat(), 'profile_version': 1})

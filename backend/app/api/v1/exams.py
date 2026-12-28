@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from app.schemas.collections import CollectionParams
 from app.services.collections import search, ordered, page_query
@@ -17,7 +17,7 @@ from app.models.entities import (
 )
 from app.schemas.content import (
     ExamCreateContent, ExamQuestionCreate, ExamUpdateContent, RandomQuestionRequest,
-    QuestionForStudent, QuestionForTeacher, student_safe_options,
+    QuestionForTeacher,
     validate_exam_period,
 )
 from app.schemas.question_selection import ExamSelectionRequest
@@ -170,6 +170,7 @@ def list_exams(
     else:
         # Retain legacy exams for teacher/history review, but do not offer a
         # removed exam format to students as an exam they can take.
+        query = query.where(Exam.status != ExamStatus.draft)
         legacy_exams = select(ExamQuestion.exam_id).join(Question, Question.id == ExamQuestion.question_id).where(Question.type.not_in(SUPPORTED_QUESTION_TYPES))
         query = query.where(Exam.id.not_in(legacy_exams))
         query = query.where(Exam.id.in_(
@@ -230,16 +231,17 @@ def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(
         raise _not_found('Exam not found')
     if not _can_view(db, exam, user):
         raise _forbidden()
+    if user.role == UserRole.student and exam.status == ExamStatus.draft:
+        raise _not_found('Exam not found')
     data = _exam_summary(db, exam, user)
-    links = db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id).order_by(ExamQuestion.order_index)).all()
+    # Students receive questions only through their own attempt, never before starting.
+    links = [] if user.role == UserRole.student else db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id).order_by(ExamQuestion.order_index)).all()
     questions = []
     for link in links:
         question = db.get(Question, link.question_id)
         if not question:
             continue
-        serialized = (QuestionForStudent if user.role == UserRole.student else QuestionForTeacher).model_validate(question).model_dump(mode='json')
-        if user.role == UserRole.student:
-            serialized['options_json'] = student_safe_options(serialized.get('options_json'))
+        serialized = QuestionForTeacher.model_validate(question).model_dump(mode='json')
         serialized.update({'order_index': link.order_index, 'points': link.points})
         questions.append(serialized)
     data.update({
@@ -272,6 +274,20 @@ def create_exam(payload: ExamCreateContent, db: Session = Depends(get_db), user:
     db.commit()
     db.refresh(exam)
     return ok(_exam_summary(db, exam, user))
+
+
+def _extend_capped_attempts(db: Session, exam: Exam, new_end: datetime) -> None:
+    """Give back time to running attempts whose deadline was cut to the old end time."""
+    now, old_end = datetime.now(timezone.utc), _utc(exam.end_time)
+    for attempt in db.scalars(select(ExamAttempt).where(
+        ExamAttempt.exam_id == exam.id, ExamAttempt.status == AttemptStatus.in_progress,
+    ).with_for_update()):
+        if not attempt.server_deadline_at or not attempt.started_at:
+            continue
+        deadline = _utc(attempt.server_deadline_at)
+        if deadline == old_end and deadline > now:
+            full = _utc(attempt.started_at) + timedelta(minutes=exam.duration_minutes)
+            attempt.server_deadline_at = max(deadline, min(full, new_end))
 
 
 @router.patch('/{exam_id}')
@@ -320,6 +336,8 @@ def update_exam(exam_id: UUID, payload: ExamUpdateContent, db: Session = Depends
             if proposed < current_end:
                 raise HTTPException(422, detail={'code': 'INVALID_EXAM_END_TIME', 'message': 'Không thể rút ngắn hạn thi sau khi đã có lượt làm.', 'details': None})
         values = changed
+        if 'end_time' in changed:
+            _extend_capped_attempts(db, exam, proposed)
     if payload.status in (ExamStatus.published, ExamStatus.ongoing):
         require_supported_exam(db, exam.id)
     try:
@@ -461,13 +479,20 @@ def review_exam_deletion_request(exam_id: UUID, payload: ExamDeletionReviewPaylo
                'preserved_results': True})
 
 
+def _require_no_attempts(db: Session, exam: Exam) -> None:
+    """Adding questions after someone started would change that person's paper and score."""
+    if db.scalar(select(ExamAttempt.id).where(ExamAttempt.exam_id == exam.id).limit(1)):
+        raise HTTPException(409, detail={'code': 'EXAM_HAS_ATTEMPTS', 'message': 'Không thể thêm câu hỏi khi đề thi đã có bài làm.', 'details': None})
+
+
 @router.post('/{exam_id}/questions')
 def add_exam_question(exam_id: UUID, payload: ExamQuestionCreate, db: Session = Depends(get_db), user: User = Depends(roles(UserRole.admin, UserRole.teacher))):
-    exam = db.get(Exam, exam_id)
+    exam = db.get(Exam, exam_id, with_for_update=True)
     if not exam or exam.deleted_at is not None:
         raise _not_found('Exam not found')
     if user.role != UserRole.admin and exam.created_by != user.id:
         raise _forbidden()
+    _require_no_attempts(db, exam)
     question = db.get(Question, payload.question_id)
     if not question:
         raise _not_found('Question not found')
@@ -520,7 +545,7 @@ def replace_exam_selection(exam_id: UUID, payload: ExamSelectionRequest, db: Ses
 
 @router.post('/{exam_id}/questions/random')
 def add_random_questions(exam_id: UUID, payload: RandomQuestionRequest, db: Session = Depends(get_db), user: User = Depends(roles(UserRole.admin, UserRole.teacher))):
-    exam = db.get(Exam, exam_id)
+    exam = db.get(Exam, exam_id, with_for_update=True)
     bank = db.get(QuestionBank, payload.question_bank_id)
     if not exam or exam.deleted_at is not None:
         raise _not_found('Exam not found')
@@ -528,6 +553,7 @@ def add_random_questions(exam_id: UUID, payload: RandomQuestionRequest, db: Sess
         raise _not_found('Question bank not found')
     if user.role != UserRole.admin and (exam.created_by != user.id or bank.created_by != user.id):
         raise _forbidden()
+    _require_no_attempts(db, exam)
     query = select(Question).where(Question.question_bank_id == bank.id, Question.is_active.is_(True), Question.type.in_(SUPPORTED_QUESTION_TYPES))
     if payload.question_type is not None:
         query = query.where(Question.type == payload.question_type)

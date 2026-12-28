@@ -28,8 +28,16 @@ def attempt_access(db, identifier, user, *, lock=False):
 
 
 def released(exam):
-    settings = exam.extra_settings_json or {}
-    return exam.allow_review and (bool(settings['show_answers']) if 'show_answers' in settings else exam.status == ExamStatus.closed)
+    """Whether students may see the answer key: the teacher allowed review, and the exam is over
+    (or the teacher set an explicit show_answers override)."""
+    if not exam.allow_review:
+        return False
+    settings = exam.extra_settings_json if isinstance(exam.extra_settings_json, dict) else {}
+    if 'show_answers' in settings:
+        return bool(settings['show_answers'])
+    # Exams with attempts cannot be edited to "closed", so the end time also counts as over.
+    end = exam.end_time if exam.end_time.tzinfo else exam.end_time.replace(tzinfo=timezone.utc)
+    return exam.status == ExamStatus.closed or now() > end
 
 
 def notebook_query(student_id):

@@ -276,7 +276,11 @@ function RealStudentAttemptPage() {
     const check = async () => {
       if (!active || checking || submittedRef.current || document.visibilityState === 'hidden') return;
       checking = true;
-      try { const current = unwrap<RealAttempt>(await api.attempts.get(id)); if (active && terminal(current.status)) finishAttempt(current.status); } catch { /* A network failure does not end an attempt. */ }
+      try { const current = unwrap<RealAttempt>(await api.attempts.get(id)); if (!active) return;
+        if (terminal(current.status)) finishAttempt(current.status);
+        // The teacher may extend the exam while this attempt is running.
+        else if (current.server_deadline_at) setAttempt(previous => previous && previous.server_deadline_at !== current.server_deadline_at ? { ...previous, server_deadline_at: current.server_deadline_at } : previous);
+      } catch { /* A network failure does not end an attempt. */ }
       finally { checking = false; }
     };
     const timer = window.setInterval(() => void check(), 15_000);

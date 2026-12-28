@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import roles
 from app.api.responses import ok
 from app.core.database import get_db
-from app.models.entities import ClassEnrollment, Exam, ExamAssignment, IdentityVerification, StudentIdentity, StudentCardPreview, StudentCardReference, User, UserRole
+from app.models.entities import ClassEnrollment, Exam, ExamAssignment, ExamStatus, IdentityVerification, StudentIdentity, StudentCardPreview, StudentCardReference, User, UserRole
 from app.services.face_recognition import MAX_IMAGE_BYTES, face_error, get_face_engine, match_threshold
 from app.services.student_card_identity import active_reference, require_reference, reference_status
 from app.services.student_identity_profile import lock_user
@@ -119,7 +119,7 @@ def _require_exam(db: Session, exam_id: UUID, user: User) -> Exam:
             select(ClassEnrollment.class_id).where(ClassEnrollment.student_id == user.id)
         )),
     ).limit(1))
-    if exam is None or exam.deleted_at is not None or assigned is None:
+    if exam is None or exam.deleted_at is not None or exam.status == ExamStatus.draft or assigned is None:
         raise face_error('EXAM_NOT_FOUND', 'Không tìm thấy bài thi được giao cho bạn.', 404)
     return exam
 

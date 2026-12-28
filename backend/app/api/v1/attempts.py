@@ -14,17 +14,20 @@ from app.core.database import get_db
 from app.models.entities import (
     Answer, AttemptStatus, Class, ClassEnrollment, Exam, ExamAssignment, ExamAttempt,
     DetectionEvent, ExamQuestion, ProctoringSession, Question, User, UserRole, ViolationLog,
-    SeverityLevel,
+    ExamStatus, SeverityLevel,
 )
 from app.schemas.attempts import AnswerSave, AttemptStart
 from app.schemas.content import QuestionForStudent, QuestionForTeacher, student_safe_options
 from app.services.attempts import finalize_expired_attempt
 from app.services.student_exam_state import student_result_metadata, student_result_metadata_many
 from app.services.grading import grade_attempt
+from app.services.learning import released
 from app.services.question_types import SUPPORTED_QUESTION_TYPES, require_supported_exam, unsupported_question_type
 from app.services.audit import record_audit
 from app.services.notifications import notify_teachers_of_exam
 from app.services.exam_entry import consume_entry_verification
+from app.proctoring import spot_check
+from app.proctoring.adapters import configured_models
 from app.proctoring.baseline_store import freeze_baseline
 import logging
 
@@ -211,9 +214,12 @@ def list_attempts(
         # Camera tiles and the monitoring sidebar need identity/status only.
         # Do not load every student's answers, recordings, grading and warning summaries.
         query=ordered(query,sort,sort_columns,ExamAttempt.id).with_only_columns(
-            ExamAttempt.id,ExamAttempt.status,User.id.label('student_id'),User.full_name,User.student_code)
+            ExamAttempt.id,ExamAttempt.status,ExamAttempt.started_at,User.id.label('student_id'),User.full_name,User.student_code)
         query,total=page_query(db,query,page,limit)
+        watched=exam.require_camera and bool(configured_models())
         return ok([{'id':row.id,'status':row.status,
+                    'camera_input':spot_check.input_status(row.id,row.started_at)
+                        if watched and row.status == AttemptStatus.in_progress else None,
                     'student':{'id':row.student_id,'full_name':row.full_name,'student_code':row.student_code}}
                    for row in db.execute(query)],total=total,page=page,limit=limit)
     scope=query.subquery()
@@ -314,6 +320,9 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
                 db.add(ProctoringSession(attempt_id=in_progress.id, camera_enabled=True, mic_enabled=True, started_at=now))
             db.commit()  # Consume the entry proof even when resuming an existing attempt.
             return ok(_serialize_attempt(db, in_progress, user))
+    # Resuming is handled above; only a published exam accepts a new attempt.
+    if exam.status not in (ExamStatus.published, ExamStatus.ongoing):
+        raise _error('EXAM_NOT_AVAILABLE', 'This exam is not open for new attempts', 403)
     attempt_count = db.scalar(select(func.count()).select_from(ExamAttempt).where(
         ExamAttempt.exam_id == exam.id, ExamAttempt.student_id == user.id,
     )) or 0
@@ -339,7 +348,8 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
     attempt = ExamAttempt(
         exam_id=exam.id, student_id=user.id, attempt_number=attempt_count + 1,
         status=AttemptStatus.in_progress, started_at=now,
-        server_deadline_at=now + timedelta(minutes=exam.duration_minutes),
+        # Proctoring stops at end_time, so a late start must not run past it.
+        server_deadline_at=min(now + timedelta(minutes=exam.duration_minutes), end_time),
         question_order_json={'question_ids': question_ids, 'option_orders': option_orders},
     )
     db.add(attempt)
@@ -480,12 +490,7 @@ def result(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
     if attempt.status not in (AttemptStatus.submitted, AttemptStatus.auto_submitted, AttemptStatus.terminated):
         raise _error('ATTEMPT_NOT_SUBMITTED', 'This attempt has not been submitted', 409)
     exam = db.get(Exam, attempt.exam_id)
-    settings = exam.extra_settings_json if exam and isinstance(exam.extra_settings_json, dict) else {}
-    # TODO: formalize show_answers in the exam schema; until then only an explicit
-    # setting or a closed exam can reveal the answer key.
-    show_answers = bool(settings.get('show_answers')) if 'show_answers' in settings else bool(exam and exam.status.value == 'closed')
-    if user.role in (UserRole.teacher, UserRole.admin):
-        show_answers = True
+    show_answers = user.role in (UserRole.teacher, UserRole.admin) or bool(exam and released(exam))
     answers = {answer.question_id: answer for answer in db.scalars(select(Answer).where(Answer.attempt_id == attempt.id)).all()}
     rows = []
     for link, question in _ordered_links(db, attempt):
@@ -493,7 +498,7 @@ def result(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
         rows.append({
             'answer_id':answer.id if answer else None,
             'question_id': question.id, 'order_index': link.order_index, 'type': question.type,
-            'content': question.content, 'options_json': question.options_json,
+            'content': question.content, 'options_json': question.options_json if show_answers else student_safe_options(question.options_json),
             'images': QuestionForTeacher.model_validate(question).model_dump(mode='json')['images'] if user.role in (UserRole.teacher, UserRole.admin) else None,
             'student_answer': answer.answer_content if answer else None,
             'is_correct': answer.is_correct if answer else None,

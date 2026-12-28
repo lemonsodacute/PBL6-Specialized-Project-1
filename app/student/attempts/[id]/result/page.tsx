@@ -77,6 +77,6 @@ export default function AttemptResultPage() {
         {['submitted','auto_submitted'].includes(result.status) && (question.points_awarded !== null || question.student_answer === null) && <ReviewRequestForm key={question.question_id} kind="GRADE" attemptId={id} questionId={question.question_id} />}
       </Card>
     </div>}
-    {!result.show_answers && <p className="result-note">Đáp án đúng sẽ hiển thị khi đề thi được phép công bố hoặc đã đóng.</p>}
+    {!result.show_answers && <p className="result-note">Đáp án đúng sẽ hiển thị sau khi hết thời gian thi, nếu giáo viên cho phép xem lại.</p>}
   </div>;
 }
