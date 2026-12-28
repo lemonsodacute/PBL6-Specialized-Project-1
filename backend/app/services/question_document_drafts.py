@@ -44,6 +44,50 @@ def hydrate_images(session, drafts):
     return drafts
 
 
+def selected_sections(session):
+    config = session.get('config') or {}
+    first, last, title = (config.get(k) for k in ('page_from', 'page_to', 'section_title'))
+    if first or last:
+        if (session.get('file_type') != 'pdf' or (first or 1) > (last or 200)
+                or max(first or 1, last or 1) > (session.get('page_count') or 0)):
+            raise DocumentError('INVALID_DRAFT', 'Khoảng trang không hợp lệ. Kiểm tra trang đầu và trang cuối của PDF.')
+    selected = [s for s in session['sections']
+                if (not first or (s.get('page') or 0) >= first)
+                and (not last or (s.get('page') or 201) <= last)
+                and (not title or s.get('section_title', s['label']) == title)]
+    if not any(s['text'].strip() for s in selected):
+        raise DocumentError('INVALID_DRAFT', 'Không có văn bản đọc được trong phạm vi đã chọn.')
+    return selected
+
+
+def citation_location(source, excerpt):
+    """Locate evidence in the same normalized span used by the validator."""
+    spans = source.get('_spans')
+    if not spans:
+        label = source['label']
+        if not source.get('page') and source.get('section_title') and source['section_title'] != label:
+            label = (source['section_title'] + ' · ' + label)[:255]
+        return ([source['page']] if source.get('page') else []), label
+    needle = normalized_content(excerpt)
+    haystack = normalized_content(source['question_context'])
+    matches, labels = set(), set()
+    offset = 0
+    while needle:
+        start = haystack.find(needle, offset)
+        if start < 0:
+            break
+        end = start + len(needle)
+        for left, right, page, label in spans:
+            if left < end and right > start:
+                if page:
+                    matches.add(page)
+                labels.add(label)
+        offset = start + 1
+    if not labels:
+        raise DocumentError('UNGROUNDED_GENERATION', 'Không xác định được vị trí đoạn trích.')
+    return sorted(matches), ' · '.join(sorted(labels))[:255]
+
+
 def generation_sources(session, sources):
     by_id = {image['id']: image for image in session.get('images', [])}
     result = []
@@ -66,8 +110,19 @@ def generation_sources(session, sources):
         enriched = {**source, 'images': images, 'image_ids': image_ids,
                     'required_image_ids': required_ids, 'unassigned_page_image_ids': candidate_ids}
         if images and source.get('question_key') is not None:
-            context = '\n'.join(section['text'] for section in session['sections']
-                                if section.get('question_key') == source['question_key'] and section['text'])
+            parts, spans, offset = [], [], 0
+            for section in selected_sections(session):
+                if section.get('question_key') != source['question_key']:
+                    continue
+                text = normalized_content(section['text'])
+                if not text:
+                    continue
+                label = section['label'] if section.get('page') else section.get('section_title') or section['label']
+                spans.append((offset, offset + len(text), section.get('page'), label))
+                offset += len(text) + 1
+                parts.append(section['text'])
+            context = '\n'.join(parts)
+            enriched['_spans'] = spans
             if len(context) > 16000:
                 raise DocumentError('DOCUMENT_TOO_LONG', 'Một câu hỏi có hình ảnh quá dài để gửi đầy đủ cho AI. Vui lòng nhập và review câu hỏi có sẵn hoặc chia nhỏ tài liệu.')
             # Never separate the question's options from its visual evidence.
@@ -133,7 +188,7 @@ def new_session(bank_id, user_id, filename, extracted):
     cleanup_expired()
     now = datetime.now(timezone.utc)
     session = {'id': str(uuid4()), 'bank_id': str(bank_id), 'user_id': str(user_id),
-        'filename': Path(filename.replace('\\', '/')).name[:255],
+        'file_sha256': extracted.get('file_sha256'), 'filename': Path(filename.replace('\\', '/')).name[:255],
         'expires_at': (now + DOCUMENT_TTL).isoformat(), 'sections': extracted['sections'],
         'chunks': chunk_sections(extracted['sections']), 'warnings': extracted['warnings'],
         'character_count': extracted['character_count'], 'questions': [], 'batches': [],
@@ -190,9 +245,22 @@ def document_session(document_id: UUID, bank_id, user_id):
             remove_source(document_id)
             path.unlink(missing_ok=True)
             raise DocumentError('DOCUMENT_EXPIRED', 'Phiên tài liệu đã hết hạn. Vui lòng tải lại file.')
+        # Older generated sessions can lack a quality verdict. Parsed questions
+        # from the original file have no AI source chunk and stay editable.
+        if (session.get('config') or {}).get('mode') == 'generate':
+            for draft in session.get('questions', []):
+                if draft.get('source_chunk_id'):
+                    ensure_quality_status(draft)
         yield session
     finally:
         lock.release()
+
+
+def ensure_quality_status(draft):
+    from app.services.question_quality import fingerprint
+    if not draft.get('quality_check'):
+        draft['quality_check'] = dict(status='review', flags=['REVIEW_UNAVAILABLE'], grounded=None,
+                                      assessed_difficulty=None, fingerprint=fingerprint(draft))
 
 
 def public_session(session, *, include_text=False):
@@ -210,6 +278,9 @@ def public_session(session, *, include_text=False):
         for key in ('duplicate', 'unsupported', 'ambiguous'):
             result['quality_summary'][key] += sum(value.get('rejected_reasons', {}).get(key, 0) for value in summaries)
     result['config'] = session['config']
+    result['eligible_chunks'] = session.get('eligible_chunks', 0)
+    result['section_titles'] = list(dict.fromkeys(s['section_title'] for s in session['sections']
+        if s.get('section_title') and not s.get('page')))
     result['imported_count'] = session['imported']['result']['imported_count'] if session['imported'] else None
     for key in ('file_type', 'page_count', 'page_count_estimated', 'image_count', 'images', 'preview_text',
                 'structured_question_count', 'structure_parsed'):
@@ -275,13 +346,15 @@ def existing_question_blocks(sections):
             if heading:
                 if current:
                     blocks.append(current)
-                current = {'content': [heading[2]], 'options': {}, 'answer': '', 'explanation': [],
+                current = {'pages': [section['page']] if section.get('page') else [], 'content': [heading[2]], 'options': {}, 'answer': '', 'explanation': [],
                            'source': section, 'last': 'content', 'image_ids': [], 'excerpt': [line],
                            'points': None, 'choice_type': None,
                            'explicit_heading': bool(re.match(r'^\s*(?:Câu|Question)', line, re.I))}
                 continue
             if current is None or not line.strip():
                 continue
+            if section.get('page') and section['page'] not in current['pages']:
+                current['pages'].append(section['page'])
             current['excerpt'].append(line)
             presentation = presentation_line(line)
             if presentation:
@@ -335,7 +408,7 @@ def parse_existing_questions(sections, *, topic=None, images=None):
         draft = DraftQuestion(id=uuid4(), content=content, type=question_type,
             topic=topic, default_points=block['points'] if block['points'] is not None else Decimal('1'),
             options=list(options.values()), answers=answers, explanation='\n'.join(block['explanation']),
-            source_page=block['source']['page'], source_section=block['source']['label'],
+            source_page=block['source']['page'], source_pages=block['pages'], source_section=' · '.join(dict.fromkeys(filter(None, [block['source'].get('section_title') if not block['source'].get('page') else None, block['source']['label']])))[:255],
             source_excerpt='\n'.join(block['excerpt'])[:6000],
             images=[by_id[image_id] for image_id in dict.fromkeys(block['image_ids']) if image_id in by_id])
         draft.warnings = draft.problems()
@@ -343,7 +416,7 @@ def parse_existing_questions(sections, *, topic=None, images=None):
     return drafts
 
 
-def generation_plan(chunks: list[dict], count: int) -> list[dict]:
+def eligible_chunks(chunks: list[dict]) -> list[dict]:
     # Stratified indices include both ends of a long document. Every request
     # sees at most five 2400-character chunks, never the whole document.
     chunks = [chunk for chunk in chunks if len(normalized_content(chunk['text'])) >= 10]
@@ -369,6 +442,11 @@ def generation_plan(chunks: list[dict], count: int) -> list[dict]:
         chunks = rich_chunks
     if not chunks:
         raise DocumentError('DOCUMENT_HAS_TOO_LITTLE_TEXT', 'Tài liệu chưa có đủ nội dung để tạo câu hỏi có nguồn. Vui lòng tải tài liệu đầy đủ hơn.')
+    return chunks
+
+
+def generation_plan(chunks: list[dict], count: int) -> list[dict]:
+    chunks = eligible_chunks(chunks)
     used = min(len(chunks), count)
     indices = [round(index * (len(chunks) - 1) / (used - 1)) for index in range(used)] if used > 1 else [len(chunks) // 2]
     allocations = [indices[index % used] for index in range(count)]

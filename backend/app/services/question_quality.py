@@ -178,7 +178,7 @@ def review_drafts(drafts, *, sources, excluded, settings, deadline, vision=None)
                 or (draft['type'] == 'mcq_single' and len(draft['answers']) != 1)
                 or (draft['type'] == 'mcq_multi' and (len(draft['answers']) < 2 or len(draft['answers']) >= len(draft['options'])))):
             checks[draft['id']].append('AMBIGUOUS')
-    data = {'sources': [{key: value for key, value in source.items() if key != 'images'} for source in sources],
+    data = {'sources': [{key: value for key, value in source.items() if key not in ('images', '_spans')} for source in sources],
         'drafts': [{key: draft.get(key) for key in ('id', 'content', 'type', 'difficulty', 'options', 'answers', 'explanation', 'source_chunk_id', 'source_excerpt')} for draft in drafts],
         'excluded_questions': [{'id': f'excluded-{index}', 'content': text} for index, text in enumerate(excluded[-100:])]}
     text = json.dumps(sanitize_ai_data(data), ensure_ascii=False)

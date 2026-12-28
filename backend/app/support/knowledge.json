@@ -813,6 +813,130 @@
       "is_active": true,
       "source": "Reviewed application Help and feature UI",
       "updated_at": "2026-10-16"
+    },
+    {
+      "id": "teacher-guide-forgot",
+      "role": "teacher",
+      "category": "account",
+      "title": "Quên mật khẩu",
+      "steps": [
+        "Ở màn hình đăng nhập, chọn Quên mật khẩu và nhập email đã đăng ký.",
+        "Kiểm tra hộp thư và thư rác. Nếu chưa nhận được hướng dẫn, liên hệ quản trị viên. Không gửi mật khẩu hoặc mã xác thực qua chat."
+      ],
+      "route": "/login",
+      "keywords": [
+        "quên mật khẩu",
+        "quên mật khẩu thì làm sao",
+        "quên mật khẩu đăng nhập",
+        "quên mật khẩu tài khoản",
+        "forgot password"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
+    },
+    {
+      "id": "teacher-guide-share",
+      "role": "teacher",
+      "category": "live-class",
+      "title": "Chia sẻ màn hình trong lớp trực tuyến",
+      "steps": [
+        "Trong phòng học, chọn Chia sẻ màn hình rồi chọn cửa sổ hoặc thẻ trình duyệt.",
+        "Kiểm tra quyền của trình duyệt. Khi xong, chọn Dừng chia sẻ."
+      ],
+      "route": "/dashboard/live-classes",
+      "keywords": [
+        "chia sẻ màn hình",
+        "chia sẻ màn hình được không",
+        "share screen"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
+    },
+    {
+      "id": "teacher-guide-users",
+      "role": "teacher",
+      "category": "account",
+      "title": "Quyền quản lý người dùng",
+      "steps": [
+        "Quản trị viên có thể quản lý tài khoản ở mục Người dùng. Tài khoản sinh viên và giảng viên không có quyền quản trị người dùng.",
+        "Nếu cần điều chỉnh tài khoản, hãy yêu cầu trợ lý chuyển tới quản trị viên."
+      ],
+      "route": "/dashboard",
+      "keywords": [
+        "quản lý người dùng",
+        "admin có thể quản lý người dùng",
+        "quản trị người dùng"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
+    },
+    {
+      "id": "student-guide-forgot",
+      "role": "student",
+      "category": "account",
+      "title": "Quên mật khẩu",
+      "steps": [
+        "Ở màn hình đăng nhập, chọn Quên mật khẩu và nhập email đã đăng ký.",
+        "Kiểm tra hộp thư và thư rác. Nếu chưa nhận được hướng dẫn, liên hệ quản trị viên. Không gửi mật khẩu hoặc mã xác thực qua chat."
+      ],
+      "route": "/login",
+      "keywords": [
+        "quên mật khẩu",
+        "quên mật khẩu thì làm sao",
+        "quên mật khẩu đăng nhập",
+        "quên mật khẩu tài khoản",
+        "forgot password"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
+    },
+    {
+      "id": "student-guide-share",
+      "role": "student",
+      "category": "live-class",
+      "title": "Chia sẻ màn hình trong lớp trực tuyến",
+      "steps": [
+        "Trong phòng học, chọn Chia sẻ màn hình rồi chọn cửa sổ hoặc thẻ trình duyệt muốn chia sẻ.",
+        "Nếu nút bị khóa, hãy hỏi giảng viên về quyền chia sẻ. Kiểm tra quyền của trình duyệt. Chọn Dừng chia sẻ khi xong."
+      ],
+      "route": "/student/live-classes",
+      "keywords": [
+        "chia sẻ màn hình",
+        "chia sẻ màn hình được không",
+        "share screen"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
+    },
+    {
+      "id": "student-guide-users",
+      "role": "student",
+      "category": "account",
+      "title": "Quyền quản lý người dùng",
+      "steps": [
+        "Quản trị viên có thể quản lý tài khoản ở mục Người dùng. Tài khoản sinh viên và giảng viên không có quyền quản trị người dùng.",
+        "Nếu cần điều chỉnh tài khoản, hãy yêu cầu trợ lý chuyển tới quản trị viên."
+      ],
+      "route": "/student/help",
+      "keywords": [
+        "quản lý người dùng",
+        "admin có thể quản lý người dùng",
+        "quản trị người dùng"
+      ],
+      "requires_admin": false,
+      "is_active": true,
+      "source": "ProctoOwl",
+      "updated_at": "2026-12-27"
     }
   ]
 }

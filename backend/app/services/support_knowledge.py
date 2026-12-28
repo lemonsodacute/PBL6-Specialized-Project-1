@@ -28,9 +28,12 @@ def articles(db=None):
         return knowledge()['articles']
     from sqlalchemy import select
     from app.models.entities import SupportArticle
-    return [dict(id=a.id, title=a.title, role=a.role, category=a.category, steps=a.content.splitlines(),
+    current = [dict(id=a.id, title=a.title, role=a.role, category=a.category, steps=a.content.splitlines(),
         keywords=a.keywords, route=a.route, is_active=a.is_active, requires_admin=a.requires_admin)
         for a in db.scalars(select(SupportArticle)).all()]
+    # Existing installations may not have seeded the new guides. Preserve edits/deactivations.
+    seen = {a['id'] for a in current}
+    return current + [a for a in knowledge()['articles'] if '-guide-' in a['id'] and a['id'] not in seen]
 
 
 def seed(db):
@@ -210,6 +213,15 @@ def infer_category(role, query):
         if text in [normalize(category['label']), category['id'], *category.get('aliases', [])]:
             return category['id']
     return None
+
+
+def platform_request(query):
+    text = normalize(query)
+    if _OUT_OF_DOMAIN_PATTERNS.search(text):
+        return False
+    return bool(re.search(r'\b(proctoowl|procto owl|tai khoan|mat khau|lop hoc truc tuyen|chia se man hinh|'
+                          r'nguoi dung|quan tri vien|dang nhap|nop bai thi|vao phong thi|phuc khao|'
+                          r'ma sinh vien|ngan hang cau hoi|webcam|camera khong|trong ung dung|tren he thong)\b', text))
 
 
 def retrieve(role, category, query, db=None, with_scores=False, limit=5):

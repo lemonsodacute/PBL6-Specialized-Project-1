@@ -279,6 +279,8 @@ def extract_document(content: bytes, extension: str) -> dict:
         raise DocumentError('DOCUMENT_HAS_NO_TEXT', 'Không đọc được chữ trong tài liệu. Hãy dùng PDF có lớp văn bản hoặc bản scan rõ, mỗi trang một ảnh.')
     # Split text at actual lines so pictures between paragraphs/runs remain
     # associated with the preceding question, never the whole document.
+    for section in sections:
+        section['section_title'] = section['label']
     ordered, current_number, nearby, current_page = [], None, '', None
     question_key = 0
     by_id = {item['id']: item for item in images}
@@ -322,6 +324,7 @@ def chunk_sections(sections: list[dict], max_chars=2400) -> list[dict]:
         # DOCX paragraphs often contain only a heading. Keep that heading with
         # its following text instead of asking the provider about it alone.
         if (grouped and section['page'] == grouped[-1]['page']
+                and section.get('section_title') == grouped[-1].get('section_title')
                 and section.get('question_number') == grouped[-1].get('question_number')
                 and section.get('question_key') == grouped[-1].get('question_key')
                 and len(grouped[-1]['text']) + 1 + len(section['text']) <= max_chars):
@@ -344,7 +347,7 @@ def chunk_sections(sections: list[dict], max_chars=2400) -> list[dict]:
             part = text[offset:end].strip()
             if part:
                 chunks.append({'id': f'chunk-{len(chunks) + 1}', 'text': part,
-                               'page': section['page'], 'label': section['label'],
+                               'page': section['page'], 'label': section['label'], 'section_title': section.get('section_title'),
                                'image_ids': list(dict.fromkeys(question_images.get(section.get('question_key'), section.get('image_ids', [])))),
                                'question_number': section.get('question_number'), 'question_key': section.get('question_key')})
             offset = end

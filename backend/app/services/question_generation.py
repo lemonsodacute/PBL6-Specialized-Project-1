@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.services.ai_provider import OpenAICompatibleClient, AIProviderError, provider_configured, provider_capabilities, ai_trace
 from app.services.ai_privacy import sanitize_ai_data
 from app.schemas.question_documents import DraftQuestion
-from app.services.question_document_drafts import normalized_content, strip_presentation_metadata
+from app.services.question_document_drafts import citation_location, normalized_content, strip_presentation_metadata
 from app.services.question_document_extract import DocumentError
 from app.services.question_quality import DIFFICULTY_GUIDANCE, QualityDrafts, review_drafts, summarize
 
@@ -112,7 +112,7 @@ def generation_available(settings=None):
 
 
 def _prepare_source_payload(sources, *, vision):
-    source_data = [{key: value for key, value in source.items() if key != 'images'} for source in sources]
+    source_data = [{key: value for key, value in source.items() if key not in ('images', '_spans')} for source in sources]
     for source in source_data:
         text = source.get('question_context') or source['text']
         # Keep PDF line wraps from cutting a sentence in half.
@@ -523,6 +523,7 @@ def validate_generated(generated, *, sources, requirements, config, excluded):
         excerpt = normalized_content(question.source_excerpt)
         if source is None or len(excerpt) < 10 or excerpt not in normalized_content(source.get('question_context') or source['text']):
             raise DocumentError('UNGROUNDED_GENERATION', 'Một câu hỏi chưa có trích dẫn hợp lệ từ tài liệu. Kết quả này chưa được nhận; vui lòng thử lại.')
+        pages, label = citation_location(source, question.source_excerpt)
         source_images = {image['id']: {key: value for key, value in image.items() if key != 'data_base64'}
                          for image in source.get('images', [])}
         if set(question.image_ids) - set(source_images):
@@ -535,7 +536,7 @@ def validate_generated(generated, *, sources, requirements, config, excluded):
             draft = DraftQuestion(id=uuid4(), content=content, type=config['question_type'], difficulty=config['difficulty'],
                 topic=config.get('topic'), default_points=extracted_points if extracted_points is not None else 1,
                 options=question.options, answers=question.answers, explanation=question.explanation,
-                source_page=source['page'], source_section=source['label'], source_chunk_id=source['id'], source_excerpt=question.source_excerpt,
+                source_page=pages[0] if pages else None, source_pages=pages, source_section=label, source_chunk_id=source['id'], source_excerpt=question.source_excerpt,
                 images=[source_images[image_id] for image_id in retained_ids if image_id in source_images])
         except ValidationError:
             raise DocumentError('INVALID_GENERATION', 'AI trả về câu hỏi quá dài hoặc chưa hợp lệ. Vui lòng thử lại.') from None

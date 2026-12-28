@@ -91,6 +91,9 @@ type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown; timeoutMs?: 
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
   // Tang timeout mac dinh len 30s; backend dev co the xu ly WebSocket nang song song.
   const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 30_000);
   const headers = new Headers(options.headers);
@@ -149,15 +152,19 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     }
     throw error;
   } finally {
+    options.signal?.removeEventListener('abort', abort);
     window.clearTimeout(timeout);
   }
 }
 
-async function apiUpload<T>(path: string, form: FormData): Promise<T> {
+export async function apiUpload<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' });
   const sessionToken = getSessionToken();
   if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
   const timeout = window.setTimeout(() => controller.abort(), 60_000);
   try {
   const response = await fetch(`${API_PREFIX}${path}`, { method: 'POST', credentials: 'include', headers, body: form, signal: controller.signal });
@@ -176,6 +183,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
     if (error instanceof TypeError) throw new ApiError('Không thể kết nối đến máy chủ. Vui lòng kiểm tra mạng và thử lại.', 0);
     throw error;
   } finally {
+    signal?.removeEventListener('abort', abort);
     window.clearTimeout(timeout);
   }
 }
@@ -271,7 +279,7 @@ export const api = {
     generateDocumentBatch: async (id: string, documentId: string, batch: number) => (await apiFetch<{ data: DocumentSession }>(`/question-banks/${id}/documents/${documentId}/batches/${batch}`, { method: 'POST', body: {}, timeoutMs: 195_000 })).data,
     checkDocumentQuality: async (id: string, documentId: string, questions: DocumentDraft[]) => (await apiFetch<{ data: DocumentSession }>(`/question-banks/${id}/documents/${documentId}/quality`, { method: 'POST', body: { questions }, timeoutMs: 195_000 })).data,
     regenerateDocumentDraft: async (id: string, documentId: string, draftId: string, options?: RegenerateDraftOptions) => (await apiFetch<{ data: DocumentDraft }>(`/question-banks/${id}/documents/${documentId}/drafts/${draftId}/regenerate`, { method: 'POST', body: options ?? {}, timeoutMs: 195_000 })).data,
-    importDocumentDrafts: async (id: string, documentId: string, questions: DocumentDraft[]) => (await apiFetch<{ data: { imported_count: number; question_ids: string[] } }>(`/question-banks/${id}/documents/${documentId}/import`, { method: 'POST', body: { questions }, timeoutMs: 60_000 })).data,
+    importDocumentDrafts: async (id: string, documentId: string, questions: DocumentDraft[], keepExcerpts = false) => (await apiFetch<{ data: { imported_count: number; question_ids: string[] } }>(`/question-banks/${id}/documents/${documentId}/import`, { method: 'POST', body: { questions, keep_excerpts: keepExcerpts }, timeoutMs: 60_000 })).data,
     list: (params: ListParams={}) => apiFetch<unknown>(`/question-banks${listQuery(params)?'?'+listQuery(params):''}`),
     get: (id: string, params:ListParams={}) => apiFetch<unknown>(`/question-banks/${id}${listQuery(params)?'?'+listQuery(params):''}`),
     create: (body: unknown) => apiFetch<unknown>('/question-banks', { method: 'POST', body }),

@@ -1,4 +1,4 @@
-"""Review drafts map to existing Question fields; source data is preview metadata."""
+"""Editable question fields. Private source records are built by the server."""
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,6 +13,9 @@ class DraftConfiguration(BaseModel):
     question_type: Literal['mcq_single', 'mcq_multi', 'essay'] = 'mcq_single'
     difficulty: Literal['easy', 'medium', 'hard'] = 'medium'
     topic: str | None = Field(default=None, max_length=255)
+    page_from: int | None = Field(default=None, ge=1, le=200, strict=True)
+    page_to: int | None = Field(default=None, ge=1, le=200, strict=True)
+    section_title: str | None = Field(default=None, max_length=255)
     custom_instructions: str | None = Field(default=None, max_length=500)
 
     @field_validator('custom_instructions', mode='before')
@@ -63,6 +66,7 @@ class DraftQuestion(BaseModel):
     answers: list[Annotated[str, Field(max_length=12000)]] = Field(default_factory=list, max_length=12)
     explanation: str = Field(default='', max_length=12000)
     source_page: int | None = Field(default=None, ge=1)
+    source_pages: list[int] = Field(default_factory=list, max_length=200)
     source_section: str = Field(default='', max_length=255)
     source_chunk_id: str = Field(default='', max_length=80)
     source_excerpt: str = Field(default='', max_length=6000)
@@ -101,6 +105,7 @@ class DraftQuestion(BaseModel):
 
 
 class ImportDrafts(BaseModel):
+    keep_excerpts: bool = False
     model_config = ConfigDict(extra='forbid')
     questions: list[DraftQuestion] = Field(min_length=1, max_length=100)
 

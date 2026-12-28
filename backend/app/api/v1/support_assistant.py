@@ -318,6 +318,8 @@ def provider_budget_available(db, row):
             (now - timedelta(days=1), settings.SUPPORT_AI_PER_DAY)):
         count = db.scalar(select(func.count()).select_from(SupportTurn).join(SupportSession).where(
             SupportSession.user_id == row.user_id, SupportTurn.used_provider.is_(True), SupportTurn.created_at > since))
+        count += db.scalar(select(func.count()).select_from(AIActivity).where(
+            AIActivity.actor_id == row.user_id, AIActivity.feature == 'study', AIActivity.created_at > since)) or 0
         if count >= limit:
             return False
     return True
@@ -457,7 +459,11 @@ def provider_answer(db, row, query, body, user):
     ai_trace('support_retrieval', feature='support', role=row.role, category=row.category,
              support_retrieval_count=len(articles), provider_called=False,
              retrieved_articles=[] if math_question else kb.retrieve(row.role, row.category, query + (' ' + body.error_code if body.error_code else ''), db=db, with_scores=True))
-    immediate = [lexical_articles[0]] if (lexical_articles and lexical_articles[0]['requires_admin']) else []
+    if not articles and kb.platform_request(query):
+        answer, sources = answer_from_articles(row, [])
+        return answer, sources, False
+    immediate = [lexical_articles[0]] if (lexical_articles and (lexical_articles[0]['requires_admin']
+        or '-guide-' in lexical_articles[0]['id'] and any(kb.normalize(k) in text for k in lexical_articles[0]['keywords']))) else []
     if immediate:
         answer, sources = answer_from_articles(row, immediate)
         return answer, sources, False
@@ -497,6 +503,9 @@ def provider_answer(db, row, query, body, user):
                 row.phase = 'ESCALATE'
                 row.summary = {k: v for k, v in row.summary.items() if k != 'suggestions'}
                 return KNOWLEDGE_NOT_FOUND, [], True
+        if kb.platform_request(query):
+            answer, sources = answer_from_articles(row, [])
+            return answer, sources, True
         # Full Pro Gemini / ChatGPT open Q&A mode for any general, study, coding, writing or open-ended question.
         chat_reply = provider.chat(
             role=row.role, query=kb.redact(query),
@@ -541,6 +550,8 @@ def _should_stream_open_chat(db, row, query, body, history):
         return False
     if (kb.is_greeting(query) or kb.is_thanks(query) or kb.is_capabilities_query(query)
             or kb.is_admin_escalation_request(query) or kb.is_gibberish(query)):
+        return False
+    if kb.platform_request(query):
         return False
     if calculate(query) is not None:
         return False

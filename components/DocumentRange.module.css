@@ -1,0 +1,6 @@
+.range { display:flex; flex-wrap:wrap; gap:8px; align-items:end; font-size:13px; margin-block:8px; color:var(--text-secondary); max-width:100%; }
+.range label { display:grid; gap:4px; flex:1; min-width:66px; max-width:125px; }
+.range input, .range select { padding:6px 8px; min-height:38px; border:1px solid var(--border-control); border-radius:8px; font-size:16px; width:100%; min-width:0; background:var(--surface); color:var(--text-primary); }
+.range button { background:none; padding:8px; border:none; color:var(--primary); min-height:38px; cursor:pointer; }
+.range button:disabled { opacity:.6; cursor:default; }
+.range small { flex-basis:100%; color:var(--text-primary); }

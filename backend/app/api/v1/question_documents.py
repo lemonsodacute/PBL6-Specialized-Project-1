@@ -1,6 +1,7 @@
 """Owner-scoped document -> private drafts -> explicit atomic Question import."""
 from datetime import datetime, timezone
 import hashlib
+from decimal import Decimal
 import json
 from pathlib import Path
 import subprocess
@@ -22,7 +23,7 @@ from app.api.deps import roles
 from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import Question, QuestionBank, User, UserRole
-from app.schemas.question_documents import DraftConfiguration, ImportDrafts, QualityReviewInput, RegenerateDraftInput
+from app.schemas.question_documents import DraftConfiguration, DraftQuestion, ImportDrafts, QualityReviewInput, RegenerateDraftInput
 from app.core.config import get_settings
 from app.services.question_document_extract import DocumentError, MAX_FILE_BYTES, validate_file
 from app.services import question_document_drafts as storage
@@ -136,6 +137,7 @@ async def upload_document(bank_id: UUID, document: UploadFile = File(...),
     try:
         extension = validate_file(document.filename or '', document.content_type, content)
         extracted = await run_in_threadpool(extract_in_worker, content, extension)
+        extracted['file_sha256'] = hashlib.sha256(content).hexdigest()
         session = await run_in_threadpool(storage.new_session, bank_id, user_id, document.filename or '', extracted)
         ai_trace('document_chunks', chunk_count=len(session['chunks']), input_chars=session['character_count'], provider_called=False)
     finally:
@@ -182,10 +184,14 @@ def prepare_drafts(bank_id: UUID, document_id: UUID, payload: DraftConfiguration
     require_bank(db, bank_id, user)
     with storage.document_session(document_id, bank_id, user.id) as session:
         require_editable(session)
-        session['config'] = payload.model_dump()
+        session['approvals'] = {}
+        session['config'] = payload.model_dump(exclude_none=False)
+        selected = storage.selected_sections(session)
+        session['chunks'] = storage.chunk_sections(selected)
+        session['eligible_chunks'] = 0
         if payload.mode == 'import':
             try:
-                parsed = storage.parse_existing_questions(session['sections'], topic=payload.topic, images=session.get('images', []))
+                parsed = storage.parse_existing_questions(selected, topic=payload.topic, images=session.get('images', []))
             except ValidationError:
                 raise DocumentError('INVALID_DRAFT', 'Một câu hỏi hoặc đáp án trong tài liệu quá dài. Vui lòng chia nhỏ nội dung trước khi nhập.') from None
             session['questions'] = duplicate_flags(db, bank_id, parsed)
@@ -199,6 +205,7 @@ def prepare_drafts(bank_id: UUID, document_id: UUID, payload: DraftConfiguration
                 error = provider_status()['error']
                 raise DocumentError(error['code'], error['message'])
             session['questions'] = []
+            session['eligible_chunks'] = len(storage.eligible_chunks(session['chunks']))
             session['batches'] = storage.generation_plan(session['chunks'], payload.count)
         storage.save_session(session)
         return ok(storage.public_session(session))
@@ -238,6 +245,8 @@ def generate_batch(bank_id: UUID, document_id: UUID, batch_index: int,
                 storage.save_session(session)
                 raise
             require_bank(db, bank_id, user)
+            for draft in generated:
+                storage.ensure_quality_status(draft)
             session['questions'].extend(generated)
             duplicate_flags(db, bank_id, session['questions'])
             batch['complete'] = not bool(getattr(generated, 'pending_requirements', None))
@@ -311,6 +320,7 @@ def check_draft_quality(bank_id: UUID, document_id: UUID, payload: QualityReview
             sources = storage.generation_sources(session, [source for source in session['chunks'] if source['id'] in ids])
             review_drafts(group, sources=sources, excluded=excluded + [draft['content'] for draft in drafts[:offset]], settings=settings, deadline=deadline)
         require_bank(db, bank_id, user)
+        session['approvals'] = {}
         session['questions'] = drafts
         duplicate_flags(db, bank_id, drafts)
         storage.save_session(session)
@@ -369,6 +379,8 @@ def regenerate_draft(bank_id: UUID, document_id: UUID, draft_id: UUID,
             raise DocumentError('INVALID_GENERATION', 'Phần nguồn chưa đủ thông tin để tạo câu khác. Bản nháp hiện tại được giữ nguyên.')
         generated = replacements[0]
         generated['id'] = str(draft_id)
+        session.get('approvals', {}).pop(str(draft_id), None)
+        storage.ensure_quality_status(generated)
         if mode == 'improve':
             generated['default_points'] = old['default_points']
         require_bank(db, bank_id, user)
@@ -378,20 +390,70 @@ def regenerate_draft(bank_id: UUID, document_id: UUID, draft_id: UUID,
         return ok(generated)
 
 
+def review_version(draft):
+    points = str(Decimal(str(draft.get('default_points', 1))).normalize())
+    return hashlib.sha256(json.dumps([fingerprint(draft), draft.get('topic'), points,
+        [str(i['id']) for i in draft.get('images', [])],
+        draft.get('source_chunk_id'), draft.get('source_excerpt'), draft.get('quality_check')],
+        sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+@router.post('/{bank_id}/documents/{document_id}/drafts/{draft_id}/confirm')
+def confirm_review(bank_id: UUID, document_id: UUID, draft_id: UUID, payload: DraftQuestion,
+                   db: Session = Depends(get_db), user: User = Depends(actor)):
+    require_bank(db, bank_id, user)
+    with storage.document_session(document_id, bank_id, user.id) as session:
+        require_editable(session)
+        original = next((q for q in session['questions'] if q['id'] == str(draft_id)), None)
+        if not original or payload.problems() or session['config']['mode'] != 'generate':
+            raise DocumentError('INVALID_DRAFT', 'Hãy hoàn tất bản nháp trước khi xác nhận.')
+        reviewed = _apply_draft_edits(session, original, payload)
+        version = review_version(reviewed)
+        session.setdefault('approvals', {})[str(draft_id)] = {
+            'version': version, 'reviewer': str(user.id), 'at': datetime.now(timezone.utc).isoformat()}
+        storage.save_session(session)
+        return ok({'confirmed': True})
+
+
+def source_record(session, original, question, keep_excerpts):
+    record = {key: original.get(key) for key in ('source_page', 'source_section', 'source_chunk_id')}
+    record.update(filename=session['filename'], file_sha256=session.get('file_sha256'), document_id=session['id'], mode=session['config']['mode'],
+                  source_pages=original.get('source_pages') or ([original['source_page']] if original.get('source_page') else []),
+                  version=fingerprint(question.model_dump(mode='json')))
+    if keep_excerpts:
+        from app.services.ai_privacy import redact_ai_text
+        record['excerpt'] = redact_ai_text(original.get('source_excerpt') or '')[:600]
+    approval = session.get('approvals', {}).get(original['id'])
+    if approval and approval['version'] == review_version(_apply_draft_edits(session, original, question)):
+        record['review'] = approval
+    return record
+
+
+@router.get('/{bank_id}/question-sources')
+def sources_in_bank(bank_id: UUID, db: Session = Depends(get_db), user: User = Depends(actor)):
+    require_bank(db, bank_id, user)
+    rows = db.execute(select(Question.id, Question.content, Question.source_record).where(
+        Question.question_bank_id == bank_id, Question.is_active.is_(True),
+        Question.source_record.is_not(None)).order_by(Question.created_at.desc()))
+    return ok([{'id': key, 'content': content, 'source': source} for key, content, source in rows if source])
+
+
 @router.post('/{bank_id}/documents/{document_id}/import')
 def import_drafts(bank_id: UUID, document_id: UUID, payload: ImportDrafts,
                   db: Session = Depends(get_db), user: User = Depends(actor)):
     require_bank(db, bank_id, user)
     with storage.document_session(document_id, bank_id, user.id) as session:
-        # New preview-only metadata must not change existing import receipts.
-        digest = hashlib.sha256(payload.model_dump_json(exclude={'questions': {'__all__': {'quality_check'}}}).encode()).hexdigest()
+        # Ignore display-only fields and preserve pre-migration retry receipts.
+        exclude = {'questions': {'__all__': {'quality_check', 'source_pages'}}}
+        if not payload.keep_excerpts:
+            exclude['keep_excerpts'] = True
+        digest = hashlib.sha256(payload.model_dump_json(exclude=exclude).encode()).hexdigest()
         if session['imported']:
             if digest == session['imported']['digest']:
                 return ok(session['imported']['result'])
             raise DocumentError('DOCUMENT_ALREADY_IMPORTED', 'Phiên tài liệu đã được nhập. Vui lòng tạo phiên mới.')
         # Completed drafts can be imported even when another batch failed. The
-        # explicit confirmation closes the session; ImportDrafts still validates
-        # every selected question, independently of optional quality feedback.
+        # explicit confirmation closes the session. Review flags need individual approval.
         if not session['config']:
             raise DocumentError('INVALID_DRAFT', 'Vui lòng tạo và kiểm tra bản nháp trước khi thêm vào ngân hàng.')
         known_ids = {question['id'] for question in session['questions']}
@@ -408,6 +470,14 @@ def import_drafts(bank_id: UUID, document_id: UUID, payload: ImportDrafts,
             selected_images = {str(image.id) for image in question.images}
             if not expected.issubset(selected_images) or not selected_images.issubset(document_image_ids) or len(question.images) != len(selected_images):
                 raise DocumentError('INVALID_DRAFT', 'Hình ảnh đi kèm chưa khớp với câu hỏi đã review. Vui lòng tải lại phiên tài liệu.')
+            if session['config']['mode'] == 'generate':
+                reviewed = _apply_draft_edits(session, original, question)
+                needs_review = (bool(check.get('flags')) or check.get('status') == 'review' or check.get('grounded') is False
+                                or review_version(reviewed) != review_version(original))
+                approval = session.get('approvals', {}).get(original['id'], {})
+                if needs_review and (approval.get('version') != review_version(reviewed)
+                                     or approval.get('reviewer') != str(user.id)):
+                    raise DocumentError('INVALID_DRAFT', 'Cần xác nhận riêng các câu bị cảnh báo hoặc vừa chỉnh sửa.')
         normalized = [storage.normalized_content(question.content) for question in payload.questions]
         exact_duplicates = len(set(normalized)) != len(normalized)
         selected_duplicates = []
@@ -449,7 +519,9 @@ def import_drafts(bank_id: UUID, document_id: UUID, payload: ImportDrafts,
             else:
                 creating = True
                 saved_images = attachments.persist_images(session, payload.questions)
-                db.add_all(Question(question_bank_id=bank_id, images_json=saved_images[question.id], **question.question_values()) for question in payload.questions)
+                db.add_all(Question(question_bank_id=bank_id, images_json=saved_images[question.id],
+                    source_record=source_record(session, originals[str(question.id)], question, payload.keep_excerpts),
+                    **question.question_values()) for question in payload.questions)
                 bank.updated_at = datetime.now(timezone.utc)
                 if session['config']['mode'] == 'generate':
                     record_audit(db, action='AI_QUESTION_IMPORTED', user_id=user.id, entity_type='question_bank', entity_id=bank_id,
@@ -458,6 +530,7 @@ def import_drafts(bank_id: UUID, document_id: UUID, payload: ImportDrafts,
                 committed = True
             result = {'imported_count': len(payload.questions), 'question_ids': [str(question.id) for question in payload.questions]}
             # Drop all private document text immediately after successful import.
+            session.pop('approvals', None)
             session.update(imported={'digest': digest, 'result': result}, sections=[], chunks=[], questions=[], batches=[], images=[], preview_text='')
             storage.save_session(session)
             storage.remove_source(document_id)

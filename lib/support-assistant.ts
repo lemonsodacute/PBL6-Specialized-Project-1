@@ -37,7 +37,8 @@ async function actStream(
   }
   const controller = new AbortController();
   const onAbort = () => controller.abort();
-  options?.signal?.addEventListener('abort', onAbort, { once: true });
+  if (options?.signal?.aborted) onAbort();
+  else options?.signal?.addEventListener('abort', onAbort, { once: true });
   const timeout = window.setTimeout(() => controller.abort(), 75_000);
   const headers = new Headers({
     Accept: 'text/event-stream, application/json',
@@ -65,7 +66,7 @@ async function actStream(
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
       let boundary = buffer.indexOf('\n\n');
       while (boundary !== -1) {
         const frame = buffer.slice(0, boundary);
@@ -95,7 +96,7 @@ async function actStream(
     if (finalSession) return { data: finalSession };
     throw new ApiError('Phản hồi bị gián đoạn. Hãy thử lại để tải kết quả.', 502, 'STREAM_INCOMPLETE');
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
       if (!options?.signal?.aborted) throw new ApiError('Trợ lý phản hồi quá lâu. Hãy thử lại.', 504, 'AI_TIMEOUT');
       throw new ApiError('Đã dừng tạo phản hồi.', 499, 'STREAM_ABORTED');
     }

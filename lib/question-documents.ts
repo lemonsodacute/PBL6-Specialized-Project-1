@@ -10,13 +10,14 @@ export type DocumentImage = { id: string; page: number | null; position: Record<
 export type DocumentDraft = {
   id: string; content: string; type: QuestionType; difficulty: QuestionDifficulty | null;
   topic: string | null; default_points: number | string; options: string[]; answers: string[];
-  explanation: string; source_page: number | null; source_section: string;
+  explanation: string; source_page: number | null; source_pages?: number[]; source_section: string;
   source_chunk_id: string; source_excerpt: string; warnings: string[]; duplicate: boolean;
   images?: DocumentImage[]; warning_codes?: string[];
   quality_check?: DraftQualityCheck | null;
 };
 export type DocumentSession = {
   id: string; filename: string; expires_at: string; character_count: number; warnings: string[];
+  eligible_chunks?: number; section_titles?: string[];
   sections?: { text: string; page: number | null; label: string }[];
   questions: DocumentDraft[]; batches: { index: number; count: number; complete: boolean; error?: { code: string; message: string } | null; generated_count?: number }[];
   config?: DocumentConfiguration | null; imported_count?: number | null;
@@ -25,7 +26,8 @@ export type DocumentSession = {
   image_count?: number; images?: DocumentImage[]; preview_text?: string;
   structured_question_count?: number | null; structure_parsed?: boolean;
 };
-export type DocumentConfiguration = {
+export type DocumentScope = { page_from?: number; page_to?: number; section_title?: string };
+export type DocumentConfiguration = DocumentScope & {
   mode: 'import' | 'generate'; count: number; question_type: QuestionType;
   difficulty: QuestionDifficulty; topic: string | null;
   custom_instructions?: string | null;
@@ -107,9 +109,18 @@ export function confirmedDocumentDuplicates(error: unknown, selection: DocumentD
   });
 }
 
+export function needsSourceReview(draft: DocumentDraft) {
+  const check = draft.quality_check;
+  return check?.status === 'review' || check?.grounded === false || !!check?.flags.length;
+}
+
+export function approvedDraft(draft: DocumentDraft, approvals: Record<string, string>) {
+  return !needsSourceReview(draft) || approvals[draft.id] === JSON.stringify(draft);
+}
+
 /** Review feedback is optional analytics. Import still validates every selected draft. */
 export function documentImportReview(drafts: DocumentDraft[], selectedIds: string[], existingContents: string[], documentImages: DocumentImage[] = [],
-  confirmed: ConfirmedDocumentDuplicate[] = []) {
+  confirmed: ConfirmedDocumentDuplicate[] = [], approvals: Record<string, string> = {}) {
   const selected = new Set(selectedIds);
   const selection = drafts.filter(draft => selected.has(draft.id));
   const existing = new Set(existingContents.map(normalizeDraftContent));
@@ -136,6 +147,7 @@ export function documentImportReview(drafts: DocumentDraft[], selectedIds: strin
   const imageIds = new Set(documentImages.map(image => image.id));
   const problems = new Map(drafts.map(draft => {
     const issues = draftProblems(draft);
+    if (!approvedDraft(draft, approvals)) issues.push('Hãy đối chiếu nguồn và xác nhận riêng câu này trước khi thêm.');
     const content = normalizeDraftContent(draft.content);
     if (existing.has(content)) issues.push('Câu hỏi này có thể đã tồn tại trong ngân hàng. Vui lòng sửa hoặc bỏ chọn câu trùng.');
     else if (existingContents.some(old => nearDuplicateQuestion(draft.content, old))) issues.push('Câu hỏi gần trùng hoặc diễn đạt lại nội dung đã có trong ngân hàng.');

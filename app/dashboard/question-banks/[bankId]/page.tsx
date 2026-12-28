@@ -1,9 +1,10 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/components/auth/AuthContext';
 
+import { BankSources } from '@/components/teacher/BankSources';
 import { Button, Card, Input, LoadingSkeleton, Modal,ConfirmDialog,ActionMenu, Select } from '@/components/ui';
 import { QuestionSelector } from '@/components/teacher/QuestionSelector';
 import { QuestionEditor } from '@/components/teacher/QuestionEditor';
@@ -33,7 +34,7 @@ export default function QuestionBankDetailPage() {
   const [exams, setExams] = useState<ManagedExam[]>([]);
   const [target, setTarget] = useState('');
   const generation = useRef(0);
-  async function loadBank() {
+  const loadBank = useCallback(async () => {
     const request = ++generation.current;
     setLoading(true); setError('');
     try {
@@ -41,8 +42,12 @@ export default function QuestionBankDetailPage() {
       if (request === generation.current) { setBank(detail); }
     } catch (cause) { if (request === generation.current) setError(friendlyError(cause, 'Không tải được ngân hàng câu hỏi.')); }
     finally { if (request === generation.current) setLoading(false); }
-  }
-  useEffect(() => { setBank(null); setSelected([]); void loadBank(); return () => { generation.current++; }; }, [bankId]);
+  }, [bankId]);
+  useEffect(() => {
+    setBank(null); setSelected([]); void loadBank();
+    const request = generation.current;
+    return () => { generation.current = request + 1; };
+  }, [loadBank]);
   async function refreshQuestions(){
     const version=generation.current;
     const [,response]=await Promise.all([questionResult.reload(),api.questionBanks.get(bankId,{include_questions:false})]);
@@ -102,7 +107,7 @@ export default function QuestionBankDetailPage() {
     
     {(error||questionResult.error) && !action && <Card role="alert"><p>{error||questionResult.error}</p><Button variant="warning" onClick={() => {void questionResult.reload();void loadBank();}}>Tải lại</Button></Card>}
     {notice && <p role="status">{notice}</p>}
-    {loading ? <LoadingSkeleton rows={3} /> : bank && <Card borderRole="exams"><div className="card-toolbar"><div><h2>Câu hỏi trong ngân hàng</h2>{bank.description&&<p>{bank.description}</p>}</div><div className="action-row"><><Button variant="outline" disabled={!bank || busy || selectorBusy || loading} onClick={() => router.push(`/dashboard/question-banks/${bankId}/documents`)}>Tạo từ tài liệu</Button><Button disabled={!bank || busy || selectorBusy || loading} onClick={() => setEditing({ id: 'new', question_bank_id: bankId, content: '', type: 'mcq_single', difficulty: 'easy', topic: null, is_active: true, default_points: 1, options_json: { options: ['', ''] }, correct_answer_json: null })}>+ Thêm câu hỏi</Button></></div></div>
+    {loading ? <LoadingSkeleton rows={3} /> : bank && <Card borderRole="exams"><div className="card-toolbar"><div><h2>Câu hỏi trong ngân hàng</h2>{bank.description&&<p>{bank.description}</p>}</div><div className="action-row"><><Button variant="outline" disabled={!bank || busy || selectorBusy || loading} onClick={() => router.push(`/dashboard/question-banks/${bankId}/documents`)}>Tạo từ tài liệu</Button><BankSources bankId={bankId} /><Button disabled={!bank || busy || selectorBusy || loading} onClick={() => setEditing({ id: 'new', question_bank_id: bankId, content: '', type: 'mcq_single', difficulty: 'easy', topic: null, is_active: true, default_points: 1, options_json: { options: ['', ''] }, correct_answer_json: null })}>+ Thêm câu hỏi</Button></></div></div>
       <div className="selection-bulk-actions"><strong>Đã chọn: {selected.length} câu</strong><Button disabled={busy || selectorBusy || !selected.length || selected.some(q => !q.is_active)} onClick={() => void openAdd()}>Thêm vào đề</Button><ActionMenu label="Thao tác các câu đã chọn" disabled={busy||selectorBusy||!selected.length} items={[{label:'Chuyển chủ đề',onSelect:()=>{setTopic('');setError('');setAction('topic');}},{label:'Xóa đã chọn',tone:'danger',onSelect:()=>{setError('');setAction('delete');}}]}/></div>
       <QuestionSelector onBusyChange={setSelectorBusy} bankId={bankId} questions={questions} selected={selected} onChange={setSelected} disabled={busy || selectorBusy || questionResult.loading} serverSource={{state:collection,total:questionResult.total,topics:questionResult.meta?.topics??[],hasDifficulty:questionResult.meta?.has_difficulty,loading:questionResult.loading,error:questionResult.error,allMatching}} manageInactive onEdit={setEditing} />
     </Card>}

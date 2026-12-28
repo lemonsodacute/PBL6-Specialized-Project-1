@@ -13,7 +13,8 @@ import { DocumentDraftAnswers, DocumentDuplicateComparison } from '@/components/
 import { GeneratedQuestionQuality } from '@/components/teacher/GeneratedQuestionQuality';
 import { aiErrorMessage } from '@/lib/ai-provider';
 import { difficultyLabels, typeLabels, questionTypeLabel, unwrap, type Bank, type SelectionQuestion } from '@/lib/question-selection';
-import { confirmedDocumentDuplicates, documentError, documentImportReview, documentUploadError, draftProblems, draftSelectionQuestion, normalizeDraftContent, updateDocumentDraft,
+import { DocumentRange, invalidRange } from '@/components/DocumentRange';
+import { approvedDraft, needsSourceReview, confirmedDocumentDuplicates, documentError, documentImportReview, documentUploadError, draftProblems, draftSelectionQuestion, normalizeDraftContent, updateDocumentDraft,
   type ConfirmedDocumentDuplicate, type DocumentCapabilities, type DocumentConfiguration, type DocumentDraft, type DocumentSession } from '@/lib/question-documents';
 
 const initialConfig: DocumentConfiguration = { mode: 'import', count: 20, question_type: 'mcq_single', difficulty: 'medium', topic: null, custom_instructions: null };
@@ -43,6 +44,15 @@ export default function DocumentQuestionsPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [showImages, setShowImages] = useState(false);
   const [visibleImages, setVisibleImages] = useState(12);
+  const [approvals, setApprovals] = useState<Record<string, string>>({});
+  const [keepExcerpts, setKeepExcerpts] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState('');
+  useEffect(() => {
+    if (!file || file.type !== 'application/pdf') { setPdfUrl(''); return; }
+    const url = URL.createObjectURL(file);
+    setPdfUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
   const [selected, setSelected] = useState<string[]>([]);
   const [highlightedDraftId, setHighlightedDraftId] = useState<string | null>(null);
   const [confirmedDuplicates, setConfirmedDuplicates] = useState<ConfirmedDocumentDuplicate[]>([]);
@@ -69,8 +79,8 @@ export default function DocumentQuestionsPage() {
   const drafts = document?.questions ?? emptyDrafts;
   const expiresAt = document?.expires_at;
   const review = useMemo(() => documentImportReview(drafts, selected.filter(id => quality[id]?.decision !== 'rejected'),
-    (bank?.questions ?? []).map(question => question.content), document?.images, confirmedDuplicates),
-    [drafts, selected, quality, bank, document?.images, confirmedDuplicates]);
+    (bank?.questions ?? []).map(question => question.content), document?.images, confirmedDuplicates, approvals),
+    [drafts, selected, quality, bank, document?.images, confirmedDuplicates, approvals]);
   const { selection, readyCount, invalidSelection } = review;
   const invalidCount = invalidSelection.length;
   const invalidDraftIds = new Set(invalidSelection.map(draft => draft.id));
@@ -96,7 +106,7 @@ export default function DocumentQuestionsPage() {
   const importDisabled = importBlockers.length > 0;
   const generated = document?.config?.mode === 'generate';
   const passedChecks = drafts.filter(draft => draft.quality_check?.status === 'pass').length;
-  const flaggedDrafts = drafts.filter(draft => draft.quality_check?.status === 'review' && quality[draft.id]?.decision !== 'rejected');
+  const flaggedDrafts = drafts.filter(draft => !approvedDraft(draft, approvals) && quality[draft.id]?.decision !== 'rejected');
 
   useEffect(() => {
     if (previousStep.current === step) return;
@@ -127,7 +137,7 @@ export default function DocumentQuestionsPage() {
       if (session) {
         setDocument(session);
         if (session.config) setConfig(session.config);
-        setSelected(session.questions.filter(draft => !draft.duplicate && !draftProblems(draft).length && draft.quality_check?.status !== 'review').map(draft => draft.id));
+        setSelected(session.questions.filter(draft => !draft.duplicate && !draftProblems(draft).length && !needsSourceReview(draft)).map(draft => draft.id));
         setImported(session.imported_count ?? null);
         setStep(session.imported_count != null ? 4 : session.questions.length && session.batches.every(batch => batch.complete) ? 3 : 2);
       }
@@ -155,14 +165,14 @@ export default function DocumentQuestionsPage() {
     setDocument(current => ({ ...session, sections: session.sections ?? current?.sections }));
   }
   function chooseDefaults(session: DocumentSession) {
-    setSelected(session.questions.filter(draft => !draft.duplicate && !draftProblems(draft).length && draft.quality_check?.status !== 'review').map(draft => draft.id));
+    setSelected(session.questions.filter(draft => !draft.duplicate && !draftProblems(draft).length && !needsSourceReview(draft)).map(draft => draft.id));
   }
   function chooseAll() {
     const seen = new Set(existing);
-    const candidates = documentImportReview(drafts, [], (bank?.questions ?? []).map(question => question.content), document?.images);
+    const candidates = documentImportReview(drafts, [], (bank?.questions ?? []).map(question => question.content), document?.images, [], approvals);
     setSelected(drafts.filter(draft => {
       const content = normalize(draft.content);
-      if (quality[draft.id]?.decision === 'rejected' || candidates.problems.get(draft.id)?.length || seen.has(content)) return false;
+      if (draft.duplicate || quality[draft.id]?.decision === 'rejected' || candidates.problems.get(draft.id)?.length || seen.has(content)) return false;
       seen.add(content);
       return true;
     }).map(draft => draft.id));
@@ -203,7 +213,7 @@ export default function DocumentQuestionsPage() {
     try {
       const session = await api.questionBanks.uploadDocument(bankId, file);
       if (!alive.current) return;
-      setDocument(session); setSelected([]); setShowPreview(false); setShowImages(false); setVisibleImages(12);
+      setConfig(initialConfig); setApprovals({}); setKeepExcerpts(false); setDocument(session); setSelected([]); setShowPreview(false); setShowImages(false); setVisibleImages(12);
       setConfirmedDuplicates([]);
       removedDraftIds.current.clear();
       window.history.replaceState(null, '', `${window.location.pathname}?document=${session.id}`);
@@ -226,6 +236,7 @@ export default function DocumentQuestionsPage() {
     if (!document || working.current || expired) return;
     const requested = retryOnly ? document.config : config;
     if (!requested) return;
+    if (invalidRange(document, requested)) { setError('Kiểm tra khoảng trang cần đọc.'); return; }
     if (requested.mode === 'generate' && (!Number.isInteger(requested.count) || requested.count < 1 || requested.count > 100)) {
       setError('Số câu cần là số nguyên từ 1 đến 100.'); return;
     }
@@ -233,6 +244,9 @@ export default function DocumentQuestionsPage() {
     try {
       const cleanedGuidance = requested.custom_instructions?.trim() || null;
       const requestConfig: DocumentConfiguration = {
+        ...(requested.page_from ? { page_from: requested.page_from } : {}),
+        ...(requested.page_to ? { page_to: requested.page_to } : {}),
+        ...(requested.section_title ? { section_title: requested.section_title } : {}),
         mode: requested.mode, count: requested.count, question_type: requested.question_type,
         difficulty: requested.difficulty, topic: requested.topic?.trim() || null,
         ...(cleanedGuidance ? { custom_instructions: cleanedGuidance } : {}),
@@ -240,6 +254,9 @@ export default function DocumentQuestionsPage() {
       setConfig(requestConfig);
       const sameConfig = (left?: DocumentConfiguration | null, right?: DocumentConfiguration | null) =>
         !!left && !!right
+        && (left.page_from ?? null) === (right.page_from ?? null)
+        && (left.page_to ?? null) === (right.page_to ?? null)
+        && (left.section_title ?? null) === (right.section_title ?? null)
         && left.mode === right.mode && left.count === right.count
         && left.question_type === right.question_type && left.difficulty === right.difficulty
         && (left.topic?.trim() || null) === (right.topic?.trim() || null)
@@ -248,6 +265,7 @@ export default function DocumentQuestionsPage() {
         && (retryOnly || sameConfig(document.config, requestConfig));
       const reviewedIds = new Set([...document.questions.map(question => question.id), ...removedDraftIds.current]);
       if (!resume) removedDraftIds.current.clear();
+      if (!resume) setApprovals({});
       let session = resume ? document : await api.questionBanks.prepareDocumentDrafts(bankId, document.id, requestConfig);
       if (!alive.current) return;
       setSession(session);
@@ -276,7 +294,7 @@ export default function DocumentQuestionsPage() {
         }
       }
       if (resume) setSelected(session.questions.filter(question => !question.duplicate && !draftProblems(question).length
-        && (selected.includes(question.id) || (!reviewedIds.has(question.id) && question.quality_check?.status !== 'review'))).map(question => question.id));
+        && (selected.includes(question.id) || (!reviewedIds.has(question.id) && !needsSourceReview(question)))).map(question => question.id));
       else chooseDefaults(session);
       if (session.questions.length || session.batches.every(batch => batch.complete)) setStep(3);
       if (lastFailure) setError(lastFailure);
@@ -284,14 +302,27 @@ export default function DocumentQuestionsPage() {
     } catch (cause) { if (alive.current) setError(documentError(cause, 'Chưa tạo được bản nháp. Các lượt đã hoàn tất được giữ lại để bạn tiếp tục.')); }
     finally { working.current = false; if (alive.current) { setBusy(false); setProgress(''); } }
   }
+  async function confirmDraft(draft: DocumentDraft) {
+    if (working.current || !document || expired) return;
+    working.current = true; setBusy(true); setError('');
+    try {
+      await apiFetch(`/question-banks/${bankId}/documents/${document.id}/drafts/${draft.id}/confirm`,
+        { method: 'POST', body: draft });
+      if (!alive.current) return;
+      setApprovals(old => ({ ...old, [draft.id]: JSON.stringify(draft) }));
+      setSelected(ids => ids.includes(draft.id) ? ids : [...ids, draft.id]);
+    } catch (error) { if (alive.current) setError(documentError(error, 'Chưa xác nhận được câu hỏi.')); }
+    finally { working.current = false; if (alive.current) setBusy(false); }
+  }
   async function checkQuality() {
     if (!document || working.current || expired || savingReviews.size) return;
     working.current = true; setBusy(true); setError(''); setProgress('Đang kiểm tra nguồn, đáp án và chất lượng câu hỏi…');
     try {
       const next = await api.questionBanks.checkDocumentQuality(bankId, document.id, drafts);
+      setApprovals({});
       if (alive.current) {
         setSession(next);
-        setSelected(current => current.filter(id => next.questions.some(draft => draft.id === id && !draft.duplicate && draft.quality_check?.status !== 'review')));
+        setSelected(current => current.filter(id => next.questions.some(draft => draft.id === id && !draft.duplicate && !needsSourceReview(draft))));
       }
     } catch (cause) { if (alive.current) setError(documentError(cause, 'Chưa kiểm tra được chất lượng. Bản nháp hiện tại được giữ nguyên.')); }
     finally { working.current = false; if (alive.current) { setBusy(false); setProgress(''); } }
@@ -301,6 +332,8 @@ export default function DocumentQuestionsPage() {
     working.current = true; setBusy(true); setError('');
     try {
       const next = await api.questionBanks.regenerateDocumentDraft(bankId, document.id, draft.id);
+      if (needsSourceReview(next) || next.duplicate) setSelected(old => old.filter(id => id !== draft.id));
+      setApprovals(old => { const copy = { ...old }; delete copy[draft.id]; return copy; });
       setQuality(current => { const next = { ...current }; delete next[draft.id]; return next; });
       if (alive.current) setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === draft.id ? next : question) } : current);
     } catch (cause) { if (alive.current) setError(documentError(cause, 'Chưa tạo lại được câu hỏi. Bản nháp hiện tại được giữ nguyên.')); }
@@ -324,9 +357,11 @@ export default function DocumentQuestionsPage() {
         difficulty: improveDifficulty,
       });
       setQuality(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+      setApprovals(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+      if (needsSourceReview(next) || next.duplicate) setSelected(old => old.filter(id => id !== target.id));
       if (alive.current) {
         setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === target.id ? next : question) } : current);
-        if (next.quality_check?.status === 'pass' && !next.duplicate && !draftProblems(next).length) {
+        if (next.quality_check?.status === 'pass' && !needsSourceReview(next) && !next.duplicate && !draftProblems(next).length) {
           setSelected(current => current.includes(next.id) ? current : [...current, next.id]);
         }
         setImprovingDraft(null);
@@ -351,9 +386,11 @@ export default function DocumentQuestionsPage() {
           });
           improved++;
           setQuality(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+          setApprovals(current => { const updated = { ...current }; delete updated[target.id]; return updated; });
+          if (needsSourceReview(next) || next.duplicate) setSelected(old => old.filter(id => id !== target.id));
           if (alive.current) {
             setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === target.id ? next : question) } : current);
-            if (next.quality_check?.status === 'pass' && !next.duplicate && !draftProblems(next).length) {
+            if (next.quality_check?.status === 'pass' && !needsSourceReview(next) && !next.duplicate && !draftProblems(next).length) {
               setSelected(current => current.includes(next.id) ? current : [...current, next.id]);
             }
           }
@@ -369,7 +406,7 @@ export default function DocumentQuestionsPage() {
     if (!document || working.current || importDisabled) return;
     working.current = true; setBusy(true); setError('');
     try {
-      const result = await api.questionBanks.importDocumentDrafts(bankId, document.id, selection);
+      const result = await api.questionBanks.importDocumentDrafts(bankId, document.id, selection, keepExcerpts);
       if (alive.current) setImported(result.imported_count);
     } catch (cause) {
       if (alive.current) {
@@ -448,6 +485,8 @@ export default function DocumentQuestionsPage() {
           </fieldset>
           {capabilities && !capabilities.generation_available && <p className="document-inline-note">{capabilities.provider_status?.error?.code && capabilities.provider_status.error.code !== 'AI_NOT_CONFIGURED' ? aiErrorMessage(capabilities.provider_status.error.code) : 'Chức năng tạo bằng AI chưa được cấu hình.'} Bạn vẫn có thể nhập câu hỏi có sẵn từ tài liệu.</p>}
           <div className="document-fields">
+            <DocumentRange book={document} value={config} disabled={busy || expired} onChange={range =>
+              setConfig(old => ({ ...old, page_from: range.page_from, page_to: range.page_to, section_title: range.section_title }))} />
             {config.mode === 'import' ? <details className="document-source">
               <summary>Xem mẫu định dạng câu hỏi</summary>
               <div className="document-format-example">Câu 1. Nội dung câu hỏi…<br />A. Phương án thứ nhất<br />B. Phương án thứ hai<br />Đáp án: B</div>
@@ -456,7 +495,7 @@ export default function DocumentQuestionsPage() {
               <label>Loại câu hỏi<Select value={config.question_type} disabled={busy || expired} onChange={event => setConfig(current => ({ ...current, question_type: event.target.value as DocumentConfiguration['question_type'] }))}>{Object.entries(typeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></label>
               <label>Độ khó<Select value={config.difficulty} disabled={busy || expired} onChange={event => setConfig(current => ({ ...current, difficulty: event.target.value as DocumentConfiguration['difficulty'] }))}>{Object.entries(difficultyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></label>
             </div>}
-            <label>Chủ đề / chương<Input maxLength={255} value={config.topic ?? ''} disabled={busy || expired} placeholder="Không bắt buộc" onChange={event => setConfig(current => ({ ...current, topic: event.target.value || null }))} /></label>
+            <label>Nhãn chủ đề trong ngân hàng<Input maxLength={255} value={config.topic ?? ''} disabled={busy || expired} placeholder="Không bắt buộc" onChange={event => setConfig(current => ({ ...current, topic: event.target.value || null }))} /></label>
             {config.mode === 'generate' && (
               <div className="document-guidance-field">
                 <label>Yêu cầu bổ sung cho AI (tùy chọn)
@@ -480,7 +519,7 @@ export default function DocumentQuestionsPage() {
             {!!document.questions.length && !complete && <p className="document-inline-note">Đã tạo {document.questions.length}/{config.count} câu. Bạn có thể tiếp tục các lượt còn lại.</p>}
           </div>
           <div className="document-stage-actions"><Button variant="outline" disabled={busy} onClick={() => { setError(''); setStep(1); }}><ArrowLeft aria-hidden="true" />Quay lại tài liệu</Button>
-            <Button disabled={busy || expired || (config.mode === 'generate' && !capabilities?.generation_available)} onClick={() => void prepare()}>{busy ? 'Đang xử lý…' : config.mode === 'import' ? 'Đọc câu hỏi có sẵn' : !complete ? 'Tiếp tục tạo câu hỏi' : 'Tạo bản nháp'}{config.mode === 'generate' ? <Sparkles aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}</Button></div>
+            <Button disabled={busy || expired || invalidRange(document, config) || (config.mode === 'generate' && !capabilities?.generation_available)} onClick={() => void prepare()}>{busy ? 'Đang xử lý…' : config.mode === 'import' ? 'Đọc câu hỏi có sẵn' : !complete ? 'Tiếp tục tạo câu hỏi' : 'Tạo bản nháp'}{config.mode === 'generate' ? <Sparkles aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}</Button></div>
         </Card>
         <aside className="document-config-context" aria-label="Tài liệu nguồn">
           <Card className="document-context-card">
@@ -506,13 +545,13 @@ export default function DocumentQuestionsPage() {
             <div className="document-controls">
               {generated && flaggedDrafts.length > 0 && <Button variant="outline" disabled={busy || expired || savingReviews.size > 0} onClick={() => void improveAllFlagged()}><Sparkles aria-hidden="true" />Cải thiện {flaggedDrafts.length} câu cần xem lại</Button>}
               {generated && <Button variant="outline" disabled={busy || expired || !drafts.length || savingReviews.size > 0} onClick={() => void checkQuality()}><ListChecks aria-hidden="true" />Kiểm tra chất lượng</Button>}
-              <Button variant="outline" disabled={busy || expired} onClick={chooseAll}>Chọn tất cả</Button>
+              <Button variant="outline" disabled={busy || expired} onClick={chooseAll}>{generated ? 'Chọn các câu đã đạt hoặc đã xác nhận' : 'Chọn tất cả'}</Button>
               <Button variant="ghost" disabled={busy} onClick={() => setSelected([])}>Bỏ chọn tất cả</Button>
             </div>
           </div>
           {generated && <div className="document-check-summary">
             <span>Kiểm tra tự động</span><Badge tone="success">{passedChecks} đạt</Badge><Badge tone="warning">{drafts.length - passedChecks} cần xem lại</Badge>
-            {document.quality_summary && <span>Nguồn đã dùng {new Set(drafts.map(draft => draft.source_chunk_id)).size}/{document.quality_summary.source_ids_planned.length} phần</span>}
+            {document.quality_summary && <span>Nguồn đã dùng {new Set(drafts.map(draft => draft.source_chunk_id)).size}/{document.quality_summary.source_ids_planned.length} phần đã chọn · Phạm vi có {document.eligible_chunks ?? document.quality_summary.source_ids_planned.length} phần</span>}
           </div>}
           {document.warnings.map(warning => <p className="document-warning" key={warning}>{warning}</p>)}
           {!drafts.length && <p>Phần nguồn chưa đủ căn cứ để tạo câu hỏi. Hãy bổ sung tài liệu hoặc chọn nội dung khác.</p>}
@@ -521,6 +560,8 @@ export default function DocumentQuestionsPage() {
           <div className="document-draft-list">{drafts.map((draft, index) => {
             const problems = review.problems.get(draft.id) ?? [];
             const feedback = quality[draft.id];
+            const unconfirmed = !approvedDraft(draft, approvals);
+            const pages = draft.source_pages?.length ? draft.source_pages : draft.source_page ? [draft.source_page] : [];
             const rejected = feedback?.decision === 'rejected';
             const checked = !rejected && selected.includes(draft.id);
             const duplicates = review.duplicates.get(draft.id);
@@ -528,7 +569,7 @@ export default function DocumentQuestionsPage() {
             return <Card id={`document-draft-${draft.id}`} role="group" aria-label={`Câu ${index + 1}`} tabIndex={-1} className="document-draft-card" data-selected={checked}
               data-review-target={highlightedDraftId === draft.id && invalidDraftIds.has(draft.id)} key={draft.id}>
               <div className="document-draft-heading">
-                <label className="document-draft-select"><input id={`document-draft-selection-${draft.id}`} className="ui-checkbox" type="checkbox" disabled={busy || expired || rejected} aria-label={`Chọn câu đề xuất ${index + 1}`} checked={checked} onChange={event => setSelected(current => event.target.checked ? [...current, draft.id] : current.filter(id => id !== draft.id))} /><strong>Câu {index + 1}</strong></label>
+                <label className="document-draft-select"><input id={`document-draft-selection-${draft.id}`} className="ui-checkbox" type="checkbox" disabled={busy || expired || rejected || unconfirmed} aria-label={`Chọn câu đề xuất ${index + 1}`} checked={checked} onChange={event => setSelected(current => event.target.checked ? [...current, draft.id] : current.filter(id => id !== draft.id))} /><strong>Câu {index + 1}</strong></label>
                 <p className="question-row-meta"><Badge className="question-type" data-type={draft.type}>{questionTypeLabel(draft.type)}</Badge>{draft.difficulty && <span className="question-difficulty" data-difficulty={draft.difficulty}>{difficultyLabels[draft.difficulty]}</span>}{draft.topic && <span>{draft.topic}</span>}<span>{Number(draft.default_points)} điểm</span></p>
               </div>
               <div className="document-draft-main">
@@ -550,17 +591,24 @@ export default function DocumentQuestionsPage() {
                     </li>;
                   })}
                 </ul>}
-                <details className="document-source document-source-box">
+                {generated && needsSourceReview(draft) && !rejected && (
+                  unconfirmed ? <Button variant="outline" size="sm" disabled={draftEditDisabled(draft.id) || !!draftProblems(draft).length || !!draft.quality_check?.flags.includes('POTENTIAL_DUPLICATE')}
+                    onClick={() => void confirmDraft(draft)}>Tôi đã đối chiếu nguồn và xác nhận câu {index + 1}</Button>
+                    : <p role="status">Đã xác nhận bản này. Sửa câu sẽ cần duyệt lại.</p>
+                )}
+                <details className="document-source document-source-box" open={unconfirmed || undefined}>
                   <summary className="document-disclosure-toggle">
                     <FileText aria-hidden="true" />
                     <span><strong>{draft.explanation ? 'Giải thích và đoạn nguồn' : 'Đoạn nguồn'}</strong>
-                      <small>{[...new Set([draft.source_page ? `Trang ${draft.source_page}` : '', draft.source_section].filter(Boolean))].join(' · ') || 'Tài liệu đã tải'}{draft.images?.length ? ` · ${draft.images.length} hình đi kèm` : ''}</small>
+                      <small>{[...new Set([pages.length ? `Trang ${pages.join(', ')}` : '', pages.length && /^Trang \d+/.test(draft.source_section) ? '' : draft.source_section].filter(Boolean))].join(' · ') || 'Tài liệu đã tải'}{draft.images?.length ? ` · ${draft.images.length} hình đi kèm` : ''}</small>
                     </span>
                     <ChevronDown className="document-disclosure-chevron" aria-hidden="true" />
                   </summary>
                   <div className="document-disclosure-body">
                     {draft.explanation && <p className="document-answer"><strong>Giải thích:</strong> {draft.explanation}</p>}
                     <blockquote>{draft.source_excerpt}</blockquote>
+                    {pdfUrl && <div className="document-controls">{pages.map(n => <a key={n} href={`${pdfUrl}#page=${n}`}
+                      target="_blank" rel="noopener noreferrer">Mở trang {n} ↗</a>)}</div>}
                   </div>
                 </details>
               </div>
@@ -616,7 +664,10 @@ export default function DocumentQuestionsPage() {
 
       {step === 4 && <Card className="document-stage document-confirm"><h2 ref={stageHeading} tabIndex={-1}>Thêm vào ngân hàng</h2>
         {imported != null ? <div className="document-fields"><div className="document-success"><CircleCheck aria-hidden="true" /><p role="status">Đã thêm {imported} câu vào ngân hàng “{bank.name}”.</p></div><div className="document-stage-actions"><Button variant="outline" onClick={() => void reset()}>Nhập tài liệu khác</Button><Link className="bank-open-link" href={`/dashboard/question-banks/${bankId}`}>Mở ngân hàng</Link></div></div>
-          : <div className="document-fields"><div className="document-summary"><strong>{selection.length} câu hỏi · {bank.name}</strong></div><p>Vui lòng xác nhận rằng bạn đã kiểm tra nội dung, phương án và đáp án của các câu đang chọn.</p>
+          : <div className="document-fields"><div className="document-summary"><strong>{selection.length} câu hỏi · {bank.name}</strong></div><label><input type="checkbox" className="ui-checkbox" disabled={busy} checked={keepExcerpts}
+              onChange={event => setKeepExcerpts(event.target.checked)} /> Lưu thêm tối đa 600 ký tự trích dẫn cho mỗi câu</label>
+            <p className="field-helper">Mặc định chỉ lưu tên tệp, mã đối chiếu, vị trí nguồn và thông tin duyệt. Chỉ người quản lý ngân hàng có quyền tra cứu.</p>
+            <p>Vui lòng xác nhận rằng bạn đã kiểm tra nội dung, phương án và đáp án của các câu đang chọn.</p>
             {remainingParts > 0 && <p className="document-warning">Còn {remainingParts} phần chưa xử lý xong. Xác nhận sẽ chỉ thêm {readyCount} câu đang chọn và kết thúc phiên; các phần chưa xong sẽ không được nhập. Quay lại xem câu hỏi nếu bạn muốn thử lại phần lỗi trước.</p>}
             {importBlockers.length > 0 && <div id="document-import-blockers" role="status" tabIndex={-1}>{importBlockers.map(reason => <p className="document-warning" key={reason}>{reason}</p>)}</div>}
             <div className="document-stage-actions"><Button variant="outline" disabled={busy} onClick={() => { setError(''); setStep(3); }}><ArrowLeft aria-hidden="true" />Quay lại xem câu hỏi</Button>
@@ -655,6 +706,8 @@ export default function DocumentQuestionsPage() {
     <Modal open={!!sourceImage} title="Hình nguồn" size="extra-large" onClose={() => setSourceImage(null)}>{sourceImage && <ProtectedDocumentImage path={sourceImage} alt="Hình ảnh nguồn tài liệu" />}</Modal>
     {editing && <QuestionEditor key={editing.id} documentImages={document?.images} question={draftSelectionQuestion(editing, bankId)} onClose={() => setEditing(null)} onSaveDraft={edited => {
       const next = updateDocumentDraft(editing, edited, document?.images);
+      setApprovals(old => { const copy = { ...old }; delete copy[editing.id]; return copy; });
+      if (needsSourceReview(next)) setSelected(ids => ids.filter(id => id !== editing.id));
       if (next.images?.length && !capabilities?.vision_available) next.warning_codes = ['IMAGE_REQUIRES_VISION'];
       setDocument(current => current ? { ...current, questions: current.questions.map(question => question.id === editing.id ? next : question) } : current);
       setEditing(null);
