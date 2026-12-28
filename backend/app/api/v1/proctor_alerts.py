@@ -512,6 +512,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     for message in changes: await realtime.after_commit(db,message)
     # Preview is opt-in and contains no scores, identity, evidence or review state.
     response={'processed':not states or any(state == 'ACTIVE' for _,state,_ in states)}
+    if states and all(state == 'ACTIVE' for _,state,_ in states): spot_check.frame_analysed(attempt_id)
     if overlay is not None and attempt_status == 'in_progress':
         response['preview'] = overlay
     if attempt_status != 'in_progress':

@@ -315,10 +315,11 @@ class IdentityMigrationTests(TestCase):
             self.assertEqual(verify().json()['error']['code'], 'REFERENCE_CHANGED')
             engine.return_value.extract_embedding.side_effect = None
             self.assertFalse(client.get(f'/api/v1/identity/exams/{exam_id}/status', headers=headers).json()['data']['verified'])
-            self.assertEqual(start().json()['error']['code'], 'IDENTITY_VERIFICATION_REQUIRED')
+            self.assertEqual(start().json()['error']['code'], 'FINAL_IDENTITY_VERIFICATION_REQUIRED')
             self.assertTrue(verify().json()['data']['verified'])
             self.assertTrue(client.get(f'/api/v1/identity/exams/{exam_id}/status', headers=headers).json()['data']['verified'])
-            self.assertEqual(start().status_code, 200)
+            # A general check is not an entry proof; test_exam_entry covers the full gate.
+            self.assertEqual(start().json()['error']['code'], 'FINAL_IDENTITY_VERIFICATION_REQUIRED')
             self.assertEqual(client.delete('/api/v1/identity', headers=headers).status_code, 200)
             self.assertEqual(verify().json()['error']['code'], 'REFERENCE_REQUIRED')
             with Session(self.engine) as db:

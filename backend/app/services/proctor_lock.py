@@ -51,6 +51,19 @@ def latest_lock(db, attempt_id):
     return latest if latest and latest.action == 'attempt_locked' else None
 
 
+def full_deadline(db, attempt, exam):
+    """When the attempt would end if the exam's end time did not cut it short."""
+    deadline = utc(attempt.server_deadline_at)
+    if deadline != utc(exam.end_time) or not attempt.started_at:
+        return deadline
+    reopened = db.scalar(select(AuditLog).where(AuditLog.entity_type == 'attempt',
+        AuditLog.entity_id == attempt.id, AuditLog.action == 'attempt_reopened')
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1))
+    saved = (reopened.metadata_json or {}).get('full_deadline') if reopened else None
+    full = datetime.fromisoformat(saved) if saved else utc(attempt.started_at) + timedelta(minutes=exam.duration_minutes)
+    return max(deadline, full)
+
+
 def enforce(db, attempt_id):
     # Same lock order as ingestion/review: attempt, then event. No frame counts.
     db.flush()
@@ -64,7 +77,8 @@ def enforce(db, attempt_id):
     if count < max(1, threshold):
         return False
     now = datetime.now(timezone.utc)
-    remaining = max(0., (utc(attempt.server_deadline_at)-now).total_seconds()) if attempt.server_deadline_at else 0.
+    # Keep the student's own time; reopening applies the end time valid at that moment.
+    remaining = max(0., (full_deadline(db, attempt, exam)-now).total_seconds()) if attempt.server_deadline_at else 0.
     attempt.status, attempt.submitted_at = AttemptStatus.terminated, now
     audit = record_audit(db, action='attempt_locked', entity_type='attempt', entity_id=attempt.id,
         metadata={'reason': 'proctor_threshold', 'warning_count': count, 'threshold': threshold,
@@ -124,7 +138,8 @@ def reopen(db, attempt_id, user, note=None):
         session.ended_at = None
     audit = record_audit(db, action='attempt_reopened', user_id=user.id, entity_type='attempt', entity_id=attempt.id,
         metadata={'lock_id': str(lock.id), 'warning_count': info['warning_count'], 'note': note,
-                  'server_deadline_at': attempt.server_deadline_at.isoformat()})
+                  'server_deadline_at': attempt.server_deadline_at.isoformat(),
+                  'full_deadline': (now+timedelta(seconds=remaining)).isoformat()})
     audit.created_at = now
     db.flush()
     return attempt

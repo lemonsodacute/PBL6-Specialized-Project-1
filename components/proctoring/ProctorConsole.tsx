@@ -109,6 +109,14 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
     const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 15000);
     return () => clearInterval(timer);
   }, [valid, examConnected, refresh]);
+  useEffect(() => {
+    // A browser that stops sending images produces no event, so the roster has to ask.
+    if (!valid || !examConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !inFlight.current.sessions) setUpdates(value => ({ ...value, sessions: value.sessions + 1 }));
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [valid, examConnected]);
   useEffect(() => { const focus = () => { if (document.visibilityState === 'visible') refresh(); }; window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus); }, [refresh]);
   useEffect(() => {
     const change = realtime.change, id = change?.data?.id;

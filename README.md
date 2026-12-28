@@ -28,7 +28,7 @@ Next.js / React ── REST + WebSocket ── FastAPI ── PostgreSQL / Alemb
                                      └─ LiveKit SFU + signed webhook
 ```
 
-- Frontend: Next.js 15.5.28, React 18, TypeScript, CSS/Tailwind, LiveKit client.
+- Frontend: Next.js 15.5.31, React 18, TypeScript, CSS/Tailwind, LiveKit client.
 - Backend: Python/FastAPI, SQLAlchemy, PostgreSQL, JWT/HttpOnly cookies.
 - Điểm chính thức lưu trong `exam_attempts`; Student Result, Teacher Results và Reports đọc cùng dữ liệu này. Tự luận chờ giảng viên chấm; không tạo điểm giả.
 - API kiểm tra user còn hoạt động, role trong database và quyền sở hữu/ghi danh. Guard frontend dùng phiên được xác nhận bởi `/auth/me`; không dùng JWT chưa xác minh trong middleware làm quyết định phân quyền.
@@ -64,6 +64,7 @@ Các biến chính:
 | `QUESTION_GENERATION_SUPPORTS_VISION` | Chỉ bật với model đã kiểm tra nhận ảnh |
 | `LIVEKIT_URL` / `LIVEKIT_API_URL` | URL browser WSS và URL API nội bộ của SFU |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Chỉ backend/SFU |
+| `EMAIL_PROVIDER` / `SMTP_*` | `console` không gửi email. `smtp` gửi mã đặt lại mật khẩu và thông báo thi; ngoài máy phát triển, đây là cách duy nhất để người dùng tự nhận mã |
 | `STUDENT_CARD_OCR_AUTOSTART` | `true` khi OCR đã provision; `false` cho unit tests |
 
 Production từ chối khởi động nếu JWT yếu, cookie bị ép insecure hoặc CORS wildcard. `.env` local hiện tại vẫn là cấu hình phát triển, cần cấu hình production riêng.
@@ -79,7 +80,7 @@ Từ `backend/`, với database rỗng:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Head: `0029_learning_extensions`. Database legacy đã có bảng nhưng chưa có `alembic_version` cần kiểm tra/tiếp nhận bằng `python -m scripts.migrate_identity` trước; không tự stamp head hoặc import lại `schema.sql` lên database có dữ liệu. Sao lưu trước khi nâng cấp môi trường đang sử dụng.
+Head: `0032_user_session_version` (xem bằng `alembic heads`). `schema.sql` là nền của migration đầu tiên: cột hoặc bảng mới chỉ thêm bằng migration, không sửa `schema.sql`, nếu không database rỗng sẽ không nâng cấp được. Database legacy đã có bảng nhưng chưa có `alembic_version` cần kiểm tra/tiếp nhận bằng `python -m scripts.migrate_identity` trước; không tự stamp head hoặc import lại `schema.sql` lên database có dữ liệu. Sao lưu trước khi nâng cấp môi trường đang sử dụng.
 
 Từ thư mục gốc, terminal khác:
 
@@ -94,7 +95,7 @@ npm run start -- -p 3000
 
 Frontend: `http://localhost:3000`; API: `http://localhost:8000/api/v1`; Swagger: `http://localhost:8000/docs`.
 
-`npm run dev` dùng Turbopack trên Next.js 15.5.28 hiện tại; lần mở route đầu vẫn có bước compile. Đánh giá độ trễ sử dụng thực tế bằng `npm run build` rồi `npm run start`. Tailwind chỉ quét source frontend để thay đổi backend, tài liệu và artifacts không làm phát sinh quét không cần thiết.
+`npm run dev` dùng Turbopack trên Next.js 15.5.31 hiện tại; lần mở route đầu vẫn có bước compile. Đánh giá độ trễ sử dụng thực tế bằng `npm run build` rồi `npm run start`. Tailwind chỉ quét source frontend để thay đổi backend, tài liệu và artifacts không làm phát sinh quét không cần thiết.
 
 Backend ở môi trường development có `Server-Timing` và log request trên 500 ms theo route template, tổng thời gian, thời gian/số truy vấn DB; không log SQL, payload hay thông tin đăng nhập. `ENVIRONMENT=production` tắt instrumentation này. Số đo trước/sau, cách tái hiện và giới hạn nằm trong [performance audit](docs/performance-audit.md).
 

@@ -9,7 +9,7 @@ from PIL import Image
 
 from app.api.v1 import proctor_alerts
 from app.core.config import settings
-from app.models.entities import ProctorEventReceipt, ProctoringSession
+from app.models.entities import ProctorEventReceipt, ProctoringSession, ProctorModelHealth
 from app.proctoring import spot_check
 from app.proctoring.local_policy import local_models
 from tests import test_teacher_results as fixtures
@@ -29,18 +29,25 @@ class SpotCheckTests(TestCase):
         self.assertEqual(spot_check.frames_wanted(self.id), 0)
         self.clock += spot_check.INTERVAL_SECONDS[1]
         self.assertEqual(spot_check.frames_wanted(self.id), spot_check.FRAMES)
-        spot_check.frame_received(self.id)
-        self.assertEqual(spot_check.frames_wanted(self.id), spot_check.FRAMES - 1)
-        for _ in range(spot_check.FRAMES - 1):
-            spot_check.frame_received(self.id)
+        spot_check.frame_received(self.id)  # Received but dropped by a busy worker.
+        self.assertEqual(spot_check.frames_wanted(self.id), spot_check.FRAMES)
+        for _ in range(spot_check.FRAMES):
+            spot_check.frame_analysed(self.id)
         self.assertEqual(spot_check.frames_wanted(self.id), 0)
 
     def test_ordinary_frames_do_not_postpone_the_next_check(self):
         spot_check.frames_wanted(self.id)
         for _ in range(spot_check.INTERVAL_SECONDS[1] + 1):
             self.clock += 1
-            spot_check.frame_received(self.id)
+            spot_check.frame_analysed(self.id)
         self.assertEqual(spot_check.frames_wanted(self.id), spot_check.FRAMES)
+
+    def test_an_overloaded_worker_is_not_asked_forever(self):
+        spot_check.frames_wanted(self.id)
+        self.clock += spot_check.INTERVAL_SECONDS[1]
+        self.assertEqual(spot_check.frames_wanted(self.id), spot_check.FRAMES)
+        self.clock += spot_check.REQUEST_SECONDS + 1
+        self.assertEqual(spot_check.frames_wanted(self.id), 0)
 
     def test_an_honest_browser_is_never_reported_missing(self):
         # Worst case: longest interval, polling every 20 s, one frame per second.
@@ -51,6 +58,7 @@ class SpotCheckTests(TestCase):
                 for _ in range(spot_check.frames_wanted(self.id)):
                     self.clock += 1
                     spot_check.frame_received(self.id)
+                    spot_check.frame_analysed(self.id)
                 self.assertEqual(spot_check.input_status(self.id, started), 'ok')
 
     def test_silence_is_reported_without_any_request_from_the_browser(self):
@@ -74,7 +82,8 @@ class SpotCheckApiTests(TestCase):
         self.f = fixtures.TeacherResultsTests()
         self.f.setUp()
         self.addCleanup(self.f.doCleanups)
-        ProctorEventReceipt.__table__.create(self.f.db.get_bind())
+        for model in (ProctorEventReceipt, ProctorModelHealth):
+            model.__table__.create(self.f.db.get_bind())
         self.attempt = self.f.progress
         self.f.exam.require_camera = True
         self.f.db.add(ProctoringSession(id=uuid4(), attempt_id=self.attempt.id, camera_enabled=True))
@@ -94,11 +103,12 @@ class SpotCheckApiTests(TestCase):
         self.assertEqual(self.get(path + '/input-capabilities', self.f.active)['spot_check_frames'], spot_check.FRAMES)
         image = BytesIO()
         Image.new('RGB', (32, 24)).save(image, 'JPEG')
-        with patch.object(proctor_alerts.runtime, 'process_frame', AsyncMock(return_value=([], []))):
-            sent = self.f.client.post(f'/api/v1{path}/frame', headers=self.f.headers(self.f.active),
-                files={'frame': ('camera.jpg', image.getvalue(), 'image/jpeg')})
-        self.assertEqual(sent.status_code, 200, sent.text)
-        self.assertEqual(self.get(path + '/input-capabilities', self.f.active)['spot_check_frames'], spot_check.FRAMES - 1)
+        for state, remaining in (('DEGRADED', spot_check.FRAMES), ('ACTIVE', spot_check.FRAMES - 1)):
+            with patch.object(proctor_alerts.runtime, 'process_frame', AsyncMock(return_value=([], [('local_yolo', state, None)]))):
+                sent = self.f.client.post(f'/api/v1{path}/frame', headers=self.f.headers(self.f.active),
+                    files={'frame': ('camera.jpg', image.getvalue(), 'image/jpeg')})
+            self.assertEqual(sent.status_code, 200, sent.text)
+            self.assertEqual(self.get(path + '/input-capabilities', self.f.active)['spot_check_frames'], remaining)
 
     def test_teacher_sees_missing_images_in_the_roster_and_the_attempt(self):
         def status():

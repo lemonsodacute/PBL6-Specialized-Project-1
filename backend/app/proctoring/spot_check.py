@@ -21,6 +21,8 @@ FRAMES = 12
 INTERVAL_SECONDS = (45, 105)
 # Longer than the largest interval plus the browser's 20 s polling period.
 SILENCE_SECONDS = 180
+# An unanswered request (busy or stopped AI worker) is dropped after this long.
+REQUEST_SECONDS = 60
 FORGET_SECONDS = 6 * 3600
 
 _random = random.SystemRandom()
@@ -31,7 +33,8 @@ _lock = Lock()
 @dataclass
 class _Attempt:
     due: float
-    remaining: int = 0  # Frames still owed for the current request; 0 when nothing is pending.
+    remaining: int = 0  # Frames still to be analysed for the current request; 0 when nothing is pending.
+    requested: float = 0
     last_frame: float | None = None
     touched: float = field(default_factory=time.monotonic)
 
@@ -54,16 +57,26 @@ def frames_wanted(attempt_id: UUID) -> int:
     now = time.monotonic()
     with _lock:
         item = _entry(attempt_id, now)
+        if item.remaining and now - item.requested > REQUEST_SECONDS:
+            # The AI worker cannot keep up. Stop adding load and try again later.
+            item.remaining = 0
+            item.due = now + _random.uniform(*INTERVAL_SECONDS)
         if not item.remaining and now >= item.due:
-            item.remaining = FRAMES
+            item.remaining, item.requested = FRAMES, now
         return item.remaining
 
 
 def frame_received(attempt_id: UUID) -> None:
     now = time.monotonic()
     with _lock:
+        _entry(attempt_id, now).last_frame = now
+
+
+def frame_analysed(attempt_id: UUID) -> None:
+    """Only a frame the models actually looked at counts towards a requested check."""
+    now = time.monotonic()
+    with _lock:
         item = _entry(attempt_id, now)
-        item.last_frame = now
         if item.remaining:
             item.remaining -= 1
             if not item.remaining:

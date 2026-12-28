@@ -73,6 +73,7 @@ async function setup(page: Page, generation = false) {
       question.content = 'Câu hỏi đã tạo lại từ phần nguồn';
       return respond(route, question);
     }
+    if (path.endsWith('/confirm')) return respond(route, { confirmed: true });
     if (path.endsWith('/import')) {
       if (state.failImport) { state.failImport = false; return respond(route, { code: 'IMPORT_FAILED', message: 'Chưa thêm được câu hỏi. Không có câu mới được lưu trong lượt này; vui lòng thử lại.' }, 422); }
       state.imported = body.questions;
@@ -132,7 +133,6 @@ test('AI document setup and review are readable on desktop and narrow screens', 
   await page.keyboard.press('ArrowRight');
   await expect(ai).toBeChecked();
   await page.getByLabel('Số câu', { exact: true }).fill('3');
-  await page.getByLabel('Chủ đề / chương', { exact: true }).fill('Chương 1 · HTML và CSS');
   await page.getByRole('heading', { name: 'Cấu hình câu hỏi', exact: true }).focus();
   await page.screenshot({ path: info.outputPath('ai-document-configuration.png') });
   for (const width of [768, 390, 320]) {
@@ -176,7 +176,7 @@ test('AI document setup and review are readable on desktop and narrow screens', 
   await expect(summary.getByRole('button', { name: 'Tiếp tục thêm 0 câu', exact: true })).toBeDisabled();
   await summary.getByRole('link', { name: 'Xem lý do' }).click();
   await expect(page.getByText('Chưa chọn câu hỏi nào.', { exact: false })).toBeInViewport({ ratio: 1 });
-  await page.getByRole('button', { name: 'Chọn tất cả', exact: true }).click();
+  await page.getByRole('button', { name: 'Chọn các câu đã đạt hoặc đã xác nhận', exact: true }).click();
   await first.evaluate(el => el.scrollIntoView({ block: 'start' }));
   const chat = page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ', exact: true });
   const chatBox = (await chat.boundingBox())!;
@@ -201,11 +201,9 @@ for (const width of [320, 375, 768, 1440]) {
     const state = await setup(page); state.failImport = true;
     await page.goto(base);
     await upload(page);
-    await page.getByLabel('Chủ đề / chương', { exact: true }).pressSequentially('Chương thử nghiệm');
-    await expect(page.getByLabel('Chủ đề / chương', { exact: true })).toHaveValue('Chương thử nghiệm');
     await expect(page.getByRole('radio', { name: 'Tạo bằng AI', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Đọc câu hỏi có sẵn', exact: true }).click();
-    expect(state.calls.find(call => call.path.endsWith('/drafts'))!.body.topic).toBe('Chương thử nghiệm');
+    expect(state.calls.find(call => call.path.endsWith('/drafts'))!.body.mode).toBe('import');
     await expect(page.locator('.document-draft-card')).toHaveCount(4);
     await expect(page.locator('.document-review-actions')).toContainText('Đã chọn: 2');
     await expect(page.locator('.document-review-actions')).toContainText('Sẵn sàng thêm: 2');
@@ -284,10 +282,17 @@ test('automatic quality flags stay separate from human review and invalidate aft
   await dialog.getByRole('textbox', { name: 'Nội dung câu hỏi', exact: true }).fill('Câu hỏi đã sửa, cần kiểm tra lại đáp án');
   await dialog.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
   await expect(cards.nth(0).getByRole('note', { name: 'Kiểm tra tự động' })).toContainText('Đã sửa nội dung; cần kiểm tra lại');
-  await cards.nth(1).getByRole('checkbox').check();
+  // A flagged draft stays locked until the teacher confirms that exact version.
+  await expect(cards.nth(1).getByRole('checkbox')).toBeDisabled();
+  await cards.nth(1).getByRole('button', { name: 'Tôi đã đối chiếu nguồn và xác nhận câu 2', exact: true }).click();
+  await expect(cards.nth(1).getByRole('checkbox')).toBeEnabled();
   await expect(cards.nth(1).getByRole('checkbox')).toBeChecked();
-  await cards.nth(2).getByRole('checkbox').check();
-  await expect(page.locator('.document-review-actions')).toContainText('câu đang chọn chưa hợp lệ');
+  // A possible duplicate cannot be confirmed; it has to be edited or left out.
+  await expect(cards.nth(2).getByRole('checkbox')).toBeDisabled();
+  await expect(cards.nth(2).getByRole('button', { name: 'Tôi đã đối chiếu nguồn và xác nhận câu 3', exact: true })).toBeDisabled();
+  // The edited draft needs a new check, so only the confirmed one is still selected.
+  await expect(cards.nth(0).getByRole('checkbox')).not.toBeChecked();
+  await expect(page.locator('.document-review-actions')).toContainText('Đã chọn: 1');
   expect(state.calls.some(call => call.path.endsWith('/import'))).toBe(false);
 });
 
@@ -412,7 +417,7 @@ test('reject removes selection immediately and after reload; needs-edit can be f
   await expect(first.getByRole('checkbox')).not.toBeChecked();
   await expect(first.getByRole('checkbox')).toBeDisabled();
   await expect(page.locator('.document-review-actions')).toContainText('Sẵn sàng thêm: 14');
-  await page.getByRole('button', { name: 'Chọn tất cả', exact: true }).click();
+  await page.getByRole('button', { name: 'Chọn các câu đã đạt hoặc đã xác nhận', exact: true }).click();
   await expect(first.getByRole('checkbox')).not.toBeChecked();
   await page.reload();
   await openAssessment(first);

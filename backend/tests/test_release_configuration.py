@@ -10,7 +10,7 @@ class ReleaseConfigurationTests(TestCase):
     def test_clean_setup_can_load_the_environment_template(self):
         with patch.dict(os.environ, {}, clear=True):
             config = Settings(_env_file=Path(__file__).resolve().parents[1] / '.env.example')
-        self.assertEqual(config.CORS_ORIGINS, ['http://localhost:3000'])
+        self.assertEqual(config.CORS_ORIGINS, ['http://localhost:3000', 'http://127.0.0.1:3000'])
         self.assertEqual(config.ENVIRONMENT, 'development')
 
     def test_production_rejects_the_public_template_secret(self):

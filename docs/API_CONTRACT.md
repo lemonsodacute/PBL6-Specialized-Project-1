@@ -1,6 +1,6 @@
 # API contract
 
-`GET /openapi.json` trên API server là contract OpenAPI hiện hành. File `openapi.json` trong repository là snapshot thiết kế ban đầu; các endpoint Student Identity hiện hành được mô tả dưới đây và trên Swagger `/docs`.
+`GET /openapi.json` trên API server là contract OpenAPI hiện hành. File `openapi.json` trong repository là bản xuất từ API, cần xuất lại khi đổi endpoint; các endpoint Student Identity hiện hành được mô tả dưới đây và trên Swagger `/docs`.
 
 ## Quy ước chung
 

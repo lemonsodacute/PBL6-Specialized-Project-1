@@ -103,7 +103,7 @@ function RealStudentAttemptPage() {
   const [gazeCalibrationProgress, setGazeCalibrationProgress] = useState<GazeCalibrationProgress | null>(null);
   const calibrationSampleRenderAt = useRef(0);
   const mounted = useRef(true);
-  const submitInFlight = useRef(false);
+  const submitInFlight = useRef(false); const checkingDeadline = useRef(false);
   const submittedRef = useRef(false);
   // Only a successful browser fullscreen entry counts. Prompting for entry is not an exit.
   const fullscreenHasEntered = useRef(false);
@@ -258,17 +258,34 @@ function RealStudentAttemptPage() {
     }
   }, [attempt, finishAttempt]);
 
+  // The teacher may have extended the exam since the last check, so ask before submitting.
+  const timeUp = useCallback(async () => {
+    if (!attempt || checkingDeadline.current || submittedRef.current) return;
+    checkingDeadline.current = true;
+    try {
+      const current = unwrap<RealAttempt>(await api.attempts.get(attempt.id));
+      if (!mounted.current || submittedRef.current) return;
+      if (terminal(current.status)) { finishAttempt(current.status); return; }
+      if (new Date(current.server_deadline_at).getTime() > Date.now()) {
+        setAttempt(previous => previous && { ...previous, server_deadline_at: current.server_deadline_at });
+        return;
+      }
+    } catch { /* The server decides expiry again when it receives the submission. */ }
+    finally { checkingDeadline.current = false; }
+    await submitAttempt();
+  }, [attempt, finishAttempt, submitAttempt]);
+
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || finished) return;
     const deadline = new Date(attempt.server_deadline_at).getTime();
     const timer = window.setInterval(() => {
       if (submittedRef.current) return;
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      setSecondsLeft(remaining); if (!remaining) void submitAttempt();
+      setSecondsLeft(remaining); if (!remaining) void timeUp();
     }, 1000);
     const cleanup = () => window.clearInterval(timer); resources.current.add(cleanup);
     return () => { cleanup(); resources.current.delete(cleanup); };
-  }, [attempt?.id, attempt?.status, attempt?.server_deadline_at, finished, submitAttempt]);
+  }, [attempt?.id, attempt?.status, attempt?.server_deadline_at, finished, timeUp]);
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || finished) return;

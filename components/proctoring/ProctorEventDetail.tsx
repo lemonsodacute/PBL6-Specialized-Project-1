@@ -181,6 +181,12 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
     void loadTimeline().catch(() => { if (active) setError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [attemptId, examId, simulated, revision, retry, page]);
+  const watching = data?.status === 'in_progress' && !simulated;
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') setRetry(value => value + 1); }, 60000);
+    return () => clearInterval(timer);
+  }, [watching]);
   const root = apiOrigin().replace(/\/$/, '');
   return <Modal open title="Dòng thời gian sinh viên" suspended={suspended} size="extra-large" className={styles.eventModal} onClose={onClose}>
     {error && <div role="alert" className={styles.error}>Không thể tải dòng thời gian.<Button onClick={() => setRetry(value => value + 1)}>Thử lại</Button></div>}

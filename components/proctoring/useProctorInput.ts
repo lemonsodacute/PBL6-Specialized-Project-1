@@ -175,7 +175,6 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           if (response.status === 503) { warn('models_unavailable', response.status); onMode?.('unavailable'); unavailable(); stopScreening(); interval = 0; failures = 1; return; }
           if (!response.ok) throw new Error('Monitoring input unavailable');
           const acknowledgement = await response.json();
-          if (spotFrames) spotFrames--;
           if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
           if (disposed) return;
           const overlay = acknowledgement?.data?.preview;
@@ -184,6 +183,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           if (progress) { gazeEnabled = true; publishProgress(progress); }
           diagnose('frame_ack', { trace, processed: acknowledgement?.data?.processed === true, elapsed_ms: Math.round(performance.now() - started) });
           if (acknowledgement?.data?.processed !== true) throw new Error('Monitoring input deferred');
+          if (spotFrames) spotFrames--;
           const sample = acknowledgement?.data?.gaze_calibration_sample;
           if (sample && typeof sample.timestamp === 'string' && typeof sample.face_detected === 'boolean') onCalibrationSample?.(sample as GazeCalibrationSample);
           failures = 0; lastWarning = '';

@@ -13,7 +13,7 @@ from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import (
     Answer, AttemptStatus, Class, ClassEnrollment, Exam, ExamAssignment, ExamAttempt,
-    DetectionEvent, ExamQuestion, ProctoringSession, Question, User, UserRole, ViolationLog,
+    DetectionEvent, ExamQuestion, ProctoringSession, Question, QuestionType, User, UserRole, ViolationLog,
     ExamStatus, SeverityLevel,
 )
 from app.schemas.attempts import AnswerSave, AttemptStart
@@ -492,17 +492,21 @@ def result(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
     exam = db.get(Exam, attempt.exam_id)
     show_answers = user.role in (UserRole.teacher, UserRole.admin) or bool(exam and released(exam))
     answers = {answer.question_id: answer for answer in db.scalars(select(Answer).where(Answer.attempt_id == attempt.id)).all()}
+    # While others can still sit the exam, per-question marks would reveal the key by elimination.
+    now, end_time = datetime.now(timezone.utc), exam.end_time if exam.end_time.tzinfo else exam.end_time.replace(tzinfo=timezone.utc)
+    marks_hidden = not show_answers and exam.status != ExamStatus.closed and now <= end_time
     rows = []
     for link, question in _ordered_links(db, attempt):
         answer = answers.get(question.id)
+        hide_mark = marks_hidden and question.type != QuestionType.essay
         rows.append({
             'answer_id':answer.id if answer else None,
             'question_id': question.id, 'order_index': link.order_index, 'type': question.type,
             'content': question.content, 'options_json': question.options_json if show_answers else student_safe_options(question.options_json),
             'images': QuestionForTeacher.model_validate(question).model_dump(mode='json')['images'] if user.role in (UserRole.teacher, UserRole.admin) else None,
             'student_answer': answer.answer_content if answer else None,
-            'is_correct': answer.is_correct if answer else None,
-            'points_awarded': answer.points_awarded if answer else None,
+            'is_correct': answer.is_correct if answer and not hide_mark else None,
+            'points_awarded': answer.points_awarded if answer and not hide_mark else None,
             'points': link.points, 'explanation': question.explanation if show_answers else None,
             'correct_answer': question.correct_answer_json if show_answers else None,
         })
@@ -522,6 +526,6 @@ def result(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
         'id': attempt.id, 'exam_id': attempt.exam_id, 'exam_title': exam.title if exam else 'Bài thi', 'status': attempt.status,
         'submitted_at': attempt.submitted_at, 'started_at': attempt.started_at,
         'score': attempt.score, 'max_score': attempt.max_score,
-        'show_answers': show_answers, 'questions': rows,
+        'show_answers': show_answers, 'marks_hidden': marks_hidden, 'questions': rows,
         **(student_result_metadata(db, attempt) if user.role == UserRole.student else {}),
     })

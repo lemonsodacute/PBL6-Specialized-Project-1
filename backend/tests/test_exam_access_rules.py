@@ -1,9 +1,11 @@
 """Students see and take an exam only when, and as far as, the teacher has opened it."""
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import uuid4
 
 from app.models.entities import AttemptStatus, Exam, ExamStatus, NotebookNote
+from app.services import proctor_lock
 from tests import test_teacher_results as fixtures
 
 
@@ -99,3 +101,50 @@ class ExamAccessRuleTests(TestCase):
             json={'question_bank_id': str(self.f.bank.id), 'count': 1, 'points_each': 1})
         for response in (single, drawn):
             self.assertEqual((response.status_code, response.json()['error']['code']), (409, 'EXAM_HAS_ATTEMPTS'))
+
+    def test_marks_per_question_stay_hidden_while_others_can_still_take_the_exam(self):
+        url = f'/attempts/{self.f.submitted.id}/result'
+        first = self.get(url, self.f.student).json()['data']
+        self.assertTrue(first['marks_hidden'])
+        self.assertEqual({(q['is_correct'], q['points_awarded']) for q in first['questions']}, {(None, None)})
+        self.assertIsNotNone(first['score'])
+        self.assertTrue(self.get(url, self.f.teacher).json()['data']['questions'][0]['is_correct'])
+        self.exam.start_time, self.exam.end_time = [datetime.now(timezone.utc) - timedelta(hours=h) for h in (2, 1)]
+        self.exam.allow_review = False
+        self.db.commit()
+        after = self.get(url, self.f.student).json()['data']
+        self.assertFalse(after['marks_hidden'])
+        self.assertTrue(after['questions'][0]['is_correct'])
+
+    def test_extending_after_answers_are_out_requires_hiding_them(self):
+        now = datetime.now(timezone.utc)
+        self.exam.start_time, self.exam.end_time = now - timedelta(hours=2), now - timedelta(minutes=1)
+        self.db.commit()
+        def extend(**extra):
+            return self.client.patch(f'/api/v1/exams/{self.exam.id}', headers=self.f.headers(),
+                json={'end_time': (now + timedelta(hours=1)).isoformat(), **extra})
+        refused = extend()
+        self.assertEqual((refused.status_code, refused.json()['error']['code']), (409, 'ANSWERS_RELEASED'))
+        self.assertEqual(extend(allow_review=False).status_code, 200)
+        self.assertFalse(self.get(f'/attempts/{self.f.submitted.id}/result', self.f.student).json()['data']['show_answers'])
+        # Turning review back on is not possible once there are attempts.
+        self.assertEqual(self.client.patch(f'/api/v1/exams/{self.exam.id}', headers=self.f.headers(),
+            json={'allow_review': True}).status_code, 409)
+
+    def test_a_locked_student_keeps_their_own_time_when_the_exam_is_extended(self):
+        now = datetime.now(timezone.utc)
+        attempt = self.f.progress
+        attempt.started_at = now - timedelta(minutes=5)
+        attempt.server_deadline_at = self.exam.end_time = now + timedelta(minutes=5)
+        self.exam.start_time = now - timedelta(hours=1)
+        self.db.commit()
+        with patch.object(proctor_lock, 'warning_count', return_value=3):
+            self.exam.violation_auto_lock_threshold = 3
+            self.assertTrue(proctor_lock.enforce(self.db, attempt.id))
+            self.db.commit()
+        self.assertEqual(self.client.patch(f'/api/v1/exams/{self.exam.id}', headers=self.f.headers(),
+            json={'end_time': (now + timedelta(hours=2)).isoformat()}).status_code, 200)
+        with patch.object(proctor_lock, 'warning_count', return_value=0):
+            proctor_lock.reopen(self.db, attempt.id, self.f.teacher)
+        # 60 minutes long, 5 used: 55 left, although the old end time left only 5.
+        self.assertAlmostEqual((proctor_lock.utc(attempt.server_deadline_at) - now).total_seconds(), 55 * 60, delta=30)

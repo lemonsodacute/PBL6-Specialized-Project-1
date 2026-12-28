@@ -1,8 +1,12 @@
 """Run with .venv-proctor (MediaPipe + numpy); no camera or model load."""
+from importlib.util import find_spec
 import math
-from unittest import TestCase
+from unittest import SkipTest, TestCase
 from unittest.mock import patch
 from types import SimpleNamespace
+if find_spec('mediapipe') is None:
+    # The API environment has no MediaPipe by design; CI runs this file in the worker environment.
+    raise SkipTest('MediaPipe is installed only in the proctor worker environment')
 import numpy as np
 import cv2
 from proctor_worker.gaze_detector import (GazeAndHeadTracker, head_pose, eye_from_blendshapes,

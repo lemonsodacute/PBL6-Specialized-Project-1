@@ -1066,6 +1066,18 @@ for (const scenario of ['quiet','blue-obstruction','missing-face','fallback'] as
   });
 }
 
+test('time up: an extension given in the last seconds keeps the attempt open', async ({ page }) => {
+  const state = await setup(page, false);
+  const old = Date.now() + 6000;
+  state.deadline = new Date(old).toISOString();
+  await page.goto(attemptPath);
+  await expect(page.getByRole('heading', { name: 'Câu hỏi 1' })).toBeVisible();
+  state.deadline = new Date(Date.now() + 600_000).toISOString();
+  await page.waitForTimeout(Math.max(0, old - Date.now()) + 3000);
+  expect(state.submits).toBe(0);
+  await expect(page.getByRole('radio').first()).toBeEnabled();
+});
+
 test('client screening: a random server check gets frames even when nothing looks wrong', async ({ page }) => {
   test.setTimeout(65000);
   await setup(page);

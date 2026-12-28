@@ -48,6 +48,8 @@ class LiveProctorPipelineTests(TestCase):
         self.enterContext(patch.object(settings, 'PROCTOR_EVIDENCE_ROOT', Path(self.enterContext(TemporaryDirectory()))))
         self.runtime = AdapterRuntime()
         self.enterContext(patch('app.api.v1.proctor_alerts.runtime', self.runtime))
+        # The 400 ms budget is real time: a busy CI machine would drop fixture frames.
+        self.enterContext(patch('app.proctoring.adapters.LOCAL_GAZE_FRAME_BUDGET_SECONDS', 5))
         self.base = f'/api/v1/proctoring/sessions/{self.fixture.progress.id}'
         self.headers = self.fixture.headers(self.fixture.active)
         image = BytesIO()

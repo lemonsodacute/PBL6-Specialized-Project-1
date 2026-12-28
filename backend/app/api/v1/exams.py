@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import UUID
 from app.schemas.collections import CollectionParams
 from app.services.collections import search, ordered, page_query
@@ -22,7 +22,9 @@ from app.schemas.content import (
 )
 from app.schemas.question_selection import ExamSelectionRequest
 from app.services.settings import exam_defaults
+from app.services import proctor_lock
 from app.services.audit import record_audit
+from app.services.learning import released
 from app.services.attempts import finalize_expired_attempt
 from app.services.student_exam_state import student_result_metadata, student_result_metadata_many
 from app.services.question_types import SUPPORTED_QUESTION_TYPES, require_supported_exam, unsupported_question_type
@@ -282,17 +284,14 @@ def _extend_capped_attempts(db: Session, exam: Exam, new_end: datetime) -> None:
     for attempt in db.scalars(select(ExamAttempt).where(
         ExamAttempt.exam_id == exam.id, ExamAttempt.status == AttemptStatus.in_progress,
     ).with_for_update()):
-        if not attempt.server_deadline_at or not attempt.started_at:
-            continue
-        deadline = _utc(attempt.server_deadline_at)
-        if deadline == old_end and deadline > now:
-            full = _utc(attempt.started_at) + timedelta(minutes=exam.duration_minutes)
-            attempt.server_deadline_at = max(deadline, min(full, new_end))
+        if attempt.server_deadline_at and _utc(attempt.server_deadline_at) == old_end and old_end > now:
+            attempt.server_deadline_at = max(old_end, min(proctor_lock.full_deadline(db, attempt, exam), new_end))
 
 
 @router.patch('/{exam_id}')
 def update_exam(exam_id: UUID, payload: ExamUpdateContent, db: Session = Depends(get_db), user: User = Depends(roles(UserRole.admin, UserRole.teacher))):
-    exam = db.get(Exam, exam_id)
+    # Starting and reopening an attempt lock the exam first; keep the same order.
+    exam = db.get(Exam, exam_id, with_for_update=True, populate_existing=True)
     if not exam or exam.deleted_at is not None:
         raise _not_found('Exam not found')
     if user.role != UserRole.admin and exam.created_by != user.id:
@@ -324,7 +323,9 @@ def update_exam(exam_id: UUID, payload: ExamUpdateContent, db: Session = Depends
             return current == value
 
         changed = {key: value for key, value in values.items() if not same_value(key, value)}
-        if set(changed) - {'max_attempts', 'end_time'}:
+        # Hiding answers is safe at any time; publishing them again is not an edit here.
+        hides_answers = changed.get('allow_review') is False
+        if set(changed) - {'max_attempts', 'end_time'} - ({'allow_review'} if hides_answers else set()):
             raise HTTPException(409, detail={'code': 'EXAM_HAS_ATTEMPTS', 'message': 'Chỉ có thể tăng số lượt làm và gia hạn sau khi đã có bài nộp.', 'details': None})
         if 'max_attempts' in changed and changed['max_attempts'] < exam.max_attempts:
             raise HTTPException(422, detail={'code': 'INVALID_RETAKE_LIMIT', 'message': 'Số lần làm tối đa không được giảm khi đã có lượt thi.', 'details': None})
@@ -333,6 +334,10 @@ def update_exam(exam_id: UUID, payload: ExamUpdateContent, db: Session = Depends
             current_end = exam.end_time
             proposed = proposed.replace(tzinfo=timezone.utc) if proposed.tzinfo is None else proposed.astimezone(timezone.utc)
             current_end = current_end.replace(tzinfo=timezone.utc) if current_end.tzinfo is None else current_end.astimezone(timezone.utc)
+            settings = exam.extra_settings_json if isinstance(exam.extra_settings_json, dict) else {}
+            if ('show_answers' not in settings and not hides_answers and exam.status != ExamStatus.closed
+                    and released(exam) and proposed > datetime.now(timezone.utc)):
+                raise HTTPException(409, detail={'code': 'ANSWERS_RELEASED', 'message': 'Đề đã hết giờ và sinh viên có thể đã xem đáp án. Hãy tắt "Cho phép xem lại" trong cùng lần lưu nếu vẫn muốn gia hạn.', 'details': None})
             if proposed < current_end:
                 raise HTTPException(422, detail={'code': 'INVALID_EXAM_END_TIME', 'message': 'Không thể rút ngắn hạn thi sau khi đã có lượt làm.', 'details': None})
         values = changed

@@ -11,6 +11,8 @@
 @media(max-width:600px) { .toolbarWithActions > .toolbar,.actions { flex-basis:100%; } .actions > * { flex:1 1 auto; } }
 .field { display:grid; gap:8px; min-width:120px; flex:1 1 140px; color:var(--text-secondary); font-size:13px; }
 .field > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* The message holds the retry button; clipping it makes the button unreachable. */
+.field > span[role='alert'] { white-space:normal; overflow:visible; }
 .field:has(input[type='date']) { min-width:min(100%,168px); }
 .field:has(input[type='datetime-local']) { min-width:min(100%,240px); }
 .searchField { flex:2.6 1 280px; }
