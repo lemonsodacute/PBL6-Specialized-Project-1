@@ -3,7 +3,7 @@ import sys,os,shutil,subprocess as sp,time,socket,json,secrets
 base=Path(__file__).resolve().parent
 os.chdir(base)
 logs=base/'logs'/'local'
-logs.mkdir(exist_ok=True)
+logs.mkdir(parents=True,exist_ok=True)
 repo=base.parents[1]
 web=repo
 api=repo/'backend'
@@ -66,13 +66,15 @@ def local_db():
   ready(5432)
  sys.path.insert(0,str(api))
  from app.core.database import engine
+ from alembic.script import ScriptDirectory
+ head=ScriptDirectory(str(api/'alembic')).get_current_head()
  if engine.url.host not in ('localhost','127.0.0.1') or engine.url.database!='pbl6':raise RuntimeError('Unexpected database')
  for i in range(30):
   try:
    with engine.connect() as conn:
     conn.exec_driver_sql('SET TRANSACTION READ ONLY')
     version=conn.exec_driver_sql('select version_num from alembic_version').scalar_one()
-    if version!='0030_classroom_chat':raise RuntimeError('Verify the database migration version')
+    if version!=head:raise RuntimeError(f'Database is at migration {version}, the code needs {head}. Run alembic upgrade head in backend first')
     print('PostgreSQL pbl6 OK',flush=True)
     break
   except RuntimeError:raise

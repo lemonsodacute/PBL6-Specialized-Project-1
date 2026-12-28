@@ -3,7 +3,7 @@ import os,sys,socket,time,subprocess as sp
 base=Path(__file__).resolve().parent
 os.chdir(base)
 logs=base/'logs'/'local'
-logs.mkdir(exist_ok=True)
+logs.mkdir(parents=True,exist_ok=True)
 import re
 def url():
  path=base/'local-url.txt'

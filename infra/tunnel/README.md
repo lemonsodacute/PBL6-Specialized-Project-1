@@ -5,7 +5,7 @@ Bản chạy này dùng cùng cơ sở dữ liệu với máy chủ cục bộ. 
 ## Chuẩn bị
 
 1. Cài các phụ thuộc của web bằng `npm ci`. Chuẩn bị API và dịch vụ AI theo hướng dẫn trong dự án. Trình khởi động dùng `backend/.venv`, `backend/.venv-proctor`, khóa dịch vụ AI và các mô hình trên máy chủ.
-2. Kiểm tra PostgreSQL cục bộ với cơ sở dữ liệu `pbl6` trên cổng 5432 và phiên bản di trú `0030_classroom_chat`. Cấu hình riêng nằm ở `backend/.env`. Nếu PostgreSQL đã dừng, trình khởi động có thể mở lại vùng chứa Docker `pbl6-postgres` đã thiết lập.
+2. Kiểm tra PostgreSQL cục bộ với cơ sở dữ liệu `pbl6` trên cổng 5432. Cơ sở dữ liệu phải ở phiên bản di trú mới nhất: chạy `alembic upgrade head` trong `backend` sau mỗi lần cập nhật mã. Trình khởi động tự so phiên bản với mã nguồn và dừng nếu chưa khớp. Cấu hình riêng nằm ở `backend/.env`. Nếu PostgreSQL đã dừng, trình khởi động có thể mở lại vùng chứa Docker `pbl6-postgres` đã thiết lập.
 3. Để thiết lập LiveKit tự lưu trữ, chạy `./scripts/start-classroom-sfu.ps1 -ConfigureOnly` từ PowerShell ở thư mục gốc. Dùng khóa riêng và địa chỉ nội bộ trên cổng 7880. Trình khởi động sẽ cấp địa chỉ WebSocket bảo mật theo tên miền hiện hành. Để trống các cổng 7880, 7881 và 7882 trước khi chạy.
 4. Cài `cloudflared.exe` trong PATH hoặc đặt tệp này cạnh `start.cmd`. Không đưa tệp thực thi, khóa, mã phiên, dữ liệu sinh trắc học hoặc nhật ký lên GitHub.
 
