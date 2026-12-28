@@ -55,3 +55,6 @@ node_modules/
 !/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/
 !/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/best.onnx
 !/backend/models/proctoring/multitier/yolo26_results_lan4/yolo26n_lan4_6cls/weights/best.pt
+
+# Student rosters are personal data and must never be committed.
+/lich su train/**/*Tong_hop*.xlsx
