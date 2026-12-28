@@ -28,7 +28,13 @@ class Settings(BaseSettings):
     PROCTOR_EVIDENCE_RETENTION_DAYS: int = Field(default=30, ge=1, le=3650)
     COOKIE_SECURE: bool | None = None
     CORS_ORIGINS: list[str] = ['http://localhost:3000', 'http://127.0.0.1:3000']
-    EMAIL_PROVIDER: str = 'console'
+    EMAIL_PROVIDER: str = 'console'  # console (nothing is sent) or smtp
+    SMTP_HOST: str = ''
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_SECURITY: Literal['starttls', 'ssl', 'none'] = 'starttls'
+    SMTP_USERNAME: str = ''
+    SMTP_PASSWORD: str = Field(default='', repr=False)
+    SMTP_FROM: str = ''
     WEBRTC_STUN_SERVERS: str = 'stun:stun.l.google.com:19302'
     LIVEKIT_URL: str = ''  # Public ws(s) URL for classroom clients.
     LIVEKIT_API_URL: str = ''  # Optional internal http(s) URL.
@@ -64,6 +70,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode='after')
     def production_secret(self):
+        if self.EMAIL_PROVIDER.strip().lower() == 'smtp' and not (self.SMTP_HOST and self.SMTP_FROM):
+            raise ValueError('EMAIL_PROVIDER=smtp requires SMTP_HOST and SMTP_FROM.')
         if self.PROCTOR_INGEST_KEY and len(self.PROCTOR_INGEST_KEY) < 32:
             raise ValueError('PROCTOR_INGEST_KEY must have at least 32 characters.')
         if self.ENVIRONMENT.lower() not in {'development', 'test'} and self.PROCTOR_SIMULATOR_ENABLED:

@@ -23,9 +23,9 @@ class CameraConnectionTests(IsolatedAsyncioTestCase):
                                    pool_size=1, max_overflow=0, pool_timeout=1,
                                    connect_args={'check_same_thread': False})
         self.addCleanup(self.engine.dispose)
-        self.teacher = SimpleNamespace(id=uuid4(), role=UserRole.teacher, is_active=True)
-        self.student = SimpleNamespace(id=uuid4(), role=UserRole.student, is_active=True)
-        self.other = SimpleNamespace(id=uuid4(), role=UserRole.teacher, is_active=True)
+        self.teacher = SimpleNamespace(id=uuid4(), role=UserRole.teacher, is_active=True, session_version=0)
+        self.student = SimpleNamespace(id=uuid4(), role=UserRole.student, is_active=True, session_version=0)
+        self.other = SimpleNamespace(id=uuid4(), role=UserRole.teacher, is_active=True, session_version=0)
         self.exam = SimpleNamespace(id=uuid4(), created_by=self.teacher.id)
         self.attempts = {}
         self.auth_threads = set()

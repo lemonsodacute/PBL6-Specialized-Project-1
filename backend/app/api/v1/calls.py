@@ -8,7 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from app.core.database import SessionLocal
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, session_is_current
 from app.models.entities import AttemptStatus, Exam, ExamAttempt, User, UserRole
 
 router = APIRouter()
@@ -65,9 +65,9 @@ def _authenticated_user(websocket: WebSocket, db) -> User | None:
     if not token:
         return None
     try:
-        subject = decode_access_token(token).get('sub')
-        user = db.get(User, UUID(subject))
-        return user if user and user.is_active else None
+        payload = decode_access_token(token)
+        user = db.get(User, UUID(payload.get('sub')))
+        return user if user and user.is_active and session_is_current(payload, user) else None
     except Exception:
         return None
 

@@ -12,13 +12,17 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, password_hash: str) -> bool:
     return pwd_context.verify(plain_password, password_hash)
 
-def create_access_token(subject: str, role: str | None = None) -> str:
+def create_access_token(subject: str, role: str | None = None, version: int = 0) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({'sub': subject, 'role': role, 'type': 'access', 'exp': expires}, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode({'sub': subject, 'role': role, 'type': 'access', 'ver': version, 'exp': expires}, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
-def create_refresh_token(subject: str) -> str:
+def create_refresh_token(subject: str, version: int = 0) -> str:
     expires = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    return jwt.encode({'sub': subject, 'type': 'refresh', 'exp': expires}, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode({'sub': subject, 'type': 'refresh', 'ver': version, 'exp': expires}, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+
+def session_is_current(payload: dict[str, Any], user) -> bool:
+    """False for tokens issued before the user's password was last reset."""
+    return payload.get('ver', 0) == (user.session_version or 0)
 
 def decode_token(token: str) -> dict[str, Any]:
     try:

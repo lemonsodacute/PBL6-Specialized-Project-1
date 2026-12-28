@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, roles
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.security import create_access_token, create_refresh_token, decode_refresh_token, hash_password, verify_password
+from app.core.security import create_access_token, create_refresh_token, decode_refresh_token, hash_password, session_is_current, verify_password
 from app.models.entities import PasswordResetToken, User, UserRole
 from app.schemas.auth import ForgotPasswordRequest, LoginRequest, RegisterRequest, ResetPasswordRequest, UserProfile, UserPublic
 from app.services.audit import record_audit
+from app.services.email import get_email_sender
+from app.services.passwords import set_password
 from app.schemas.auth import SelfProfileUpdate
 from app.services.student_identity_profile import lock_user
 from app.services.profile_avatar import public_profile
@@ -30,6 +32,8 @@ _failed_logins_lock = Lock()
 _RATE_WINDOW = timedelta(minutes=5)
 _RATE_LIMIT = 5
 _RESET_TTL = timedelta(minutes=30)
+_RESET_INTERVAL = timedelta(minutes=1)
+LOCAL_ENVIRONMENTS = {'development', 'dev', 'local', 'test'}
 logger = logging.getLogger('app.audit')
 
 def _error(code: str, message: str, http_status: int = 401) -> HTTPException:
@@ -56,8 +60,9 @@ def _public_user(user: User) -> dict:
     return UserPublic.model_validate(user).model_dump(mode='json')
 
 def _set_login(user: User, response: Response, db: Session) -> dict:
-    access = create_access_token(str(user.id), user.role.value)
-    _set_auth_cookies(response, access, create_refresh_token(str(user.id)))
+    version = user.session_version or 0
+    access = create_access_token(str(user.id), user.role.value, version)
+    _set_auth_cookies(response, access, create_refresh_token(str(user.id), version))
     user.last_login_at = datetime.now(timezone.utc)
     db.commit()
     # access_token được trả trong body để frontend có thể lưu vào sessionStorage,
@@ -109,18 +114,27 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
 
 @router.post('/forgot-password')
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == payload.email.lower(), User.is_active.is_(True)))
+    user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower(), User.is_active.is_(True)))
     result = {'message': 'If the email exists, password reset instructions have been created.'}
     if not user:
+        return result
+    # One request a minute is enough and keeps this endpoint from flooding an inbox.
+    if db.scalar(select(PasswordResetToken.id).where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.created_at > datetime.now(timezone.utc) - _RESET_INTERVAL).limit(1)):
         return result
     raw_token = secrets.token_urlsafe(32)
     row = PasswordResetToken(user_id=user.id, token_hash=hashlib.sha256(raw_token.encode()).hexdigest(), expires_at=datetime.now(timezone.utc) + _RESET_TTL)
     db.add(row)
     record_audit(db, action='password_reset_requested', user_id=user.id, entity_type='user', entity_id=user.id)
     db.commit()
-    # Development has no email provider; return the one-time token for local testing only.
-    if settings.ENVIRONMENT.lower() not in {'production', 'prod'}:
+    # Only a local machine may skip email. Any other or misspelled environment name stays safe.
+    if settings.ENVIRONMENT.strip().lower() in LOCAL_ENVIRONMENTS:
         result['reset_token'] = raw_token
+    get_email_sender().send(user.email, 'Đặt lại mật khẩu ProctoOwl', (
+        f'Mã đặt lại mật khẩu của bạn: {raw_token}\n\n'
+        f'Mã có hiệu lực trong {int(_RESET_TTL.total_seconds() // 60)} phút và chỉ dùng được một lần. '
+        'Mở trang Đăng nhập, chọn "Quên mật khẩu?" rồi "Tôi đã có mã đặt lại" để nhập mã.\n\n'
+        'Nếu bạn không yêu cầu, hãy bỏ qua thư này.'))
     logger.info('password_reset_requested', extra={'user_id': str(user.id)})
     return result
 
@@ -129,13 +143,14 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     digest = hashlib.sha256(payload.token.encode()).hexdigest()
     row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == digest, PasswordResetToken.used_at.is_(None)).order_by(PasswordResetToken.created_at.desc()))
     now = datetime.now(timezone.utc)
-    if not row or row.expires_at < now:
+    # SQLite returns naive UTC values.
+    if not row or (row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)) < now:
         raise _error('INVALID_RESET_TOKEN', 'Reset token is invalid or expired', 400)
     user = db.get(User, row.user_id)
     if not user or not user.is_active:
         raise _error('INVALID_RESET_TOKEN', 'Reset token is invalid or expired', 400)
-    user.password_hash = hash_password(payload.password)
     row.used_at = now
+    set_password(db, user, payload.password)
     record_audit(db, action='password_reset_completed', user_id=user.id, entity_type='user', entity_id=user.id)
     db.commit()
     logger.info('password_reset_completed', extra={'user_id': str(user.id)})
@@ -146,7 +161,8 @@ def refresh(response: Response, refresh_token: str | None = Cookie(default=None)
     if not refresh_token:
         raise _error('UNAUTHORIZED', 'Refresh token required')
     try:
-        user_id = UUID(decode_refresh_token(refresh_token)['sub'])
+        payload = decode_refresh_token(refresh_token)
+        user_id = UUID(payload['sub'])
     except (JWTError, ValueError, TypeError, KeyError) as exc:
         raise _error('UNAUTHORIZED', 'Invalid or expired refresh token') from exc
     if authorization is not None:
@@ -156,7 +172,9 @@ def refresh(response: Response, refresh_token: str | None = Cookie(default=None)
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise _error('UNAUTHORIZED', 'User is inactive or missing')
-    access = create_access_token(str(user.id), user.role.value)
+    if not session_is_current(payload, user):
+        raise _error('UNAUTHORIZED', 'Session ended. Please sign in again')
+    access = create_access_token(str(user.id), user.role.value, user.session_version or 0)
     _set_auth_cookies(response, access)
     # Trả access_token trong body để frontend có thể cập nhật sessionStorage.
     return {'user': UserPublic.model_validate(user).model_dump(mode='json'), 'access_token': access}

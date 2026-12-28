@@ -12,6 +12,7 @@ from app.core.security import hash_password
 from app.models.entities import User, UserRole
 from app.schemas.users import IdentityProfileVerify, UserAdminPublic, UserCreate, UserUpdate, PasswordReset
 from app.services.audit import record_audit
+from app.services.passwords import set_password
 from app.services.student_identity_profile import lock_user, profile_error, update_profile, validate_student_code, verify_profile
 from app.services.profile_requests import complete_request, cancel_ineligible_request
 from app.services.student_card_admin import invalidate_card
@@ -86,7 +87,7 @@ def verify_student_identity_profile(user_id: UUID, payload: IdentityProfileVerif
 def reset_password(user_id:UUID,payload:PasswordReset,db:Session=Depends(get_db),_:User=Depends(roles(UserRole.admin))):
     user=db.get(User,user_id)
     if not user: raise HTTPException(404,detail={'code':'NOT_FOUND','message':'User not found','details':None})
-    user.password_hash=hash_password(payload.password); record_audit(db, action='user_password_reset', user_id=_.id, entity_type='user', entity_id=user.id); db.commit()
+    set_password(db, user, payload.password); record_audit(db, action='user_password_reset', user_id=_.id, entity_type='user', entity_id=user.id); db.commit()
     return ok({'id':user.id,'message':'Password reset successfully'})
 @router.delete('/{user_id}')
 def deactivate_user(user_id:UUID,db:Session=Depends(get_db),_:User=Depends(roles(UserRole.admin))):

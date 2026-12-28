@@ -57,6 +57,8 @@ class User(Base):
     identity_profile_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('1'))
     identity_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     identity_verified_by: Mapped[UUID | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    # Raised when the password is reset; tokens carrying an older value stop working.
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
     student_card_status: Mapped[str] = mapped_column(String(24), nullable=False, server_default=text("'NOT_SUBMITTED'"))
     card_admin_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
     card_update_reason: Mapped[str | None] = mapped_column(String(1000))

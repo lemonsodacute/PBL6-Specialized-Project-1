@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, session_is_current
 from app.models.entities import User, UserRole
 from jose import JWTError
 
@@ -19,10 +19,13 @@ def get_current_user(db: Session = Depends(get_db), auth_token: str | None = Coo
             raise _unauthorized('Invalid authentication header')
         token = authorization[7:].strip()
     if not token: raise _unauthorized()
-    try: user_id = UUID(decode_access_token(token).get('sub'))
+    try:
+        payload = decode_access_token(token)
+        user_id = UUID(payload.get('sub'))
     except (JWTError, ValueError, TypeError, AttributeError) as exc: raise _unauthorized('Invalid or expired authentication token') from exc
     user = db.get(User, user_id)
     if not user or not user.is_active: raise _unauthorized('User is inactive or missing')
+    if not session_is_current(payload, user): raise _unauthorized('Session ended. Please sign in again')
     return user
 
 def require_role(*allowed: UserRole | str) -> Callable:

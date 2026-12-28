@@ -14,7 +14,7 @@ from app.api.deps import get_current_user
 from app.api.responses import ok
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, session_is_current
 from app.models.entities import (AttemptStatus, ExamAttempt, Notification, NotificationType,
                                 SupportConversation, SupportMessage, SupportSession, User, UserRole)
 from app.services import support_realtime as realtime
@@ -271,7 +271,7 @@ async def socket(websocket: WebSocket, db: Session = Depends(get_db)):
                 raise ValueError('Expired token')
             db.expire_all()
             actor = db.get(User, user_id)
-            if not actor or not actor.is_active or actor.role not in (UserRole.admin, UserRole.student, UserRole.teacher):
+            if not actor or not actor.is_active or not session_is_current(payload, actor) or actor.role not in (UserRole.admin, UserRole.student, UserRole.teacher):
                 raise ValueError('Inactive user')
             db.rollback()  # Do not hold a transaction/connection while waiting for frames.
         await run_in_threadpool(authorize)
