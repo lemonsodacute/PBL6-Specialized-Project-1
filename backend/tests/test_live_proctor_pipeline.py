@@ -727,6 +727,21 @@ class LiveProctorPipelineTests(TestCase):
                               headers=self.fixture.headers(self.fixture.teacher)).json()['data']
         self.assertEqual({r['message'] for r in feed}, {row.message for row in rows})
 
+    def test_network_latency_two_people_phone_and_book_get_separate_reminders(self):
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.phone_confidence = .68
+        self.extra_objects = [
+            Detection(class_id=0, class_name='person', confidence=.77, bbox=(.76,.1,.99,1.)),
+            Detection(class_id=1, class_name='book', confidence=.65, bbox=(.45,.55,.65,1.))]
+        self.start()
+        for tick in (0, 1100):
+            self.assertEqual(self.frame(tick).status_code, 200)
+        self.assertEqual(self.client.get(self.base+'/warnings', headers=self.headers).json()['data'], [])
+        self.assertEqual(self.frame(2200).status_code, 200)
+        warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+        self.assertEqual({r['event_type'] for r in warnings}, {'object_phone','object_book','person_in_background'})
+        self.assertEqual(sum(bool(r.get('awaiting_confirmation')) for r in warnings), 2)
+
     def test_clipped_book_and_phone_do_not_lock_until_confirmed(self):
         self.install_worker(phone=True, face=True, eye_features=True)
         self.fixture.exam.violation_auto_lock_threshold = 1
@@ -735,7 +750,9 @@ class LiveProctorPipelineTests(TestCase):
         self.extra_objects = [Detection(class_id=1, class_name='book', confidence=.8, bbox=(.3, .7, .58, .999727))]
         self.start()
         for tick in range(0, 1500, 300): self.frame(tick)
-        self.assertEqual(self.client.get(self.base+'/warnings', headers=self.headers).json()['data'], [])
+        reminders = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+        self.assertEqual([w['event_type'] for w in reminders], ['object_book'])
+        self.assertTrue(reminders[0]['awaiting_confirmation'])
         teacher = self.fixture.headers(self.fixture.teacher)
         rows = list(self.db.scalars(select(DetectionEvent)))
         self.assertEqual({r.event_type for r in rows}, {'object_phone', 'object_book'})

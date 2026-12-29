@@ -1022,7 +1022,7 @@ for (const scenario of ['quiet','blue-obstruction','missing-face','fallback'] as
     }
     let uploads=0;
     const gaze=scenario==='missing-face';
-    if (scenario==='fallback') await page.route('**/proctor-v1/worker.js', route=>route.abort());
+    if (scenario==='fallback') await page.route('**/proctor-v1/worker.js*', route=>route.abort());
     await page.route('**/proctoring/sessions/attempt-ux/input-capabilities', route=>respond(route,{data:{
       enabled:true,frame_interval_ms:250,diagnostics_enabled:true,
       client_screening:{version:1,objects:true,gaze},

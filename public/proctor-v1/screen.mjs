@@ -8,7 +8,7 @@ function overlaps(a, b) {
 }
 
 // YOLO26n lan4, [1, 4+6, 8400]: cx, cy, w, h, then class probabilities.
-export function detectObjects(data, width, height, padX, padY, faceBox) {
+export function detectObjects(data, width, height, padX, padY, faceBox, reminders) {
   const count = 8400;
   if (data.length !== 10 * count) throw Error('Incompatible detector');
   const candidates = [];
@@ -41,7 +41,7 @@ export function detectObjects(data, width, height, padX, padY, faceBox) {
     const x=(bbox[0]+bbox[2])/2, y=(bbox[1]+bbox[3])/2;
     return !(x>=l+.07*(r-l) && x<=r-.07*(r-l) && y>=t+.22*(b-t) && y<=t+.57*(b-t));
   });
-  return {candidate, boxes:visible.map(({class_id,bbox})=>({class_id,bbox}))};
+  return {candidate, ...(reminders ? {reminders:reminders(visible,performance.now())} : {}), boxes:visible.map(({class_id,bbox})=>({class_id,bbox}))};
 }
 
 function iris(points, a, b, center, top, bottom, width, height) {
@@ -74,8 +74,49 @@ export function faceSample(result, width, height) {
   const pose=[Math.atan2(m[2],Math.hypot(m[0],m[1]))*degrees,
               -Math.atan2(m[6],m[10])*degrees,Math.atan2(-m[1],m[0])*degrees];
   if (!pose.every(Number.isFinite)) return {candidate:true,face:{status:'pose',bbox}};
-  if (!left || !right) return {candidate:true,face:{status:'eyes',bbox}};
+  if (!left || !right) return {candidate:true,face:{status:'eyes',bbox},pose};
   return {face:{status:'detected',bbox}, values:[...pose,(left[0]+right[0])/2,(left[1]+right[1])/2]};
+}
+
+// Preview in the student's anatomical coordinates. These labels never enter
+// the server's incident, evidence or lock calculations.
+function directions([yaw,pitch,roll,h,v]) {
+  const turn = Math.abs(yaw)/13, nod = Math.abs(pitch)/10, tilt = Math.abs(roll)/17;
+  let head = 'HEAD_NEUTRAL';
+  if (Math.max(turn,nod,tilt) >= 1) {
+    if (turn>=nod && turn>=tilt) head = yaw>0 ? 'HEAD_RIGHT' : 'HEAD_LEFT';
+    else if (nod>=tilt) head = pitch>0 ? 'HEAD_UP' : 'HEAD_DOWN';
+    else head = roll>0 ? 'HEAD_TILT_LEFT' : 'HEAD_TILT_RIGHT';
+  }
+  if (!Number.isFinite(h) || !Number.isFinite(v)) return {head};
+  const eyes = Math.max(Math.abs(h)/.23,Math.abs(v)/.19)<1 ? 'GAZE_CENTER'
+    : Math.abs(h)/.23>=Math.abs(v)/.19 ? (h>0?'GAZE_RIGHT':'GAZE_LEFT')
+    : (v>0?'GAZE_UP':'GAZE_DOWN');
+  return {head,eyes};
+}
+
+// Keep weak proposals available for verification, but require repeat observations
+// before prompting. Skipped detector frames are not negative observations.
+export function createReminders() {
+  const seen = new Map();
+  return (boxes, now) => {
+    const current = new Set();
+    if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2) current.add('people');
+    for (const box of boxes) {
+      if (box.score<.50 || ![1,2].includes(box.class_id)) continue;
+      if (boxes.some(b=>b.class_id!==box.class_id && [1,2,3].includes(b.class_id)
+          && b.score>=.5 && overlaps(box.bbox,b.bbox))) continue;
+      current.add(box.class_id===1?'book':'phone');
+    }
+    for (const key of seen.keys()) if (!current.has(key)) seen.delete(key);
+    const prompts=[];
+    for (const key of current) {
+      const prev=seen.get(key);
+      if (prev!==undefined && now>prev && now-prev<=2000) prompts.push(key);
+      seen.set(key,now);
+    }
+    return prompts;
+  };
 }
 
 // Freeze a local relative reference only from plausible neutral samples.
@@ -88,17 +129,22 @@ export function createFaceGate() {
     const {values, face}=sample;
     if (!values || !values.every(Number.isFinite)) {
       samples=[];
+      const pose=sample.pose;
+      if (pose?.length===3 && pose.every(Number.isFinite)) {
+        const {head}=directions(pose.map((v,i)=>v-(baseline?.[i]??0)));
+        return {face,candidate:true,head};
+      }
       return {face,candidate:true};
     }
     if (!baseline) {
       if (values.some((v,i)=>Math.abs(v)>limits[i])) {
-        samples=[]; return {face,candidate:true};
+        samples=[]; return {face,candidate:true,...directions(values)};
       }
       samples.push(values);
-      if (samples.length<7) return {face,candidate:false};
+      if (samples.length<7) return {face,candidate:false,initializing:true};
       const columns=values.map((_,i)=>samples.map(row=>row[i]).sort((a,b)=>a-b));
       if (columns.some((col,i)=>col[5]-col[1]>spread[i])) {
-        samples.shift(); return {face,candidate:true};
+        samples.shift(); return {face,candidate:true,initializing:true};
       }
       baseline=columns.map(col=>col[3]);
       samples=[];
@@ -106,8 +152,7 @@ export function createFaceGate() {
     const [yaw,pitch,roll,h,v]=values.map((n,i)=>n-baseline[i]);
     const candidate=Math.abs(yaw)>=13 || Math.abs(pitch)>=10 || Math.abs(roll)>=17 ||
       Math.abs(h)>=.23 || Math.abs(v)>=.19;
-    // Do not label the direction of a suspected event until the server verifies it.
-    return candidate ? {candidate,face} : {candidate,face,head:'HEAD_NEUTRAL',eyes:'GAZE_CENTER'};
+    return {candidate,face,...directions([yaw,pitch,roll,h,v])};
   };
 }
 

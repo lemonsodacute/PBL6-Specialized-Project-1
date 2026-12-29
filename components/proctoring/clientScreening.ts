@@ -4,7 +4,7 @@ export type ClientProfile = { version: 1; objects: boolean; gaze: boolean };
 type Screening = {
   candidate: boolean;
   preview: { boxes?: {class_id: number; bbox: [number, number, number, number]}[];
-    face?: FacePreview; head?: string; eyes?: string };
+    reminders?: string[]; initializing?: boolean; face?: FacePreview; head?: string; eyes?: string };
 };
 
 export function supportedProfile(input?: ClientProfile): input is ClientProfile {
@@ -14,7 +14,7 @@ export function supportedProfile(input?: ClientProfile): input is ClientProfile 
 
 // One pending request at most. A hung worker must never silently disable monitoring.
 export class ClientScreening {
-  private worker = new Worker('/proctor-v1/worker.js', { name: 'exam-screening' });
+  private worker = new Worker('/proctor-v1/worker.js?v=4', { name: 'exam-screening' });
   private rejectPending?: () => void;
   private closed = false;
   readonly ready: Promise<boolean>;

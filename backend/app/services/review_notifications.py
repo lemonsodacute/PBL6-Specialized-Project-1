@@ -2,14 +2,17 @@
 from uuid import uuid4
 from sqlalchemy import update
 from sqlalchemy.orm import Session
-from app.models.entities import Exam, ExamAttempt, Notification, NotificationType, ReviewRequest, User
+from app.models.entities import Exam, ExamAttempt, Notification, NotificationType, ReviewRequest, User, UserRole
 
 
 def notify_review(db: Session, review: ReviewRequest, attempt: ExamAttempt, exam: Exam):
     proctor = review.kind == 'PROCTOR'
     subject = 'giải trình' if proctor else 'phúc khảo điểm'
     if review.status == 'PENDING':
-        recipient = exam.created_by
+        instructor = db.get(User, exam.created_by)
+        if not instructor or instructor.role != UserRole.teacher:
+            return
+        recipient = instructor.id
         student = db.get(User, attempt.student_id)
         title = 'Có giải trình mới' if proctor else 'Có yêu cầu phúc khảo mới'
         message = f'{student.full_name} đã gửi {subject} cho bài thi “{exam.title}”.'

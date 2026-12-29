@@ -61,6 +61,21 @@ class StudentIdentityProfileTests(TestCase):
         user = user or self.admin
         return {'Authorization': f'Bearer {create_access_token(str(user.id), user.role.value)}'}
 
+    def test_remove_student_and_teacher_retains_history_and_blocks_unlock(self):
+        for user in (self.student, self.teacher):
+            path = f'/api/v1/users/{user.id}'
+            self.assertEqual(self.client.delete(path+'/account', headers=self.headers(self.other)).status_code, 403)
+            self.assertEqual(self.client.delete(path+'/account', headers=self.headers()).status_code, 200)
+            self.db.refresh(user)
+            self.assertFalse(user.is_active)
+            self.assertIsNotNone(user.deleted_at)
+            self.assertEqual(self.client.get(path, headers=self.headers()).status_code, 404)
+            self.assertEqual(self.client.put(path, json={'is_active': True}, headers=self.headers()).status_code, 404)
+            self.assertEqual(self.client.get('/api/v1/auth/me', headers=self.headers(user)).status_code, 401)
+        self.assertEqual(self.client.delete(f'/api/v1/users/{self.admin.id}/account', headers=self.headers()).status_code, 403)
+        rows = self.client.get('/api/v1/users', headers=self.headers()).json()['data']
+        self.assertEqual({u['id'] for u in rows}, {str(self.admin.id), str(self.other.id)})
+
     def update(self, user=None, **values):
         return self.client.patch(f'/api/v1/users/{self.student.id}', headers=self.headers(user), json=values)
 

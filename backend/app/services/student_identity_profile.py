@@ -19,7 +19,7 @@ def profile_error(code: str, message: str, status: int = 409) -> HTTPException:
 
 def lock_user(db: Session, user_id: UUID) -> User:
     user = db.scalar(select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True))
-    if user is None:
+    if user is None or user.deleted_at is not None:
         raise profile_error('NOT_FOUND', 'Không tìm thấy tài khoản.', 404)
     return user
 

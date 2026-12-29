@@ -11,9 +11,13 @@ def utc(value):
 
 
 def student_visible_alert():
-    """Uncertain object detections remain teacher-only until explicitly confirmed."""
-    return (DetectionEvent.metadata_json['review_reason'].as_string().is_(None) |
-            (DetectionEvent.status == 'CONFIRMED'))
+    """Offer a reminder for a sustained handheld detection, never a penalty."""
+    reason = DetectionEvent.metadata_json['review_reason'].as_string()
+    handheld = ((DetectionEvent.provider == 'local_yolo')
+                & DetectionEvent.event_type.in_(['object_phone', 'object_book'])
+                & (DetectionEvent.metadata_json['object_context'].as_string() == 'foreground')
+                & reason.in_(['low_confidence', 'clipped']))
+    return reason.is_(None) | handheld | (DetectionEvent.status == 'CONFIRMED')
 
 
 def active_student_alert():

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Literal
@@ -37,7 +38,7 @@ def list_users(page:int=Query(1,ge=1), limit:int=Query(20,ge=1,le=100), role:Opt
                q:str=Query('',max_length=255), is_active:bool|None=None,
                identity_profile_status:Literal['PENDING','VERIFIED']|None=None, sort:str='newest',
                db:Session=Depends(get_db), _:User=Depends(roles(UserRole.admin))):
-    query=search(select(User),q,User.full_name,User.email,User.student_code)
+    query=search(select(User).where(User.deleted_at.is_(None)),q,User.full_name,User.email,User.student_code)
     if role: query=query.where(User.role == role)
     if is_active is not None: query=query.where(User.is_active == is_active)
     if identity_profile_status: query=query.where(User.role == UserRole.student, User.identity_profile_status == identity_profile_status)
@@ -56,7 +57,7 @@ def create_user(payload:UserCreate, db:Session=Depends(get_db), _:User=Depends(r
 @router.get('/{user_id}')
 def get_user(user_id: UUID, db: Session = Depends(get_db), admin: User = Depends(roles(UserRole.admin))):
     user = db.get(User, user_id)
-    if not user:
+    if not user or user.deleted_at is not None:
         raise profile_error('NOT_FOUND', 'Không tìm thấy tài khoản.', 404)
     return ok(public_profile(db, user, UserAdminPublic))
 @router.patch('/{user_id}')
@@ -85,17 +86,34 @@ def verify_student_identity_profile(user_id: UUID, payload: IdentityProfileVerif
     return _save(db, user)
 @router.post('/{user_id}/reset-password')
 def reset_password(user_id:UUID,payload:PasswordReset,db:Session=Depends(get_db),_:User=Depends(roles(UserRole.admin))):
-    user=db.get(User,user_id)
-    if not user: raise HTTPException(404,detail={'code':'NOT_FOUND','message':'User not found','details':None})
+    user = lock_user(db, user_id)
     set_password(db, user, payload.password); record_audit(db, action='user_password_reset', user_id=_.id, entity_type='user', entity_id=user.id); db.commit()
     return ok({'id':user.id,'message':'Password reset successfully'})
 @router.delete('/{user_id}')
 def deactivate_user(user_id:UUID,db:Session=Depends(get_db),_:User=Depends(roles(UserRole.admin))):
     user = lock_user(db, user_id)
+    _disable(db, user, _)
+    record_audit(db, action='user_deactivated', user_id=_.id, entity_type='user', entity_id=user.id)
+    return _save(db, user)
+
+
+def _disable(db: Session, user: User, admin: User):
     card_changed = user.role == UserRole.student and user.student_card_status != 'NOT_SUBMITTED' and user.is_active
     update_profile(db, user, {'is_active': False})
     if card_changed:
-        invalidate_card(db, user, _, 'Tài khoản đã được ngừng hoạt động. Xác thực thẻ cũ không còn hiệu lực.')
+        invalidate_card(db, user, admin, 'Tài khoản đã được ngừng hoạt động. Xác thực thẻ cũ không còn hiệu lực.')
     cancel_ineligible_request(db, user)
-    record_audit(db, action='user_deactivated', user_id=_.id, entity_type='user', entity_id=user.id)
-    return _save(db, user)
+
+
+@router.delete('/{user_id}/account')
+def remove_account(user_id: UUID, db: Session = Depends(get_db), admin: User = Depends(roles(UserRole.admin))):
+    user = lock_user(db, user_id)
+    if user.id == admin.id or user.role not in (UserRole.student, UserRole.teacher):
+        raise profile_error('PROTECTED_ACCOUNT', 'Không thể xóa tài khoản quản trị viên.', 403)
+    _disable(db, user, admin)
+    user.session_version += 1
+    user.deleted_at = datetime.now(timezone.utc)
+    record_audit(db, action='user_deleted', user_id=admin.id, entity_type='user', entity_id=user.id,
+                 metadata={'role': user.role.value})
+    db.commit()
+    return ok({'id': user_id})

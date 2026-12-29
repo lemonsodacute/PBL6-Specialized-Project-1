@@ -166,7 +166,8 @@ class TemporalPolicy:
             else:
                 state.last=stamp; state.frames+=1
             state.box = box
-            if box and state.frames < 3: continue
+            if (box or (provider == 'local_yolo' and kind == 'person_in_background')) and state.frames < 3: continue
+            if provider == 'local_gaze' and kind in ('head_turned', 'gaze_away') and state.frames < 4: continue
             if (stamp-state.first).total_seconds()*1000<policy.minimum_duration_ms: continue
             proposed_severity = policy.severity_for(prediction.confidence)
             if state.emitted_severity is not None:

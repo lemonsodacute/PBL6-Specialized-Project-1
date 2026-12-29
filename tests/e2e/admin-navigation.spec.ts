@@ -8,9 +8,9 @@ const menu = [
   { label: 'Danh sách người dùng', href: '/dashboard/users' },
   { label: 'Xác thực thẻ sinh viên', href: '/admin/student-cards' },
   { label: 'Quản lý đề thi', href: '/dashboard/exams' },
+  { label: 'Giám sát kỳ thi', href: '/dashboard/monitor' },
   { label: 'Tin nhắn', href: '/admin/messages' },
   { label: 'Báo cáo & thống kê', href: '/dashboard/reports' },
-  { label: 'Phúc khảo & giải trình', href: '/dashboard/reviews' },
   { label: 'Nhật ký hệ thống', href: '/dashboard/action-logs' },
 ];
 
@@ -34,6 +34,7 @@ async function checkMenu(page: Page, activeLabel: string) {
     await expect(parent).toHaveClass(/is-active/);
   } else await expect(parent).not.toHaveClass(/is-active/);
   if (await parent.getAttribute('aria-expanded') !== 'true') await parent.click();
+  await expect(nav.getByRole('link', { name: 'Phúc khảo & giải trình' })).toHaveCount(0);
   await expect(nav.getByRole('link')).toHaveText(menu.map(item => item.label));
   for (const item of menu) await expect(nav.getByRole('link', { name: item.label, exact: true })).toHaveAttribute('href', item.href);
   await expect(nav.locator('[aria-current=page]')).toHaveCount(1);
@@ -42,7 +43,7 @@ async function checkMenu(page: Page, activeLabel: string) {
   await expect(sidebar.getByRole('link', { name: 'Cài đặt', exact: true })).toHaveCount(1);
   await expect(sidebar.getByRole('link', { name: 'Trợ giúp', exact: true })).toHaveAttribute('href', '/admin/help');
   await expect(nav.locator(':scope > a, :scope > .sidebar-nav-section > button')).toHaveText([
-    'Tổng quan hệ thống', 'Quản lý lớp học', 'Quản lý người dùng', 'Quản lý đề thi', 'Tin nhắn', 'Hỗ trợ AI', 'Báo cáo & thống kê', 'Phúc khảo & giải trình', 'Nhật ký hệ thống',
+    'Tổng quan hệ thống', 'Quản lý lớp học', 'Quản lý người dùng', 'Quản lý đề thi', 'Giám sát kỳ thi', 'Tin nhắn', 'Hỗ trợ AI', 'Báo cáo & thống kê', 'Nhật ký hệ thống',
   ]);
   await expect(nav.locator('a[href="/admin/student-cards"]')).toHaveCount(1);
   await expect(nav.locator(':scope > a[href="/admin/student-cards"]')).toHaveCount(0);
@@ -147,4 +148,43 @@ test('teacher and student navigation retain their own labels and routes', async 
   await student.reload();
   await expect(testsGroup).toHaveAttribute('aria-expanded', 'true');
   await student.close();
+});
+
+test('admin cannot open instructor reviews and removal requires confirmation', async ({page}) => {
+  await setup(page);
+  const fixture = [
+    {id:'11', role:'student', full_name:'Sinh viên mẫu', email:'fixture@example.com', is_active:true},
+    {id:'22', role:'teacher', full_name:'Giảng viên mẫu', email:'teacher@example.com', is_active:true},
+    {id:'33', role:'admin', full_name:'Quản trị mẫu', email:'admin@example.com', is_active:true},
+  ];
+  const deletes:string[]=[];
+  await page.route('**/api/v1/users**', async route => {
+    const req = route.request();
+    const headers = {'access-control-allow-origin':req.headers().origin || 'http://localhost:3000',
+      'access-control-allow-credentials':'true', 'access-control-allow-methods':'GET,DELETE,OPTIONS',
+      'access-control-allow-headers':'authorization,content-type'};
+    if (req.method()==='OPTIONS') return route.fulfill({status:204,headers});
+    const path = new URL(req.url()).pathname;
+    if (req.method()==='DELETE') {
+      deletes.push(path);
+      return route.fulfill({headers,json:{data:{}}});
+    }
+    const data=path.endsWith('/users') ? fixture.filter(x=>!deletes.includes('/api/v1/users/'+x.id+'/account')) : [];
+    return route.fulfill({headers,json:{data,total:data.length,page:1,limit:20}});
+  });
+  await page.goto('/dashboard/reviews');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.locator('#workspace-sidebar a[href="/dashboard/reviews"]')).toHaveCount(0);
+  await page.goto('/dashboard/users');
+  for (const u of fixture) {
+    await page.getByRole('button',{name:'Thao tác tài khoản '+u.full_name}).click();
+    const action=page.getByText('Xóa tài khoản',{exact:true});
+    if(u.role==='admin'){await expect(action).toHaveCount(0); break;}
+    await action.click();
+    await expect(page.getByText('Xóa tài khoản?',{exact:true})).toBeVisible();
+    expect(deletes).not.toContain('/api/v1/users/'+u.id+'/account');
+    await page.getByRole('button',{name:'Xóa tài khoản',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Thao tác tài khoản '+u.full_name})).toHaveCount(0);
+  }
+  expect(deletes).toEqual(['/api/v1/users/11/account','/api/v1/users/22/account']);
 });

@@ -14,7 +14,7 @@ const actions: Record<string, string> = {
   card_update_requested: 'Yêu cầu cập nhật thẻ', card_revoked: 'Thu hồi xác thực thẻ', card_replaced: 'Thay thẻ sinh viên',
   notification_sent: 'Gửi thông báo', card_notification_sent: 'Gửi thông báo về thẻ sinh viên',
   exam_created: 'Tạo đề thi', exam_updated: 'Cập nhật đề thi', exam_published: 'Xuất bản đề thi', exam_closed: 'Đóng đề thi',
-  user_created: 'Tạo tài khoản', user_updated: 'Cập nhật người dùng', user_disabled: 'Khóa tài khoản', user_deactivated: 'Vô hiệu hóa tài khoản',
+  user_created: 'Tạo tài khoản', user_deleted: 'Xóa tài khoản', user_updated: 'Cập nhật người dùng', user_disabled: 'Khóa tài khoản', user_deactivated: 'Vô hiệu hóa tài khoản',
   user_registered: 'Đăng ký tài khoản', user_password_reset: 'Đặt lại mật khẩu người dùng',
   password_reset_requested: 'Yêu cầu đặt lại mật khẩu', password_reset_completed: 'Hoàn tất đặt lại mật khẩu',
   student_identity_profile_verified: 'Xác minh hồ sơ sinh viên',

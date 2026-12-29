@@ -121,6 +121,13 @@ class LearningTests(TeacherResultsTests):
         self.assertEqual(rejected.status_code, 200, rejected.text)
         self.assertEqual(self.get('/reviews', self.other).json()['data'], [])
 
+    def test_learning_only_instructor_manages_reviews(self):
+        identifier = self.appeal().json()['data']['id']
+        self.assertEqual(self.get('/reviews', self.admin).status_code, 403)
+        self.assertEqual(self.decision(identifier, self.admin).status_code, 403)
+        self.assertEqual(self.get('/reviews', self.teacher).json()['data'][0]['status'], 'PENDING')
+        self.assertEqual(self.decision(identifier).status_code, 200)
+
     def notices(self, actor, kind='proctor_review'):
         response = self.client.get('/api/v1/notifications?type='+kind, headers=self.headers(actor))
         self.assertEqual(response.status_code, 200, response.text)

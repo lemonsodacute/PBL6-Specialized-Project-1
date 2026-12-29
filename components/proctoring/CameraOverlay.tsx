@@ -14,7 +14,7 @@ const directions: Record<string, string> = {
   GAZE_LEFT: 'Mắt liếc trái', GAZE_RIGHT: 'Mắt liếc phải', GAZE_UP: 'Mắt nhìn lên', GAZE_DOWN: 'Mắt nhìn xuống', GAZE_CENTER: 'Mắt ở giữa',
 };
 type Box = { class_id: number; bbox: [number, number, number, number] };
-type Update = { boxes?: Box[]; raw_boxes?: Box[]; head?: string; eyes?: string; face?: FacePreview | null };
+type Update = { reminders?: string[]; initializing?: boolean; boxes?: Box[]; raw_boxes?: Box[]; head?: string; eyes?: string; face?: FacePreview | null };
 export type PreviewSink = MutableRefObject<((update: Update | null, ratio: number) => void) | null>;
 
 function validBox(box: Box) {
@@ -53,6 +53,15 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
   const away = [head, eyes].some(key => key && Object.hasOwn(directions, key) && key !== 'HEAD_NEUTRAL' && key !== 'GAZE_CENTER');
   const tone = hint ? 'lost' : centered ? 'center' : away ? 'away' : 'waiting';
   const direction = [head, eyes].map(key => key && Object.hasOwn(directions, key) ? directions[key] : '').filter(Boolean).join(' · ');
+  const [reminders, setReminders] = useState<string[]>([]);
+  const prompt = [
+    reminders.includes('people') && 'Có nhiều người trong khung hình. Chỉ giữ một người trước camera.',
+    reminders.includes('phone') && 'Có thể có điện thoại. Vui lòng cất điện thoại.',
+    reminders.includes('book') && 'Có thể có sách. Hãy kiểm tra quy định tài liệu.',
+  ].filter(Boolean).join(' ');
+  const reminder = prompt ? <div className="camera-direction" data-tone="lost" role="alert">{prompt}</div> : null;
+  const reading = hint && face?.status === 'eyes' && direction ? direction + ' · Chưa thấy rõ mắt'
+    : hint || direction || (gaze?.update.initializing ? 'Đang lấy mốc nhìn thẳng…' : 'Đang đo hướng nhìn…');
   const [tracking, setTracking] = useState(false);
   // Keep high-frequency camera updates local to this component. Providers
   // sample at different intervals, so a skipped sample must not erase the other.
@@ -63,20 +72,22 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
         window.clearTimeout(boxTimer);
         const raw = Array.isArray(update?.raw_boxes) ? update.raw_boxes.slice(0, 32).filter(validBox) : undefined;
         setCanInspect(Boolean(raw));
+        setReminders(update?.reminders ?? []);
         setFrame(update ? { normal: (update.boxes ?? []).slice(0, 32).filter(validBox), raw, ratio } : null);
-        boxTimer = window.setTimeout(() => setFrame(null), 1000);
+        boxTimer = window.setTimeout(() => { setFrame(null); setReminders([]); }, 2300);
       }
       if (!update || update.head || update.eyes || 'face' in update) {
         window.clearTimeout(gazeTimer);
         setTracking(Boolean(update));
         setGaze(update ? { update, ratio } : null);
-        gazeTimer = window.setTimeout(() => setGaze(null), 1000);
+        gazeTimer = window.setTimeout(() => { setGaze(null); setTracking(false); }, 2300);
       }
     };
     return () => { sink.current = null; window.clearTimeout(boxTimer); window.clearTimeout(gazeTimer); };
   }, [sink]);
 
   if (collapsed) {
+    if (reminder) return reminder;
     return hint && face?.status !== 'eyes'
       ? <div className="camera-direction" data-tone="lost" role="status">{hint}</div> : null;
   }
@@ -91,7 +102,8 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
       </g>)}
     </svg>
     <div className="camera-readout">
-      {tracking && <div className="camera-direction" data-tone={tone} aria-label="Hướng hiện tại">{hint || direction || 'Chưa đủ tín hiệu hướng nhìn'}</div>}
+      {reminder}
+      {tracking && <div className="camera-direction" data-tone={tone} aria-label="Hướng hiện tại">{reading}</div>}
       {canInspect && <label title="Xem cả các nhận diện chưa đủ điều kiện cảnh báo">
         <input type="checkbox" checked={inspect} onChange={event => setInspect(event.target.checked)} />
         Xem khung YOLO gốc

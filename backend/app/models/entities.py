@@ -42,6 +42,7 @@ def enum_type(enum_cls: type[Enum], name: str) -> SAEnum:
 
 class User(Base):
     __tablename__ = 'users'
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         Index('idx_users_role', 'role'),
         UniqueConstraint('student_code', name='uq_users_student_code'),

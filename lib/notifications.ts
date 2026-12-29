@@ -24,6 +24,7 @@ export function readNotifications(response:unknown){
 }
 export function notificationTarget(item:Notification,role:string):string|null{
   if(item.type==='proctor_review'||item.type==='grade_review'){
+    if(role!=='teacher' && role!=='student')return null;
     const root=role==='student'?'/student/reviews':'/dashboard/reviews';
     const query=new URLSearchParams({tab:item.type==='proctor_review'?'proctor':'grade'});
     if(item.related_review_id)query.set('review',item.related_review_id);

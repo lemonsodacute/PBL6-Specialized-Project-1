@@ -105,9 +105,57 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       finally { clearTimeout(timeout); }
       schedule(interval || (capabilityRequestFailed ? 5000 : 60000));
     };
+    let uploading = false;
+    const upload = async (started: number, localPreview: boolean) => {
+      uploading = true;
+      try {
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .75));
+        if (disposed || !blob) return;
+        const form = new FormData(); form.append('frame', blob, 'camera.jpg');
+        if (preview?.current) form.append('preview', 'true');
+        const token = getSessionToken(); controller = new AbortController();
+        const trace = diagnostics ? crypto.randomUUID() : undefined;
+        diagnose('frame_send', { trace, width: canvas.width, height: canvas.height, bytes: blob.size });
+        const timeout = setTimeout(() => controller?.abort(), 15000);
+        try {
+          const response = await fetch(root + path + '/frame', { method: 'POST', body: form, credentials: 'include', signal: controller.signal,
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(trace ? { 'X-Proctor-Trace': trace } : {}) } });
+          if (disposed) return;
+          if ([403, 409].includes(response.status)) {
+            const body = await response.json().catch(() => null);
+            if (response.status === 409 && body?.error?.code === 'CAMERA_SESSION_REQUIRED') {
+              // Session startup runs independently of capture. Keep sampling once it commits.
+              warn('camera_session_pending', response.status);
+              failures = Math.min(failures + 1, 5); return;
+            }
+            warn('attempt_inactive_or_forbidden', response.status); stopScreening(); disposed = true; return;
+          }
+          if (response.status === 503) { warn('models_unavailable', response.status); onMode?.('unavailable'); unavailable(); stopScreening(); interval = 0; failures = 1; return; }
+          if (!response.ok) throw new Error('Monitoring input unavailable');
+          const acknowledgement = await response.json();
+          if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
+          if (disposed) return;
+          const overlay = acknowledgement?.data?.preview;
+          if (overlay && !localPreview && performance.now() - started < 2300) preview?.current?.(overlay, canvas.width / canvas.height);
+          const progress = calibrationProgress(acknowledgement?.data?.gaze_calibration);
+          if (progress) { gazeEnabled = true; publishProgress(progress); }
+          diagnose('frame_ack', { trace, processed: acknowledgement?.data?.processed === true, elapsed_ms: Math.round(performance.now() - started) });
+          if (acknowledgement?.data?.processed !== true) throw new Error('Monitoring input deferred');
+          if (spotFrames) spotFrames--;
+          const sample = acknowledgement?.data?.gaze_calibration_sample;
+          if (sample && typeof sample.timestamp === 'string' && typeof sample.face_detected === 'boolean') onCalibrationSample?.(sample as GazeCalibrationSample);
+          failures = 0; lastWarning = '';
+        } finally { clearTimeout(timeout); }
+      } catch {
+        warn('frame_unavailable_or_deferred');
+        unavailable();
+        failures = Math.min(failures + 1, 5);
+      } finally { uploading = false; }
+    };
     const tick = async () => {
       if (disposed || busy) return;
-      if (!interval || Date.now() - checkedAt >= (screening ? 20000 : 60000)) { await capabilities(); return; }
+      if (!uploading && (!interval || Date.now() - checkedAt >= (screening ? 20000 : 60000))) { await capabilities(); return; }
+      if (uploading && (!screening || (screening.profile.gaze && !calibrated))) { schedule(interval || 250); return; }
       const source = video.current;
       if (!source || source.readyState < 2 || !source.videoWidth || !source.videoHeight) { diagnose('video_not_ready'); schedule(interval); return; }
       busy = true;
@@ -136,7 +184,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
             const local = await screening.inspect(canvas, face => {
               if (!disposed) preview?.current?.(face, canvas.width / canvas.height);
             });
-            if (disposed) return;
+            if (disposed || !screening) return;
             onMode?.('local');
             if (!local.verify && !spotFrames) {
               // Reserve time for typing and scrolling on slower devices. A
@@ -155,43 +203,12 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
             fallback();
           }
         } else if (screening) onMode?.('calibrating');
-        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .75));
-        if (disposed || !blob) return;
-        const form = new FormData(); form.append('frame', blob, 'camera.jpg');
-        if (preview?.current) form.append('preview', 'true');
-        const token = getSessionToken(); controller = new AbortController();
-        const trace = diagnostics ? crypto.randomUUID() : undefined;
-        diagnose('frame_send', { trace, width: canvas.width, height: canvas.height, bytes: blob.size });
-        const timeout = setTimeout(() => controller?.abort(), 15000);
-        try {
-          const response = await fetch(root + path + '/frame', { method: 'POST', body: form, credentials: 'include', signal: controller.signal,
-            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(trace ? { 'X-Proctor-Trace': trace } : {}) } });
-          if (disposed) return;
-          if ([403, 409].includes(response.status)) {
-            const body = await response.json().catch(() => null);
-            if (response.status === 409 && body?.error?.code === 'CAMERA_SESSION_REQUIRED') {
-              // Session startup runs independently of capture. Keep sampling once it commits.
-              warn('camera_session_pending', response.status);
-              failures = Math.min(failures + 1, 5); return;
-            }
-            warn('attempt_inactive_or_forbidden', response.status); stopScreening(); disposed = true; return;
-          }
-          if (response.status === 503) { warn('models_unavailable', response.status); onMode?.('unavailable'); unavailable(); stopScreening(); interval = 0; failures = 1; return; }
-          if (!response.ok) throw new Error('Monitoring input unavailable');
-          const acknowledgement = await response.json();
-          if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
-          if (disposed) return;
-          const overlay = acknowledgement?.data?.preview;
-          if (overlay && performance.now() - started < 1000) preview?.current?.(overlay, canvas.width / canvas.height);
-          const progress = calibrationProgress(acknowledgement?.data?.gaze_calibration);
-          if (progress) { gazeEnabled = true; publishProgress(progress); }
-          diagnose('frame_ack', { trace, processed: acknowledgement?.data?.processed === true, elapsed_ms: Math.round(performance.now() - started) });
-          if (acknowledgement?.data?.processed !== true) throw new Error('Monitoring input deferred');
-          if (spotFrames) spotFrames--;
-          const sample = acknowledgement?.data?.gaze_calibration_sample;
-          if (sample && typeof sample.timestamp === 'string' && typeof sample.face_detected === 'boolean') onCalibrationSample?.(sample as GazeCalibrationSample);
-          failures = 0; lastWarning = '';
-        } finally { clearTimeout(timeout); }
+        // One upload at a time. Keep giving the student feedback while the
+        // previous frame is being verified, without buffering camera images.
+        if (uploading) return;
+        const localPreview = Boolean(screening && (!screening.profile.gaze || calibrated));
+        const task = upload(started, localPreview);
+        if (!localPreview) await task;
       } catch { warn('frame_unavailable_or_deferred'); unavailable(); failures = Math.min(failures + 1, 5); }
       finally { busy = false; schedule(Math.max(localCooldown, interval - (performance.now() - started), failures ? Math.min(30000, 1000 * 2 ** failures) : 0)); }
     };

@@ -307,8 +307,8 @@ class CalibratedGazeDirectionTests(TestCase):
         self.assertEqual(run([0, 1500, 3000, 4500]), [])
         self.assertEqual(run([0, 800, 1600, 2400, 3200], {1600}), [])
         self.assertEqual(run(range(0, 7000, 1000), {3000}), ['face_not_detected'] * 2)
-        self.assertEqual(config.policies['head_turned'].maximum_gap_ms, 600)
-        self.assertEqual(config.policies['gaze_away'].maximum_gap_ms, 600)
+        self.assertEqual(config.policies['head_turned'].maximum_gap_ms, 1400)
+        self.assertEqual(config.policies['gaze_away'].maximum_gap_ms, 1400)
 
     def test_missing_face_keeps_absence_alert_and_never_invents_eye_direction(self):
         adapter = LocalWorkerAdapter('gaze')

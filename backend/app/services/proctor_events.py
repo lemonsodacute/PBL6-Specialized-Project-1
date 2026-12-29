@@ -294,7 +294,7 @@ def review(db, event_id, user, payload: ReviewEvent, *, resolve_request=True):
         from app.models.entities import ReviewRequest
         metadata['corrected_object'] = payload.correction
         row.metadata_json = metadata
-        if resolve_request:
+        if resolve_request and user.role == UserRole.teacher:
             from app.services.review_notifications import notify_review
             pending = db.scalar(select(ReviewRequest).where(ReviewRequest.event_id == row.id,
                                 ReviewRequest.status == 'PENDING').with_for_update())

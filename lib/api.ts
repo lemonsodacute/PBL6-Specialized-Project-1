@@ -245,6 +245,7 @@ export const api = {
     create: (body: unknown) => apiFetch<unknown>('/users', { method: 'POST', body }),
     update: (id: string, body: unknown) => apiFetch<unknown>(`/users/${id}`, { method: 'PUT', body }),
     resetPassword: (id: string, password: string) => apiFetch<unknown>(`/users/${id}/reset-password`, { method: 'POST', body: { password } }),
+    remove: (id: string) => apiFetch<unknown>('/users/' + encodeURIComponent(id) + '/account', { method: 'DELETE' }),
     deactivate: (id: string) => apiFetch<unknown>(`/users/${id}`, { method: 'DELETE' }),
     verifyIdentityProfile: (id: string, version: number) => apiFetch<unknown>(`/users/${id}/identity-profile/verify`, { method: 'POST', body: { identity_profile_version: version } }),
   },

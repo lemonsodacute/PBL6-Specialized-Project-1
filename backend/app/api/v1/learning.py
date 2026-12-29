@@ -19,7 +19,7 @@ from app.services.proctor_lock import student_visible_alert
 
 router = APIRouter(prefix='/learning')
 student = roles(UserRole.student)
-manager = roles(UserRole.teacher, UserRole.admin)
+manager = roles(UserRole.teacher)
 
 
 class Payload(BaseModel):
@@ -179,6 +179,7 @@ def reviews(kind: Literal['GRADE','PROCTOR'] | None = None, status: Literal['PEN
     query = select(ReviewRequest).join(ExamAttempt, ExamAttempt.id == ReviewRequest.attempt_id).join(Exam, Exam.id == ExamAttempt.exam_id).where(Exam.deleted_at.is_(None))
     if user.role == UserRole.student: query = query.where(ExamAttempt.student_id == user.id)
     elif user.role == UserRole.teacher: query = query.where(Exam.created_by == user.id)
+    else: service.fail('Chỉ sinh viên và giảng viên có thể xem yêu cầu.', 403)
     if review_id: query = query.where(ReviewRequest.id == review_id)
     if kind: query = query.where(ReviewRequest.kind == kind)
     if status: query = query.where(ReviewRequest.status == status)

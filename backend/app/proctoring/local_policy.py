@@ -10,7 +10,7 @@ and does not change exam grades or automatically terminate an attempt.
 def _policy(*, duration, gap, severity, confidence=None, elevated_at=None, elevated=None):
     policy = dict(minimum_duration_ms=duration, maximum_gap_ms=gap,
                   cooldown_ms=15000, severity=severity,
-                  absence_reset_ms=500 if gap == 900 else 0)
+                  absence_reset_ms=500 if confidence is not None else 0)
     if confidence is not None:
         policy['confidence_threshold'] = confidence
     if elevated_at is not None:
@@ -72,10 +72,12 @@ def object_review_reason(provider, kind, prediction):
 
 def local_models():
     # The worker's proposal threshold is lower than the event thresholds.
+    # Verification uses a single upload in flight. Network + remote DB latency
+    # may exceed the capture interval; never infer continuity from a single pair.
     object_policies = {
-        'object_phone': _policy(duration=750, gap=900, severity='medium',
+        'object_phone': _policy(duration=750, gap=1800, severity='medium',
                                 confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
-        'object_book': _policy(duration=750, gap=900, severity='medium',
+        'object_book': _policy(duration=750, gap=1800, severity='medium',
                                confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
         'object_prohibited': _policy(duration=450, gap=900, severity='medium',
                                      confidence=.25, elevated_at=.70, elevated='high'),
@@ -83,7 +85,7 @@ def local_models():
         'object_headphone': _policy(duration=900, gap=900, severity='medium',
                                     confidence=HEADPHONE_MIN_CONFIDENCE, elevated_at=.80, elevated='high'),
         # The worker labels this only after detecting at least TWO people.
-        'person_in_background': _policy(duration=600, gap=900, severity='medium',
+        'person_in_background': _policy(duration=600, gap=1800, severity='medium',
                                         confidence=.25, elevated_at=.70, elevated='high'),
     }
     gaze_policies = {
@@ -97,8 +99,8 @@ def local_models():
         'face_not_detected': _policy(duration=2000, gap=1200, severity='low'),
         # Match the third-training demo: 2 continuous seconds before HIGH.
         # Gaze angles require local validation; these are review signals only.
-        'gaze_away': _policy(duration=2000, gap=600, severity='high'),
-        'head_turned': _policy(duration=2000, gap=600, severity='high'),
+        'gaze_away': _policy(duration=2000, gap=1400, severity='high'),
+        'head_turned': _policy(duration=2000, gap=1400, severity='high'),
     }
     return {
         'local_yolo': dict(enabled=True, source='OBJECT', label='Giám sát vật thể',

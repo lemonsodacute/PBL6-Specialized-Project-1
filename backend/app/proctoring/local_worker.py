@@ -33,7 +33,8 @@ GAZE_EXIT = 0.8
 GAZE_CALIBRATION_SECONDS = 3.0
 GAZE_CALIBRATION_MIN_FRAMES = 15
 GAZE_ROLL_THRESHOLD = 25.0
-GAZE_MAX_GAP_SECONDS = .6
+GAZE_MAX_GAP_SECONDS = 1.4
+BLINK_GRACE_SECONDS = .6
 GAZE_CALIBRATION_TIMEOUT = 15.0
 GAZE_RECOVERY_FRAMES = 3
 # Bounds reject obvious away poses; modest off-axis camera baselines remain valid.
@@ -64,15 +65,15 @@ def handheld_candidates(groups, label):
             continue
         if conflicts or any(box_iou(b.bbox, box.bbox) >= .35 for b in groups['laptop']):
             context = 'ambiguous'
-        elif len(people) != 1:
+        elif not people:
             context = 'unknown'
         else:
-            left, top, right, bottom = people[0]
             x1, y1, x2, y2 = box.bbox
             cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-            if not (left < cx < right and top < cy < bottom):
+            matches = [(t,b) for l,t,r,b in people if l < cx < r and t < cy < b]
+            if not matches:
                 context = 'background'
-            elif cy < top + (bottom - top) / 3:
+            elif all(cy < t + (b-t) / 3 for t,b in matches):
                 # A hand resting on the face can resemble a handset.
                 context = 'ambiguous'
             else:
@@ -290,7 +291,8 @@ class LocalWorkerAdapter:
         # only inside the existing gap between valid neutral observations.
         # Never bridge a blink while timing a head turn or an eye movement.
         if self.gaze_baseline is None and self.last_neutral_sample is not None:
-            if (stamp-self.last_neutral_sample).total_seconds() > GAZE_MAX_GAP_SECONDS:
+            gap_limit = BLINK_GRACE_SECONDS if observation.blink else GAZE_MAX_GAP_SECONDS
+            if (stamp-self.last_neutral_sample).total_seconds() > gap_limit:
                 self.reset_tracking()
             elif (observation.blink is True
                   and (observation.tracking_valid or (observation.quality_reason == 'eyes'

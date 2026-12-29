@@ -13,7 +13,7 @@ from app.api.responses import ok
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.entities import (AttemptStatus, DetectionEvent, ExamAttempt, ExamAssignment, ClassEnrollment,
-    ProctorModelHealth, ProctoringSession, Exam, ExamStatus, AuditLog, ReviewRequest, User, UserRole)
+    ProctorModelHealth, ProctoringSession, ProctorGazeBaseline, Exam, ExamStatus, AuditLog, ReviewRequest, User, UserRole)
 from app.proctoring.contracts import ModelConfig, NormalizedProctorEvent, ReviewEvent
 from app.services import proctor_events as domain, proctor_realtime as realtime
 from app.proctoring.adapters import configured_models, runtime, AdapterContext, MonitoringFrame
@@ -341,10 +341,11 @@ async def monitoring_socket(websocket: WebSocket, db: Session = Depends(get_db))
 
 
 def student_attempt(db, attempt_id, user, *, active=True):
-    attempt = db.get(ExamAttempt,attempt_id)
-    if user.role != UserRole.student or not attempt or attempt.student_id != user.id:
+    row = db.execute(select(ExamAttempt, Exam).join(Exam, Exam.id == ExamAttempt.exam_id)
+        .where(ExamAttempt.id == attempt_id)).first()
+    if user.role != UserRole.student or not row or row[0].student_id != user.id:
         domain.fail(403,'FORBIDDEN','You cannot provide input for this attempt.')
-    exam = db.get(Exam,attempt.exam_id)
+    attempt, exam = row
     now=datetime.now(timezone.utc)
     if active and (attempt.status!=AttemptStatus.in_progress or not attempt.server_deadline_at or now>domain.utc(attempt.server_deadline_at)
         or not exam or exam.deleted_at or exam.status not in (ExamStatus.published,ExamStatus.ongoing) or now<domain.utc(exam.start_time) or now>domain.utc(exam.end_time)):
@@ -459,11 +460,13 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     except ValueError: trace=str(uuid4())
     def prepare():
         attempt,exam=student_attempt(db,attempt_id,user)
-        session=db.scalar(select(ProctoringSession).where(ProctoringSession.attempt_id==attempt.id,ProctoringSession.deleted_at.is_(None)))
+        session = db.execute(select(ProctoringSession.camera_enabled, ProctorGazeBaseline.values_json)
+            .outerjoin(ProctorGazeBaseline, ProctorGazeBaseline.attempt_id==ProctoringSession.attempt_id)
+            .where(ProctoringSession.attempt_id==attempt.id,ProctoringSession.deleted_at.is_(None))).first()
         if not exam.require_camera or not session or not session.camera_enabled:
             domain.fail(409,'CAMERA_SESSION_REQUIRED','An existing enabled camera session is required.')
         if not configured_models(): domain.fail(503,'MODEL_DISABLED','No monitoring model is connected.')
-        context=AdapterContext(attempt.exam_id,attempt.id,attempt.student_id,load_baseline(db, attempt.id))
+        context=AdapterContext(attempt.exam_id,attempt.id,attempt.student_id,session.values_json)
         db.rollback()  # No transaction/connection while awaiting inference.
         return context
     try: context=await run_in_threadpool(prepare)
@@ -482,7 +485,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     def save():
         changes=[]; created_files=[]; accepted=False
         try:
-            _,exam=student_attempt(db,attempt_id,user)  # Recheck submit/expiry during inference.
+            attempt,exam=student_attempt(db,attempt_id,user)  # Recheck submit/expiry during inference.
             if context.gaze_baseline is None:
                 freeze_baseline(db, attempt_id, runtime.gaze_baseline(attempt_id))
             for event in events[:32]:
@@ -509,7 +512,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
                 proctor_lock.enforce(db, attempt_id)
             db.commit()
             diagnostic('frame_committed', trace=trace, changes=len(changes))
-            return changes, db.get(ExamAttempt, attempt_id).status.value
+            return changes, attempt.status.value
         except Exception:
             db.rollback(); proctor_evidence.discard(created_files); raise
     try: changes, attempt_status=await run_in_threadpool(save)

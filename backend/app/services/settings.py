@@ -47,7 +47,9 @@ def notification_visibility(db: Session, user: User):
     row = db.get(UserSettings, user.id)
     preferences = row.notification_preferences if row else {}
     muted = [NotificationType(key) for key in OPTIONAL_NOTIFICATIONS[user.role] if preferences.get(key) is False]
+    # Review requests belong to instructors even if an old admin notice exists.
+    allowed = Notification.type.not_in([NotificationType.grade_review, NotificationType.proctor_review]) if user.role == UserRole.admin else None
     if not muted:
-        return None
-    # Even optional alert categories cannot hide critical/high severity security notices.
-    return or_(Notification.type.not_in(muted), Notification.severity.in_(['high', 'critical']))
+        return allowed
+    visible = or_(Notification.type.not_in(muted), Notification.severity.in_(['high', 'critical']))
+    return visible if allowed is None else (allowed & visible)

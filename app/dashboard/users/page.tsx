@@ -35,6 +35,7 @@ export default function UserManagementPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [requestRefresh, setRequestRefresh] = useState(0);
+  const [removing, setRemoving] = useState<SafeUser | null>(null);
   const [lockedUser,setLockedUser]=useState<SafeUser|null>(null);
   const [passwordUser,setPasswordUser]=useState<SafeUser|null>(null);const [passwordValue,setPasswordValue]=useState('');const [passwordError,setPasswordError]=useState('');
   const load=async()=>{await reloadUsers();setRequestRefresh(value=>value+1);};
@@ -63,6 +64,18 @@ export default function UserManagementPage() {
       setShowCreate(false); await load();
     } catch (cause) { setError(friendlyError(cause, 'Không lưu được tài khoản.')); }
     finally { setBusy(false); }
+  };
+  const removeAccount = async () => {
+    if (!removing || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api.users.remove(removing.id);
+      setNotice('Đã xóa tài khoản ' + removing.full_name + '. Lịch sử học tập và giảng dạy được giữ lại.');
+      setRemoving(null);
+      await load();
+    } catch (cause) {
+      setError(friendlyError(cause, 'Không xóa được tài khoản.'));
+    } finally { setBusy(false); }
   };
   const toggleActive = async (user: SafeUser) => {
     if(busy)return false;setBusy(true);setError('');
@@ -116,11 +129,18 @@ export default function UserManagementPage() {
             <ActionMenu label={`Thao tác tài khoản ${user.full_name}`} disabled={busy} items={[
               ...(user.role==='student'&&user.identity_profile_status!=='VERIFIED'?[{label:'Xác nhận hồ sơ sinh viên',disabled:busy||!user.is_active,onSelect:()=>void verifyIdentity(user)}]:[]),
               {label:'Đổi mật khẩu',onSelect:()=>{setPasswordUser(user);setPasswordValue('');setPasswordError('');}},
+              ...(user.role !== 'admin' ? [{
+                label: 'Xóa tài khoản', tone: 'danger' as const,
+                onSelect: () => { setError(''); setRemoving(user); },
+              }] : []),
               {label:user.is_active?'Khóa':'Mở khóa',tone:user.is_active?'danger':undefined,onSelect:()=>{if(user.is_active){setError('');setLockedUser(user);}else void toggleActive(user);}},
             ]}/></div></td>
         </tr>)}</tbody>
       </Table> : !loading && !loadError && <EmptySearchState mascot state={collection}/>}
     </AdminCollection>
+    <ConfirmDialog open={!!removing} title="Xóa tài khoản?"
+      description={removing ? (roleLabels[removing.role] + ' ' + removing.full_name + ' (' + removing.email + ') sẽ mất quyền truy cập và biến mất khỏi danh sách. Dữ liệu lớp học, bài thi và điểm số được giữ lại. Nếu chỉ muốn tạm dừng truy cập, hãy chọn Khóa.') : ''}
+      confirmLabel="Xóa tài khoản" busy={busy} error={error} onCancel={() => { if (!busy) setRemoving(null); }} onConfirm={() => void removeAccount()} />
     <ConfirmDialog open={!!lockedUser} title="Khóa tài khoản?" description={`${lockedUser?.full_name??''} sẽ không thể sử dụng tài khoản cho đến khi được mở khóa.`} confirmLabel="Khóa" busy={busy} error={error} onCancel={()=>setLockedUser(null)} onConfirm={()=>{if(lockedUser)void toggleActive(lockedUser).then(ok=>{if(ok)setLockedUser(null);});}}/>
     <Modal open={!!passwordUser} title="Đổi mật khẩu" size="small" onClose={()=>{if(!busy)setPasswordUser(null);}}><form className="question-form" onSubmit={event=>{event.preventDefault();void resetPassword();}}><p>{passwordUser?.email}</p><label>Mật khẩu mới<PasswordInput autoComplete="new-password" minLength={8} required value={passwordValue} onChange={event=>setPasswordValue(event.target.value)} disabled={busy}/></label>{passwordError&&<p role="alert" className="field-error">{passwordError}</p>}<div className="modal-actions"><Button type="button" variant="outline" disabled={busy} onClick={()=>setPasswordUser(null)}>Hủy</Button><Button type="submit" variant="success" loading={busy}>Lưu</Button></div></form></Modal>
     <Modal open={showCreate} size="large" title={editing ? 'Chỉnh sửa tài khoản' : 'Thêm tài khoản'} onClose={() => { if (!busy) setShowCreate(false); }}>

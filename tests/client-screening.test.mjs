@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createObjectSchedule, detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
+import { createReminders, createObjectSchedule, detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
 
 function scene(...items) {
   const data=new Float32Array(10*8400);
@@ -65,4 +65,31 @@ test('eyeglasses do not show a headphone label, ear-side proposals are still che
   assert.deepEqual(sample(320,.92),{candidate:true,boxes:[]});
   assert.equal(sample(120,.88).boxes[0].class_id,4);
   assert.equal(sample(120,.88).candidate,true);
+});
+
+test('local preview distinguishes head and eye directions, including partially obscured eyes',()=>{
+  const gate=createFaceGate();
+  for(let i=0;i<8;i++) gate({values:[0,0,0,0,0]});
+  for (const [sign,name] of [[-1,'LEFT'],[1,'RIGHT']]) {
+    const sample=gate({values:[sign*25,0,0,sign*.40,0]});
+    assert.equal(sample.head,'HEAD_'+name);
+    assert.equal(sample.eyes,'GAZE_'+name);
+    assert.ok(sample.candidate);
+    const partial=gate({pose:[sign*22,0,0]});
+    assert.equal(partial.head,'HEAD_'+name);
+    assert.equal(partial.eyes,undefined);
+  }
+  assert.equal(gate({values:[0,0,0,0,0]}).eyes,'GAZE_CENTER');
+  assert.equal(gate({face:{status:'missing'}}).head,undefined);
+});
+
+test('independent live prompts require consecutive observations, clear after absence or timeout',()=>{
+  const check=createReminders();
+  const boxes=[0,0,1,2].map((class_id,i)=>({class_id,bbox:[.2*i,0,.2*i+.1,.3],score:.65}));
+  assert.deepEqual(check(boxes,0),[]);
+  assert.deepEqual(check(boxes,300),['people','book','phone']);
+  assert.deepEqual(check(boxes.slice(1),500),['book','phone']);
+  assert.deepEqual(check([],600),[]);
+  assert.deepEqual(check(boxes,900),[]);
+  assert.deepEqual(check(boxes,3001),[]);
 });
