@@ -2,6 +2,8 @@ import type {Notification,NotificationType} from '@/types';
 import {listQuery,readCollection} from './collection-query';
 
 export const notificationTypes:{value:NotificationType;label:string}[]=[
+  {value:'proctor_review',label:'Giải trình giám sát'},
+  {value:'grade_review',label:'Phúc khảo điểm'},
   {value:'classroom_activity',label:'Lớp học trực tuyến'},
   {value:'support_message',label:'Tin nhắn hỗ trợ'},
   {value:'violation_alert',label:'Cảnh báo giám sát'},
@@ -21,6 +23,12 @@ export function readNotifications(response:unknown){
   return result;
 }
 export function notificationTarget(item:Notification,role:string):string|null{
+  if(item.type==='proctor_review'||item.type==='grade_review'){
+    const root=role==='student'?'/student/reviews':'/dashboard/reviews';
+    const query=new URLSearchParams({tab:item.type==='proctor_review'?'proctor':'grade'});
+    if(item.related_review_id)query.set('review',item.related_review_id);
+    return root+'?'+query;
+  }
   if(item.type==='classroom_activity')return role==='student'?'/student/live-classes':'/dashboard/live-classes';
   if(item.type==='support_message'&&item.related_conversation_id){
     const id=encodeURIComponent(item.related_conversation_id);

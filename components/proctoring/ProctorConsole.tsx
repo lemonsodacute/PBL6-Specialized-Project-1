@@ -159,7 +159,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
       ['Sinh viên', summary.total_students], ['Đang thi', summary.taking], ['Chưa xem', summary.new], ['Ưu tiên cao', summary.high_priority], ['Đã nộp', summary.submitted],
     ].map(([label, value]) => <Card key={label} className={styles.metric}><span>{label}</span><strong>{value}</strong></Card>)}</section>}
     {error && <div className={styles.error} role="alert">{error}<Button variant="outline" onClick={refresh}>Thử lại</Button></div>}
-    {valid && <ExamCameraMonitor key={examId} examId={examId} revision={revision + updates.sessions} request={camera} />}
+    {valid && <ExamCameraMonitor key={examId} examId={examId} startWithClass={search.get('view') === 'class' && !simulated} revision={revision + updates.sessions} request={camera} />}
     <div className={styles.layout}>
       <section className={styles.feed} aria-labelledby="alert-feed-title">
         <div className={styles.sectionHeading}><div><h2 id="alert-feed-title">Luồng cảnh báo</h2><p>Mới nhất trước · Tín hiệu cần xem xét, không phải kết luận vi phạm.</p></div>{data && <span>{data.meta.total} cảnh báo{selectedAttemptId ? ' trong phiên' : ''}</span>}</div>

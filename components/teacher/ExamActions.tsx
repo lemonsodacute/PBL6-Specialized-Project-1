@@ -18,8 +18,11 @@ export function ExamActions({ exam, attempts, onAction, role = 'teacher', actorI
   const previewHref = `/dashboard/exams/${exam.id}/preview`;
   const now = Date.now();
   const running = published && new Date(exam.start_time).getTime() <= now && new Date(exam.end_time).getTime() > now;
-  const primary: Item = attempts && attempts.completed > 0 ? { label: 'Xem kết quả', href: resultsHref }
-    : running && exam.require_camera ? { label: 'Giám sát', href: monitorHref } : { label: editLabel, action: 'edit' };
+  // A submission from one student must not hide the ongoing class.
+  const primary: Item = running && exam.require_camera
+    ? { label: 'Giám sát cả lớp', href: monitorHref + '?view=class' }
+    : attempts && attempts.completed > 0 ? { label: 'Xem kết quả', href: resultsHref }
+    : { label: editLabel, action: 'edit' };
   const items: Item[] = [{ label: 'Xem toàn bộ đề thi', href: previewHref }, { label: editLabel, action: 'edit' }];
   if (draft) items.push({ label: 'Xuất bản', action: 'publish', disabled: !known || hasAttempts });
   if (!draft || (attempts && attempts.completed > 0)) items.push({ label: 'Xem kết quả', href: resultsHref });

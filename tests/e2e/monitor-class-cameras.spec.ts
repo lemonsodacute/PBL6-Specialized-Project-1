@@ -12,7 +12,7 @@ declare global {
   }
 }
 
-async function setup(page: Page, count = 3) {
+async function setup(page: Page, count = 3, direct = false) {
   await uiSession(page, 'teacher');
   const now = Date.now();
   const exam = { id: examId, title: 'Giám sát lớp Kiểm thử phần mềm', status: 'ongoing', start_time: new Date(now - 60_000).toISOString(), end_time: new Date(now + 3_600_000).toISOString() };
@@ -90,10 +90,20 @@ async function setup(page: Page, count = 3) {
     });
     socket.onClose(() => { if (state.sockets.get(id) === socket) state.sockets.delete(id); });
   });
-  await page.goto(`/dashboard/monitor/${examId}`);
+  await page.goto(`/dashboard/monitor/${examId}${direct ? '?view=class' : ''}`);
   await expect(page.getByRole('heading', { name: 'Camera giám sát', exact: true })).toBeVisible({ timeout: 45_000 });
   return state;
 }
+
+test('class shortcut opens active cameras and stopping the view releases the grid', async ({ page }) => {
+  await setup(page, 3, true);
+  const all = page.getByRole('button', { name: /Xem đồng thời cả lớp/ });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-camera-attempt]')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Dừng xem camera' }).click();
+  await expect(page.locator('[data-camera-attempt]')).toHaveCount(0);
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+});
 
 test('AI update bursts do not flood roster or health APIs and other exams do not refresh this page', async ({ page }) => {
   const state = await setup(page);

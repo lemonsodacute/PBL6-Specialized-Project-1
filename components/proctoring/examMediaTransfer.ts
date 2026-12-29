@@ -1,6 +1,6 @@
 // Single-use, memory-only handoff across the immediate Next.js exam navigation.
 // This preserves the already confirmed devices; it is never an authorization proof.
-type DeviceRequirements = { camera: boolean; microphone: boolean };
+type DeviceRequirements = { camera: boolean; microphone: boolean; burst?: boolean };
 const setupKey = (attemptId: string) => `proctoowl:exam-device-setup:${attemptId}`;
 
 /** Tab/attempt-scoped UX history, never permission or identity evidence. */
@@ -11,6 +11,13 @@ export function hasExamDeviceSetup(attemptId: string, requirements: DeviceRequir
   try {
     const saved = JSON.parse(sessionStorage.getItem(setupKey(attemptId)) || 'null');
     return saved?.version === 1 && saved.camera === requirements.camera && saved.microphone === requirements.microphone;
+  } catch { return false; }
+}
+// A tab-local capture preference only. Never store frames, scores or identity data.
+export function usesIdentityBurst(attemptId: string) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(setupKey(attemptId)) || 'null');
+    return saved?.version === 1 && saved.camera === true && saved.burst === true;
   } catch { return false; }
 }
 export function forgetExamDeviceSetup(attemptId: string) {

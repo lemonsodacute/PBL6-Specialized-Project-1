@@ -15,7 +15,7 @@ async function respond(route: Route, json: unknown, status = 200) {
 async function setup(page: Page, requireMic = false, gazeEnabled = true) {
   await uiSession(page);
   await page.routeWebSocket('**/api/v1/**', () => {});
-  const state = { starts: [] as Record<string, unknown>[], frames: [] as string[], finalCalls: 0, gate: null as Promise<void> | null, rejectStart: false };
+  const state = { bursts: [] as number[], starts: [] as Record<string, unknown>[], frames: [] as string[], finalCalls: 0, gate: null as Promise<void> | null, rejectStart: false };
   const attempt = { id: attemptId, exam_id: examId, status: 'in_progress', questions: [], answers: [], remaining_seconds: 1800,
     server_deadline_at: new Date(Date.now() + 1800000).toISOString() };
   await page.route(`**/api/v1/exams/${examId}`, route => respond(route, { data: { id: examId, title: 'Kiểm tra cổng danh tính',
@@ -24,6 +24,7 @@ async function setup(page: Page, requireMic = false, gazeEnabled = true) {
   await page.route(`**/api/v1/identity/exams/${examId}/verify*`, async route => {
     if (route.request().method() === 'OPTIONS') return respond(route, {});
     const form = await new Response(new Uint8Array(route.request().postDataBuffer()!), { headers: { 'content-type': route.request().headers()['content-type'] } }).formData();
+    state.bursts.push(1 + form.getAll('extra').length);
     const image = Buffer.from(await (form.get('image') as File).arrayBuffer());
     state.frames.push(createHash('sha256').update(image).digest('hex'));
     const final = route.request().url().endsWith('/verify-entry');
@@ -96,7 +97,7 @@ async function reachFinalDevices(page: Page) {
   await page.getByRole('button', { name: 'Kiểm tra thiết bị', exact: true }).click();
   const capture = page.getByRole('button', { name: 'Chụp ảnh', exact: true });
   await expect(capture).toBeEnabled(); await capture.click();
-  await page.getByRole('checkbox').check();
+  await page.getByRole('checkbox', {name:/Tôi đồng ý/}).check();
   await page.getByRole('button', { name: 'Xác minh khuôn mặt', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Xác minh danh tính thành công', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Bắt đầu làm bài', exact: true }).click();
@@ -239,4 +240,25 @@ test('a direct reload of an existing attempt rechecks before dismissing device s
   await expect(dialog.getByRole('alert')).toHaveText(mismatch);
   expect(state.starts).toHaveLength(0);
   await expect(dialog).toBeVisible();
+});
+
+test('eyeglasses opt-in uses fresh three-frame captures in both verification steps', async ({page})=>{
+  const state = await setup(page);
+  await page.goto(verifyPath);
+  await page.getByRole('button',{name:'Kiểm tra thiết bị',exact:true}).click();
+  await page.getByRole('checkbox',{name:/Tôi đeo kính/}).check();
+  await page.getByRole('button',{name:'Chụp 3 ảnh'}).click();
+  await expect(page.locator('[data-glasses-capture]')).toBeVisible();
+  await expect(page.getByRole('img',{name:/Ảnh xác minh/})).toHaveCount(3);
+  await page.getByRole('checkbox',{name:/Tôi đồng ý/}).check();
+  await page.getByRole('button',{name:'Xác minh khuôn mặt',exact:true}).click();
+  await page.getByRole('button',{name:'Bắt đầu làm bài',exact:true}).click();
+  const modal=page.getByRole('dialog',{name:'Cài đặt thiết bị trước khi thi',exact:true});
+  await expect(modal.getByRole('checkbox',{name:/Tôi đeo kính/})).toBeChecked();
+  await modal.getByRole('button',{name:'Tiếp tục',exact:true}).click();
+  await modal.getByRole('button',{name:'Vào phòng thi'}).click();
+  await expect.poll(()=>state.starts.length).toBe(1);
+  await expect(page.locator('[data-glasses-capture]')).toHaveCount(0);
+  expect(state.bursts).toEqual([3,3]);
+  expect(new Set(state.frames).size).toBe(2);
 });

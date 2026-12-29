@@ -36,8 +36,8 @@ function CameraTile({ session, iceServers, single, onSelect }: { session: Sessio
   </article>;
 }
 
-export function ExamCameraMonitor({ examId, revision, request }: { examId: string; revision: number; request: CameraRequest | null }) {
-  const [mode, setMode] = useState<'all' | 'single' | null>(null);
+export function ExamCameraMonitor({ examId, revision, request, startWithClass = false }: { startWithClass?: boolean; examId: string; revision: number; request: CameraRequest | null }) {
+  const [mode, setMode] = useState<'all' | 'single' | null>(startWithClass ? 'all' : null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [query, setQuery] = useState('');

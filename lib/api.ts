@@ -391,9 +391,10 @@ export const api = {
     detectionEvent: (body: unknown) => apiFetch<unknown>('/proctoring/detection-events', { method: 'POST', body }),
   },
   identity: {
-    verifyEntry: (examId: string, image: Blob, consent: boolean) => {
+    verifyEntry: (examId: string, image: Blob, consent: boolean, extra: Blob[] = []) => {
       const form = new FormData();
       form.append('image', image, 'entry-verification.jpg');
+      extra.forEach(frame => form.append('extra', frame, 'live.jpg'));
       form.append('consent', String(consent));
       form.append('prepare_gaze', 'true');
       return apiUpload<EntryIdentityResult>(`/identity/exams/${examId}/verify-entry`, form);
@@ -407,7 +408,13 @@ export const api = {
     enroll: (images: Blob[], consent: boolean) => { const form = new FormData(); images.forEach((image, index) => form.append(['front', 'left', 'right'][index], image, `identity-${index}.jpg`)); form.append('consent', String(consent)); return apiUpload<IdentityStatus>('/identity/enroll', form); },
     delete: () => apiFetch<void>('/identity', { method: 'DELETE' }),
     check: (image: Blob, consent: boolean) => { const form = new FormData(); form.append('image', image, 'check.jpg'); form.append('consent', String(consent)); return apiUpload<IdentityResult>('/identity/check', form); },
-    verify: (examId: string, image: Blob, consent: boolean) => { const form = new FormData(); form.append('image', image, 'verification.jpg'); form.append('consent', String(consent)); return apiUpload<IdentityResult>(`/identity/exams/${examId}/verify`, form); },
+    verify: (examId: string, image: Blob, consent: boolean, extra: Blob[] = []) => {
+      const form = new FormData();
+      form.append('image', image, 'verification.jpg');
+      extra.forEach(frame => form.append('extra', frame, 'live.jpg'));
+      form.append('consent', String(consent));
+      return apiUpload<IdentityResult>(`/identity/exams/${examId}/verify`, form);
+    },
     examStatus: async (examId: string) => (await apiFetch<{ data: { verified: boolean; status: string } }>(`/identity/exams/${examId}/status`)).data,
   },
 

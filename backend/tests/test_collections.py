@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from sqlalchemy.orm import Session
 from uuid import uuid4
+from app.models.learning import ReviewRequest
 from app.models.entities import (AuditLog, Class, ClassEnrollment, ExamAssignment, LiveClass,ViolationLog,SeverityLevel,
     Notification, NotificationType, QuestionDifficulty, User, UserRole, UserSettings)
 from tests import test_teacher_results as fixtures
@@ -12,7 +13,7 @@ class CollectionQueryTests(TestCase):
         self.fixture=fixtures.TeacherResultsTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.db=self.fixture.db;self.client=self.fixture.client
         from app.models.entities import ClassRecording, StudentCardPreview, SupportConversation
-        for model in (UserSettings,SupportConversation,Notification,LiveClass,ClassRecording,StudentCardPreview): model.__table__.create(self.db.get_bind())
+        for model in (UserSettings,SupportConversation,ReviewRequest, Notification,LiveClass,ClassRecording,StudentCardPreview): model.__table__.create(self.db.get_bind())
         self.students=[]
         for index in range(45):
             student=User(id=uuid4(),full_name=f'Nguyễn Thiên Đức {index:02}',email=f'collection-{index}@example.test',

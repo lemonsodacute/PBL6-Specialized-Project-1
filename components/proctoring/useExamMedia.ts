@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { captureLiveFrame } from '@/components/identity/captureLiveFrame';
-import { rememberExamDeviceSetup, takeExamMedia, transferExamMedia } from './examMediaTransfer';
+import { usesIdentityBurst, rememberExamDeviceSetup, takeExamMedia, transferExamMedia } from './examMediaTransfer';
 
 export type DeviceStatus = 'idle' | 'requesting' | 'granted' | 'denied' | 'not_found' | 'unsupported' | 'lost' | 'error';
 export type DeviceInfo = { deviceId: string; label: string };
@@ -19,8 +19,6 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
   const generation = useRef(0);
   const mounted = useRef(false);
   const videoElements = useRef(new Set<HTMLVideoElement>());
-  const audioContext = useRef<AudioContext | null>(null);
-  const animation = useRef<number | null>(null);
   const listeners = useRef<(() => void)[]>([]);
   const preference = useRef({ cameraId: '', microphoneId: '' });
   const entryConfirmed = useRef(false);
@@ -29,6 +27,8 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
   const scope = useRef(attemptId); scope.current = attemptId;
   const permissions = useRef<{ camera?: PermissionState; microphone?: PermissionState }>({});
   const cleanupTimer = useRef<number | null>(null);
+  const [withGlasses, setWithGlasses] = useState(() => !!attemptId && usesIdentityBurst(attemptId));
+  useEffect(() => { if (attemptId) setWithGlasses(usesIdentityBurst(attemptId)); }, [attemptId]);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [cameraStatus, setCameraStatus] = useState<DeviceStatus>('idle');
   const [microphoneStatus, setMicrophoneStatus] = useState<DeviceStatus>('idle');
@@ -36,7 +36,6 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
   const [microphones, setMicrophones] = useState<DeviceInfo[]>([]);
   const [selectedCamera, setSelectedCamera] = useState('');
   const [selectedMicrophone, setSelectedMicrophone] = useState('');
-  const [level, setLevel] = useState(0);
   const [lostMessage, setLostMessage] = useState('');
 
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
@@ -51,11 +50,7 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
     videoElements.current.forEach(element => { element.srcObject = null; });
-    if (animation.current !== null) cancelAnimationFrame(animation.current);
-    animation.current = null;
-    void audioContext.current?.close().catch(() => undefined);
-    audioContext.current = null;
-    if (mounted.current) { setStream(null); setLevel(0); setCameraStatus('idle'); setMicrophoneStatus('idle'); setLostMessage(''); }
+    if (mounted.current) { setStream(null); setCameraStatus('idle'); setMicrophoneStatus('idle'); setLostMessage(''); }
   }, []);
 
   const refreshDevices = useCallback(async () => {
@@ -66,25 +61,6 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
       setCameras(devices.filter(item => item.kind === 'videoinput').map(item => ({ deviceId: item.deviceId, label: item.label || 'Camera' })));
       setMicrophones(devices.filter(item => item.kind === 'audioinput').map(item => ({ deviceId: item.deviceId, label: item.label || 'Microphone' })));
     } catch { /* Enumeration failure does not invalidate active tracks. */ }
-  }, []);
-
-  const startMeter = useCallback((media: MediaStream) => {
-    if (!media.getAudioTracks().length || typeof AudioContext === 'undefined') return;
-    try {
-      const context = new AudioContext(); audioContext.current = context;
-      const analyser = context.createAnalyser(); analyser.fftSize = 256;
-      context.createMediaStreamSource(media).connect(analyser);
-      void context.resume().catch(() => undefined);
-      const values = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (audioContext.current !== context || !mounted.current) return;
-        analyser.getByteTimeDomainData(values);
-        const rms = Math.sqrt(values.reduce((sum, value) => sum + ((value - 128) / 128) ** 2, 0) / values.length);
-        setLevel(Math.min(100, Math.round(rms * 180)));
-        animation.current = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch { /* A meter is informational; permission/track readiness is the gate. */ }
   }, []);
 
   const adoptStream = useCallback((combined: MediaStream, reportStatus = true) => {
@@ -109,8 +85,8 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
       }
     });
     videoElements.current.forEach(element => { if (element.isConnected) element.srcObject = combined; else videoElements.current.delete(element); });
-    startMeter(combined); void refreshDevices();
-  }, [refreshDevices, startMeter]);
+    void refreshDevices();
+  }, [refreshDevices]);
 
   const acquire = useCallback(async (cameraId?: string, microphoneId?: string) => {
     if (!mounted.current) return false;
@@ -135,7 +111,10 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
       const deviceId = kind === 'video' ? camera : microphone;
       const constraints = deviceId ? { deviceId: { exact: deviceId } } : true;
       try {
-        const acquired = await navigator.mediaDevices.getUserMedia({ video: kind === 'video' ? constraints : false, audio: kind === 'audio' ? constraints : false });
+        const acquired = await navigator.mediaDevices.getUserMedia({ video: kind === 'video' ? {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' }),
+          width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24 },
+        } : false, audio: kind === 'audio' ? constraints : false });
         if (!current()) { acquired.getTracks().forEach(track => track.stop()); combined.getTracks().forEach(track => track.stop()); return false; }
         acquired.getTracks().forEach(track => combined.addTrack(track));
         // Register partial acquisitions immediately so exit/switch stops them too.
@@ -162,9 +141,9 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
   const confirmEntry = useCallback((video = requirements.current.requireVideo, audio = requirements.current.requireAudio) => {
     if (!scope.current || !hasRequiredTracks(video, audio)) return false;
     entryConfirmed.current = true;
-    rememberExamDeviceSetup(scope.current, { camera: video, microphone: audio });
+    rememberExamDeviceSetup(scope.current, { camera: video, microphone: audio, burst: video && withGlasses });
     return true;
-  }, [hasRequiredTracks]);
+  }, [hasRequiredTracks, withGlasses]);
   const restore = useCallback(async () => {
     const { requireVideo, requireAudio } = requirements.current;
     try {
@@ -229,7 +208,7 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
     };
   }, [refreshDevices, stopStream, attemptId, adoptStream]);
 
-  const captureFrame = useCallback(async (waitForReady = true, mode: 'identity' | 'gaze' = 'identity') => {
+  const captureFrame = useCallback(async (waitForReady = true, mode: 'identity' | 'glasses' | 'gaze' = 'identity') => {
     const current = streamRef.current;
     const findVideo = () => [...videoElements.current].find(element => element.isConnected && element.srcObject === current && !element.paused && element.readyState >= 2 && element.videoWidth > 0);
     let video = findVideo();
@@ -246,19 +225,19 @@ export function useExamMedia(requireVideo: boolean, requireAudio: boolean, attem
     const current = streamRef.current;
     if (!current || !hasRequiredTracks(requireVideo, requireAudio)) return false;
     transferExamMedia(id, current);
-    rememberExamDeviceSetup(id, { camera: requireVideo, microphone: requireAudio });
+    rememberExamDeviceSetup(id, { camera: requireVideo, microphone: requireAudio, burst: requireVideo && withGlasses });
     // Detach ownership before unmount; the destination hook owns track cleanup.
     streamRef.current = null;
     stopStream();
     return true;
-  }, [hasRequiredTracks, stopStream]);
+  }, [hasRequiredTracks, stopStream, withGlasses]);
 
   const cameraReady = cameraStatus === 'granted' && live(stream?.getVideoTracks()[0]) && !stream?.getVideoTracks()[0]?.muted;
   const microphoneReady = microphoneStatus === 'granted' && live(stream?.getAudioTracks()[0]) && !stream?.getAudioTracks()[0]?.muted;
   const ready = (!requireVideo || cameraReady) && (!requireAudio || microphoneReady);
   useEffect(() => { if (ready) setLostMessage(''); }, [ready]);
   const busy = cameraStatus === 'requesting' || microphoneStatus === 'requesting';
-  return { stream, cameraStatus, microphoneStatus, cameraReady, microphoneReady, ready, busy, cameras, microphones, selectedCamera, selectedMicrophone, level, lostMessage, acquire, restore, confirmEntry, hasRequiredTracks, attachVideo, stopStream, captureFrame, transferToAttempt, entryConfirmed };
+  return { stream, withGlasses, setWithGlasses, cameraStatus, microphoneStatus, cameraReady, microphoneReady, ready, busy, cameras, microphones, selectedCamera, selectedMicrophone, lostMessage, acquire, restore, confirmEntry, hasRequiredTracks, attachVideo, stopStream, captureFrame, transferToAttempt, entryConfirmed };
 }
 
 export type ExamMedia = ReturnType<typeof useExamMedia>;

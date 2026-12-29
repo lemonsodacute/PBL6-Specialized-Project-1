@@ -9,7 +9,7 @@ def url():
  path=base/'local-url.txt'
  if path.exists():
   val=path.read_text().strip()
-  if re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',val):return val
+  if re.fullmatch(r'https://[a-z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com',val):return val
 def running():
  if not url():return False
  try:

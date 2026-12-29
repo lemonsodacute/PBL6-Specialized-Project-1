@@ -2,9 +2,11 @@
 // Only local assets and pixel buffers enter this worker. It has no exam credentials.
 'use strict';
 const base = new URL('runtime/', self.location.href).href;
-let detector, landmarker, gate, screen, context, pixels;
+let detector, landmarker, gate, screen, context, pixels, shouldInspect;
+let objectPending = false;
 async function initialize(config) {
-  screen = await import('./screen.mjs');
+  screen = await import('./screen.mjs?v=3');
+  shouldInspect = screen.createObjectSchedule();
   const loadObjects = async () => {
     importScripts(base + 'ort.wasm.min.js');
     self.ort.env.wasm.wasmPaths = base;
@@ -26,7 +28,7 @@ async function initialize(config) {
   await Promise.all([config.objects && loadObjects(), config.gaze && loadGaze()]);
 }
 
-async function objects(bitmap) {
+async function objects(bitmap, faceBox) {
   const scale = 640 / Math.max(bitmap.width,bitmap.height);
   const width = Math.round(bitmap.width*scale), height = Math.round(bitmap.height*scale);
   const padX = Math.floor((640-width)/2), padY = Math.floor((640-height)/2);
@@ -42,7 +44,7 @@ async function objects(bitmap) {
   }
   const tensor = new self.ort.Tensor('float32',pixels,[1,3,640,640]);
   const {output0} = await detector.run({images:tensor});
-  try { return screen.detectObjects(output0.data,width,height,padX,padY); }
+  try { return screen.detectObjects(output0.data,width,height,padX,padY,faceBox); }
   finally { output0.dispose(); tensor.dispose(); }
 }
 
@@ -56,8 +58,12 @@ self.onmessage = async ({data})=>{
     }
     const gaze = landmarker ? gate(screen.faceSample(
       landmarker.detectForVideo(bitmap,performance.now()),bitmap.width,bitmap.height)) : {};
-    const found = detector ? await objects(bitmap) : {};
+    const inspect = detector && shouldInspect(performance.now(), objectPending || !landmarker);
     const {candidate:faceCandidate,...face} = gaze;
+    // A progress message cannot complete a screening request or skip verification.
+    if (inspect && landmarker && data.earlyFace) self.postMessage({earlyFace:face});
+    const found = inspect ? await objects(bitmap, face.face?.bbox) : {};
+    if (inspect) objectPending = found.candidate;
     const {candidate:objectCandidate,...boxes} = found;
     self.postMessage({candidate:!!(faceCandidate || objectCandidate),preview:{...face,...boxes}});
   } catch {

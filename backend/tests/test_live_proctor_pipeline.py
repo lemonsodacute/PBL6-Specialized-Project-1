@@ -357,6 +357,21 @@ class LiveProctorPipelineTests(TestCase):
                 self.assertFalse(data['enabled'])
                 self.assertIsNone(data['frame_interval_ms'])
 
+    def test_camera_writes_each_health_row_once_in_consistent_order(self):
+        from app.services import proctor_events
+        self.install_worker()
+        self.start()
+        with patch.object(proctor_events, 'touch_health', wraps=proctor_events.touch_health) as health:
+            for tick in range(0, 2401, 300):
+                health.reset_mock()
+                response = self.frame(tick)
+                self.assertEqual(response.status_code, 200)
+                providers = [call.args[1] for call in health.call_args_list]
+                self.assertEqual(providers, ['local_gaze', 'local_yolo'])
+        kinds = {event.event_type for event in self.db.scalars(select(DetectionEvent))}
+        self.assertIn('object_phone', kinds)
+        self.assertIn('face_not_detected', kinds)
+
     def test_frames_reach_protected_worker_persist_both_alerts_and_notify_teacher(self):
         self.install_worker()
         self.start()
@@ -792,6 +807,31 @@ class LiveProctorPipelineTests(TestCase):
         self.assertAlmostEqual(float(row.confidence_score), .58)
         self.assertEqual(row.evidence_json['snapshots'][0]['bounding_boxes'], [[.3, .3, .5, .8]])
 
+    def test_headphone_needs_human_confirmation_and_weak_glasses_are_ignored(self):
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.start()
+        def headset(confidence):
+            return Detection(class_id=4, class_name='headphone', confidence=confidence, bbox=(.25,.40,.28,.45))
+        self.extra_objects = [headset(.328)]
+        for tick in range(0, 3200, 200): self.frame(tick)
+        query = select(DetectionEvent).where(DetectionEvent.event_type == 'object_headphone')
+        self.assertIsNone(self.db.scalar(query))
+        self.extra_objects = [headset(.90)]
+        for tick in range(3200, 6400, 200): self.frame(tick)
+        row, = self.db.scalars(query).all()
+        self.assertEqual(row.metadata_json['review_reason'], 'headphone_review')
+        def warnings():
+            return [w['event_type'] for w in self.client.get(self.base+'/warnings',headers=self.headers).json()['data']]
+        from app.services.proctor_lock import warning_count
+        self.assertNotIn('object_headphone', warnings())
+        self.assertEqual(warning_count(self.db, row.attempt_id), 0)
+        response = self.client.patch(f'/api/v1/proctoring/events/{row.id}/review',
+            headers=self.fixture.headers(self.fixture.teacher),
+            json={'status':'CONFIRMED','expected_version':row.review_version})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('object_headphone', warnings())
+        self.assertEqual(warning_count(self.db, row.attempt_id), 1)
+
     def test_edge_screen_needs_review_while_head_turns_reach_both_apis(self):
         self.install_worker(phone=True, face=True, eye_features=True)
         self.phone_box = (.813, .385, 1., .763)
@@ -828,6 +868,13 @@ class LiveProctorPipelineTests(TestCase):
                 json={'status': status, 'expected_version': version})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(phone_count(), [2, 2] if status == 'CONFIRMED' else [1])
+            view = self.client.get(url+'?review_status='+status, headers=teacher).json()['data']
+            self.assertEqual([item['event']['id'] for item in view['entries']], [phone['id']])
+            self.assertEqual(view['summary'][status.lower()], 1)
+            self.assertGreater(view['summary']['total'], 1)
+            self.assertFalse(view['truncated'])
+        self.assertEqual(self.client.get(url+'?review_status=INVALID', headers=teacher).status_code, 422)
+        self.assertEqual(self.client.get(url+'?review_status=CONFIRMED', headers=teacher).json()['data']['entries'], [])
 
     def test_consecutive_left_right_directions_persist_and_reach_both_apis(self):
         self.install_worker(phone=False, face=True, eye_features=True)

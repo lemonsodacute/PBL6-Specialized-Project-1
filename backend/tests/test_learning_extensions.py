@@ -5,14 +5,14 @@ from unittest import TestSuite
 from sqlalchemy import select
 from tests.test_teacher_results import TeacherResultsTests
 from app.models.entities import (Answer, AttemptStatus, AuditLog, DetectionEvent, NotebookNote, Notification,
-                                PracticeSession, ProctoringSession, ReviewRequest)
+                                PracticeSession, ProctoringSession, ReviewRequest, UserSettings, SupportConversation)
 from app.services.grading import grade_attempt
 
 
 class LearningTests(TeacherResultsTests):
     def setUp(self):
         super().setUp()
-        for model in (NotebookNote, PracticeSession, ReviewRequest, Notification):
+        for model in (NotebookNote, PracticeSession, ReviewRequest, SupportConversation, Notification, UserSettings):
             model.__table__.create(self.db.get_bind())
         self.exam.extra_settings_json = {'show_answers': True}
         self.questions[1].explanation = 'Only option A is supported by the source.'
@@ -121,6 +121,45 @@ class LearningTests(TeacherResultsTests):
         self.assertEqual(rejected.status_code, 200, rejected.text)
         self.assertEqual(self.get('/reviews', self.other).json()['data'], [])
 
+    def notices(self, actor, kind='proctor_review'):
+        response = self.client.get('/api/v1/notifications?type='+kind, headers=self.headers(actor))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['data']
+
+    def test_learning_explanation_notification_and_link(self):
+        event = self.event()
+        body = {'kind':'PROCTOR', 'attempt_id':str(event.attempt_id), 'event_id':str(event.id),
+                'reason':'I looked away because the teacher called me.'}
+        identifier = self.post_learning('/reviews', body).json()['data']['id']
+        self.assertEqual(self.post_learning('/reviews', body).json()['data']['id'], identifier)
+        notice, = self.notices(self.teacher)
+        self.assertEqual(notice['related_review_id'], identifier)
+        self.assertFalse(notice['is_read'])
+        self.assertNotIn(body['reason'], notice['message'])
+        self.assertEqual(self.notices(self.other), [])
+        url = '/reviews?kind=PROCTOR&review_id='+identifier
+        self.assertEqual(self.get(url, self.teacher).json()['data'][0]['id'], identifier)
+        self.assertEqual(self.get(url, self.other).json()['data'], [])
+        self.assertEqual(self.get(url, self.waiting).json()['data'], [])
+        self.assertEqual(self.get('/reviews?review_id='+str(uuid4()), self.teacher).json()['data'], [])
+        self.assertEqual(self.decision(identifier, expected_event_version=5, points=None).status_code, 409)
+        self.assertEqual(self.notices(self.student), [])
+        self.assertEqual(self.decision(identifier, expected_event_version=0, points=None).status_code, 200)
+        self.assertEqual(self.decision(identifier, expected_event_version=0, points=None).status_code, 409)
+        result, = self.notices(self.student)
+        self.assertFalse(result['is_read'])
+        self.assertEqual(result['related_review_id'], identifier)
+        self.assertTrue(self.notices(self.teacher)[0]['is_read'])
+        self.assertEqual(self.get(url).json()['data'][0]['status'], 'ACCEPTED')
+
+    def test_learning_appeal_notifications(self):
+        identifier = self.appeal().json()['data']['id']
+        self.assertEqual(self.notices(self.teacher, 'grade_review')[0]['related_review_id'], identifier)
+        self.assertEqual(self.decision(identifier, status='REJECTED', points=None).status_code, 200)
+        notice, = self.notices(self.student, 'grade_review')
+        self.assertIn('từ chối', notice['title'])
+        self.assertEqual(notice['related_review_id'], identifier)
+
     def test_learning_explanation_scoped_alerts_and_human_dismissal(self):
         event = self.event()
         alerts = self.get('/alerts').json()['data']; self.assertEqual(len(alerts), 1)
@@ -149,6 +188,7 @@ class LearningTests(TeacherResultsTests):
         response = self.decision(identifier, **body)
         self.assertEqual(response.status_code, 200, response.text)
         self.db.refresh(event)
+        self.assertEqual(len(self.notices(self.student)), 1)
         self.assertEqual((event.status, event.metadata_json['corrected_object']), ('DISMISSED', 'background_screen'))
 
 

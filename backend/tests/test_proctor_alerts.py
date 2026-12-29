@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from starlette.websockets import WebSocketDisconnect
 from app.core.config import settings
 from app.core.security import create_access_token, create_refresh_token
+from app.models.learning import ReviewRequest
 from app.models.entities import (AuditLog, DetectionEvent, ExamStatus, AttemptStatus, Notification,
     ProctorEventReceipt, ProctorModelHealth, ProctoringSession, SupportConversation, UserSettings,
     Exam, NotificationType)
@@ -22,7 +23,7 @@ class ProctorAlertsTests(TestCase):
     def setUp(self):
         self.fixture=fixtures.TeacherResultsTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.db,self.client=self.fixture.db,self.fixture.client
-        for model in (ProctorEventReceipt,ProctorModelHealth,SupportConversation,Notification,UserSettings):
+        for model in (ProctorEventReceipt,ProctorModelHealth,SupportConversation,ReviewRequest, Notification,UserSettings):
             model.__table__.create(self.db.bind)
         self.config={'enabled':True,'source':'MULTI_PERSON','label':'Test fixture module',
             'label_map':{'many':'multiple_faces'},'policies':{'multiple_faces':{

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FaceFrame, faceHint } from './FaceFrame';
 import { Button, Modal, Select } from '@/components/ui';
 import { GazeCalibrationStatus } from './GazeCalibrationStatus';
@@ -13,6 +13,33 @@ function message(label: string, status: DeviceStatus, ready: boolean) {
   if (status === 'idle') return `Chưa kiểm tra ${label.toLowerCase()}`;
   if (status === 'unsupported') return `Trình duyệt chưa hỗ trợ ${label.toLowerCase()}. Vui lòng dùng trình duyệt hỗ trợ thiết bị.`;
   return `Chưa thể truy cập ${label.toLowerCase()}. ${status === 'denied' ? `Vui lòng cấp quyền ${label.toLowerCase()} trong trình duyệt.` : 'Vui lòng kiểm tra kết nối thiết bị và thử lại.'}`;
+}
+
+// Only the open device dialog needs the meter. Keep audio updates out
+// of the exam page so the question list does not rerender with every tick.
+function MicrophoneMeter({stream}: {stream: MediaStream | null}) {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    setLevel(0);
+    if (!stream?.getAudioTracks().length || typeof AudioContext === 'undefined') return;
+    let context: AudioContext | undefined;
+    let timer: number | undefined;
+    try {
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      context.createMediaStreamSource(stream).connect(analyser);
+      void context.resume().catch(() => undefined);
+      const values = new Uint8Array(analyser.frequencyBinCount);
+      timer = window.setInterval(() => {
+        analyser.getByteTimeDomainData(values);
+        const rms = Math.sqrt(values.reduce((sum, value) => sum + ((value - 128) / 128) ** 2, 0) / values.length);
+        setLevel(Math.min(100, Math.round(rms * 180)));
+      }, 100);
+    } catch { /* Meter is optional. Never stop an exam audio track here. */ }
+    return () => { window.clearInterval(timer); void context?.close().catch(() => undefined); };
+  }, [stream]);
+  return <div><div className="mic-meter-label"><span>Âm lượng microphone</span><span>{level}%</span></div><div className="mic-meter" role="meter" aria-label="Âm lượng microphone" aria-valuemin={0} aria-valuemax={100} aria-valuenow={level}><i style={{ width: `${level}%` }} /></div><p className="field-helper">Phòng yên tĩnh có thể hiển thị 0%. Bạn vẫn có thể vào thi khi microphone đã sẵn sàng.</p></div>;
 }
 
 export function ExamDeviceSetup({ neutral = null, open, settings = false, media, requireVideo, requireAudio, onEnter, onClose, verifying = false, entryError = '' }: {
@@ -32,13 +59,18 @@ export function ExamDeviceSetup({ neutral = null, open, settings = false, media,
         {requireVideo && media.cameras.length > 1 && <label>Camera<Select disabled={media.busy || verifying} value={media.selectedCamera} onChange={event => void media.acquire(event.target.value, media.selectedMicrophone)}><option value="">Camera mặc định</option>{media.cameras.map(item => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select></label>}
         {requireAudio && media.microphones.length > 1 && <label>Microphone<Select disabled={media.busy || verifying} value={media.selectedMicrophone} onChange={event => void media.acquire(media.selectedCamera, event.target.value)}><option value="">Microphone mặc định</option>{media.microphones.map(item => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select></label>}
       </div>
+      {requireVideo && !settings && !neutral && <label className="identity-consent">
+        <input type="checkbox" checked={media.withGlasses} disabled={verifying} onChange={e => media.setWithGlasses(e.target.checked)} />
+        <span>Tôi đeo kính · Màn hình sẽ tối đi khi chụp 3 ảnh mới để đối chiếu với thẻ. Không lưu ảnh xác minh hoặc mẫu mới.</span>
+      </label>}
+      {requireVideo && !settings && !neutral && <p className="field-helper">{media.withGlasses ? 'Đặt camera ngang tầm mắt. Giữ nguồn sáng bên cạnh để hai mắt vẫn rõ khi màn hình tối đi.' : 'Nếu đeo kính, hãy chọn chế độ 3 ảnh ở trên trước khi vào phòng thi.'}</p>}
       {neutral && <GazeCalibrationStatus progress={neutral} />}
       {requireVideo && <div className="exam-device-preview"><video ref={media.attachVideo} autoPlay muted playsInline aria-label="Xem trước camera"
         onLoadedMetadata={({ currentTarget }) => setRatio(currentTarget.videoWidth / currentTarget.videoHeight)} />
         {neutral?.face && <svg className="camera-boxes" viewBox="0 0 256 144" aria-hidden="true">
           <FaceFrame face={neutral.face} ratio={ratio} tone={hint ? 'lost' : neutral.valid_frames ? 'center' : 'away'} />
         </svg>}</div>}
-      {requireAudio && <div><div className="mic-meter-label"><span>Âm lượng microphone</span><span>{media.level}%</span></div><div className="mic-meter" role="meter" aria-label="Âm lượng microphone" aria-valuemin={0} aria-valuemax={100} aria-valuenow={media.level}><i style={{ width: `${media.level}%` }} /></div><p className="field-helper">Phòng yên tĩnh có thể hiển thị 0%. Bạn vẫn có thể vào thi khi microphone đã sẵn sàng.</p></div>}
+      {open && requireAudio && <MicrophoneMeter stream={media.stream} />}
       {entryError && <p className="form-error" role="alert">{entryError}</p>}
       <div className="modal-actions">{settings && <Button variant="outline" onClick={onClose}>Đóng</Button>}<Button variant="outline" disabled={media.busy || verifying} onClick={() => void media.acquire()}>{media.busy ? 'Đang kiểm tra...' : started ? 'Thử lại' : 'Tiếp tục'}</Button><Button variant="success" disabled={!media.ready || media.busy || verifying} onClick={onEnter}>{neutral ? 'Đang lấy mốc nhìn thẳng…' : verifying ? 'Đang xác minh danh tính...' : settings ? 'Áp dụng' : entryError ? 'Thử xác minh lại' : 'Vào phòng thi'}</Button></div>
     </div>

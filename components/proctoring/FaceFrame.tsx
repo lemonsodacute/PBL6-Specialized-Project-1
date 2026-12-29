@@ -9,7 +9,7 @@ const hints = {
   out_of_frame: 'Mặt ngoài khung. Hãy lùi lại để thấy cả trán và cằm.',
   landmarks: 'Chưa thấy rõ mặt. Hãy nhìn vào camera.',
   pose: 'Chưa đo được hướng đầu. Hãy quay về giữa.',
-  eyes: 'Chưa thấy rõ hai mắt.',
+  eyes: 'Chưa thấy rõ mắt. Nếu kính bị lóa, hãy chỉnh góc màn hình.',
   detected: '',
 };
 export function faceHint(face?: FacePreview | null) {

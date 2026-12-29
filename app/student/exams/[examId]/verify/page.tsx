@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Badge, Button, Card, LoadingSkeleton, PageHeader } from '@/components/ui';
 import { CameraPreview, CapturedImage } from '@/components/identity/CameraPreview';
+import { captureIdentityPhotos } from '@/components/identity/captureLiveFrame';
 import { useIdentityCamera } from '@/components/identity/useIdentityCamera';
 import { useExamMedia } from '@/components/proctoring/useExamMedia';
 import { verifyCameraEntry } from '@/components/proctoring/verifyCameraEntry';
@@ -32,7 +33,8 @@ export default function VerifyExamPage() {
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const [verified, setVerified] = useState(false);
-  const [image, setImage] = useState<Blob | null>(null);
+  const [frames, setFrames] = useState<Blob[]>([]);
+  const image = frames[0];
   const [neutral, setNeutral] = useState<GazeCalibrationProgress | null>(null);
   const active = useRef(false);
   useEffect(() => {
@@ -82,7 +84,11 @@ export default function VerifyExamPage() {
     setBusy(true);
     setError('');
     setVerified(false);
-    try { setImage(await camera.capture()); }
+    setFrames([]);
+    try {
+      const samples = await captureIdentityPhotos(media.withGlasses, () => camera.capture(media.withGlasses), () => active.current);
+      if (active.current) setFrames(samples);
+    }
     catch (cause) { setError(identityError(cause)); }
     finally { working.current = false; setBusy(false); }
   }
@@ -94,18 +100,27 @@ export default function VerifyExamPage() {
     setError('');
     setVerified(false);
     try {
-      const result = await api.identity.verify(examId, image, consent);
+      const result = await api.identity.verify(examId, image, consent, frames.slice(1));
       if (result.verified && result.status === 'verified') {
         setVerified(true);
         setStep(2);
         camera.stop();
-      } else setError(result.message);
+      } else {
+        setFrames([]);
+        setConsent(false);
+        setError(media.withGlasses
+          ? 'Ảnh chưa khớp với thẻ. Đặt camera ngang mắt, chiếu sáng từ bên cạnh và chỉnh góc màn hình để hai mắt không bị lóa.'
+          : result.message + ' Nếu đang đeo kính, chọn “Tôi đeo kính” rồi chụp lại 3 ảnh.');
+      }
     } catch (cause) {
       if (cause instanceof ApiError && ['REFERENCE_CHANGED', 'REFERENCE_REQUIRED', 'PROFILE_NOT_VERIFIED'].includes(cause.code ?? '')) {
-        camera.stop(); setStep(0); setImage(null); setConsent(false); void load();
+        camera.stop(); setStep(0); setFrames([]); setConsent(false); void load();
       }
       setError(identityError(cause));
-    } finally { working.current = false; setBusy(false); }
+    } finally {
+      if (media.withGlasses) setFrames([]);
+      working.current = false; setBusy(false);
+    }
   }
 
   async function startAttempt() {
@@ -118,7 +133,7 @@ export default function VerifyExamPage() {
       let entryId: string | undefined;
       if (exam.require_camera) {
         // Always capture here; never reuse the initial verification preview/blob.
-        entryId = await verifyCameraEntry(examId, consent, media.captureFrame, setNeutral, () => active.current);
+        entryId = await verifyCameraEntry(examId, consent, media.captureFrame, setNeutral, () => active.current, media.withGlasses);
         if (!entryId || !active.current) return;
         if (!media.hasRequiredTracks()) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
       }
@@ -131,7 +146,7 @@ export default function VerifyExamPage() {
     } catch (cause) {
       if (cause instanceof ApiError && ['IDENTITY_VERIFICATION_REQUIRED', 'REFERENCE_CHANGED', 'REFERENCE_REQUIRED', 'PROFILE_NOT_VERIFIED'].includes(cause.code ?? '')) {
         setVerified(false);
-        setImage(null);
+        setFrames([]);
         setConsent(false);
         setStep(0);
         setDevicesOpen(false);
@@ -157,9 +172,13 @@ export default function VerifyExamPage() {
       {exam.require_camera && identityReady && step < 2 && <CameraPreview camera={camera} hint="Nhìn thẳng và giữ khuôn mặt ở giữa khung." />}
       {step === 0 && <><h2>Kiểm tra thiết bị</h2><p>{exam.require_camera ? `Bài thi yêu cầu camera${exam.require_mic ? ' và microphone' : ''}. Hãy chuẩn bị nơi đủ sáng và chỉ một người trước camera.` : exam.require_mic ? 'Bài thi yêu cầu microphone. Hãy cấp quyền để tiếp tục.' : 'Bài thi này không yêu cầu camera, microphone hoặc xác minh khuôn mặt.'}</p>
         {exam.require_camera && !identityReady ? <div className="identity-message warning"><strong>{identity?.identity_profile_status !== 'VERIFIED' ? 'Hồ sơ sinh viên của bạn chưa được xác nhận.' : 'Bạn chưa thiết lập ảnh định danh.'}</strong><p>Vui lòng cập nhật ảnh thẻ sinh viên trong Hồ sơ trước khi tham gia bài thi.</p><Link href={profileLink}>Đi đến Hồ sơ</Link></div> : <Button disabled={busy || camera.state === 'opening'} onClick={() => void checkDevices()}>{busy ? 'Đang kiểm tra…' : exam.require_camera || exam.require_mic ? 'Kiểm tra thiết bị' : 'Tiếp tục'}</Button>}</>}
-      {step === 1 && <><h2>Xác minh khuôn mặt</h2><p>Nhìn thẳng vào camera, chụp ảnh rõ mặt rồi gửi xác minh.</p><div className="identity-actions"><Button variant="outline" disabled={busy || camera.state === 'opening'} onClick={() => void camera.open(Boolean(exam.require_mic))}>{camera.state === 'on' ? 'Mở lại camera' : 'Mở camera'}</Button><Button variant={image ? 'warning' : 'primary'} disabled={busy || !camera.ready || camera.state !== 'on'} onClick={() => void capture()}>{image ? 'Chụp lại' : 'Chụp ảnh'}</Button></div>
-        {image && <div className="identity-trial-preview"><CapturedImage image={image} alt="Ảnh khuôn mặt để xác minh trước bài thi" /><p>Ảnh sẽ được đối chiếu với ảnh định danh từ thẻ sinh viên đã xác nhận.</p></div>}
-        <label className="identity-consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} /><span>Tôi đồng ý sử dụng ảnh này để xác minh khuôn mặt cho bài thi.</span></label><Button variant="success" disabled={busy || !image || !consent} onClick={() => void verify()}>{busy ? 'Đang xử lý…' : 'Xác minh khuôn mặt'}</Button><Link href={profileLink}>Cập nhật ảnh định danh trong Hồ sơ</Link></>}
+      {step === 1 && <><h2>Xác minh khuôn mặt</h2><p>Nhìn thẳng, giữ mặt ở giữa khung hình và giữ yên khi chụp. Nếu đeo kính, hãy chỉnh góc màn hình để hai mắt không bị lóa.</p>
+        <label className="identity-consent"><input type="checkbox" checked={media.withGlasses} disabled={busy} onChange={e => {
+          media.setWithGlasses(e.target.checked); setFrames([]); setConsent(false); setError('');
+        }} /><span>Tôi đeo kính · Màn hình sẽ tối đi khi chụp 3 ảnh để giảm phản chiếu. Không lưu ảnh xác minh hoặc mẫu mới.</span></label>
+        <div className="identity-actions"><Button variant="outline" disabled={busy || camera.state === 'opening'} onClick={() => void camera.open(Boolean(exam.require_mic))}>{camera.state === 'on' ? 'Mở lại camera' : 'Mở camera'}</Button><Button variant={image ? 'warning' : 'primary'} disabled={busy || !camera.ready || camera.state !== 'on'} onClick={() => void capture()}>{image ? 'Chụp lại' : media.withGlasses ? 'Chụp 3 ảnh' : 'Chụp ảnh'}</Button></div>
+        {image && <div className="identity-trial-preview"><div style={{display:'flex',gap:8}}>{frames.map((frame,i) => <div key={i} style={{minWidth:0}}><CapturedImage image={frame} alt={media.withGlasses ? 'Ảnh xác minh ' + (i+1) : 'Ảnh khuôn mặt để xác minh trước bài thi'} /></div>)}</div><p>Ảnh sẽ được đối chiếu với ảnh định danh từ thẻ sinh viên đã xác nhận.</p></div>}
+        <label className="identity-consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} /><span>Tôi đồng ý sử dụng {media.withGlasses ? '3 ảnh này' : 'ảnh này'} để xác minh khuôn mặt cho bài thi.</span></label><Button variant="success" disabled={busy || !image || !consent} onClick={() => void verify()}>{busy ? 'Đang xử lý…' : 'Xác minh khuôn mặt'}</Button><Link href={profileLink}>Cập nhật ảnh định danh trong Hồ sơ</Link></>}
       {step === 2 && <><div className="identity-complete-icon" aria-hidden="true"><Check className="inline-icon" aria-hidden="true" /></div><h2>{verified ? 'Xác minh danh tính thành công' : 'Sẵn sàng vào bài'}</h2><p>Hoàn tất xác nhận thiết bị trước khi vào bài. {exam.require_camera ? 'Camera sẽ chụp ảnh mới để xác minh lại ngay khi bạn vào phòng thi. ' : ''}Thời gian làm bài chỉ bắt đầu sau khi các kiểm tra bắt buộc thành công.</p><Button variant="success" disabled={busy || (exam.require_camera && !verified)} onClick={() => { if (exam.require_camera || exam.require_mic) setDevicesOpen(true); else void startAttempt(); }}>{busy ? 'Đang xác minh danh tính...' : 'Bắt đầu làm bài'}</Button></>}
       {!devicesOpen && (error || camera.error) && <div className="identity-message error" role="alert">{error || camera.error}</div>}
     </Card><Card className="verify-guide">

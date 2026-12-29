@@ -13,6 +13,7 @@ from app.api.v1 import auth, users
 from app.core.database import get_db
 from app.core.security import create_access_token, create_refresh_token
 from app.main import app
+from app.models.learning import ReviewRequest
 from app.models.entities import AuditLog, Notification, ProfileVerificationRequest, StudentCardPreview, StudentCardReference, StudentFaceEmbedding, User, UserRole, UserSettings
 from app.services.student_identity_profile import update_profile
 
@@ -37,6 +38,7 @@ class StudentIdentityProfileTests(TestCase):
             connection.exec_driver_sql('CREATE TABLE detection_events (id CHAR(32) PRIMARY KEY)')
         from app.models.entities import SupportConversation
         SupportConversation.__table__.create(self.engine)
+        ReviewRequest.__table__.create(self.engine)
         Notification.__table__.create(self.engine)
         StudentCardPreview.__table__.create(self.engine)
         StudentCardReference.__table__.create(self.engine)

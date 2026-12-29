@@ -12,6 +12,7 @@ export const adminNavItems: readonly AdminNavItem[] = [
     { label: 'Xác thực thẻ sinh viên', href: '/admin/student-cards' },
   ] },
   { label: 'Quản lý đề thi', href: '/dashboard/exams' },
+  { label: 'Giám sát kỳ thi', href: '/dashboard/monitor' },
   { label: 'Tin nhắn', href: '/admin/messages' },
   { label: 'Hỗ trợ AI', children: [
     { label: 'Kho tri thức', href: '/admin/ai-support/knowledge' },

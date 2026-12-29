@@ -13,7 +13,7 @@ export type OralMode = 'live' | 'async';
 export type OralAnswerStatus = 'recording' | 'uploaded' | 'processing' | 'processed' | 'failed';
 export type LiveClassStatus = 'scheduled' | 'ongoing' | 'ended' | 'cancelled';
 export type AttendanceStatus = 'present' | 'late' | 'absent';
-export type NotificationType = 'classroom_activity' | 'support_message' | 'violation_alert' | 'exam_summary' | 'attempt_terminated' | 'profile_verification_request' | 'profile_verification_result' | 'student_card_update' | 'student_card_notice';
+export type NotificationType = 'classroom_activity' | 'support_message' | 'violation_alert' | 'exam_summary' | 'attempt_terminated' | 'profile_verification_request' | 'profile_verification_result' | 'student_card_update' | 'student_card_notice' | 'grade_review' | 'proctor_review';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type QuestionImage = { id: string; page?: number | null; position?: Record<string, unknown> | null; mime_type?: string; preview_url: string };
 
@@ -45,4 +45,4 @@ export interface ProctorNotificationSummary {
   highest_severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
   last_seen: string;
 }
-export interface Notification { proctor_summary?: ProctorNotificationSummary | null; proctor_updated_at?: string; related_proctor_event_id?: string | null; proctor_event_simulated?: boolean; id: string; recipient_user_id: string; related_student_id?: string | null; related_conversation_id?: string | null; type: NotificationType; title: string; message: string; related_exam_id: string | null; related_attempt_id: string | null; severity: 'low' | 'medium' | 'high' | 'critical' | null; is_read: boolean; created_at: string; email_sent_at: string | null; }
+export interface Notification { related_review_id?: string | null; proctor_summary?: ProctorNotificationSummary | null; proctor_updated_at?: string; related_proctor_event_id?: string | null; proctor_event_simulated?: boolean; id: string; recipient_user_id: string; related_student_id?: string | null; related_conversation_id?: string | null; type: NotificationType; title: string; message: string; related_exam_id: string | null; related_attempt_id: string | null; severity: 'low' | 'medium' | 'high' | 'critical' | null; is_read: boolean; created_at: string; email_sent_at: string | null; }

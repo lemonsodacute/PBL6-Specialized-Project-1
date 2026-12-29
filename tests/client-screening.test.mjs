@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
+import { createObjectSchedule, detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
 
 function scene(...items) {
   const data=new Float32Array(10*8400);
@@ -43,4 +43,26 @@ test('personal reference remains frozen across sustained turns and recovery',()=
       assert.equal(gate(neutral).candidate,false);
     }
   }
+});
+
+test('object checks alternate only on fast quiet input, never on active objects or slow cameras',()=>{
+  const sample = createObjectSchedule();
+  assert.deepEqual([0,200,400,600,800].map(t=>sample(t,false)),[true,false,true,false,true]);
+  assert.equal(sample(1000,true),true);
+  assert.equal(sample(1200,true),true);
+  assert.equal(sample(1600,false),true);
+  assert.equal(sample(2000,false),true);
+});
+
+test('eyeglasses do not show a headphone label, ear-side proposals are still checked',()=>{
+  const sample=(cx, score)=>{
+    const data=new Float32Array(10*8400);
+    for (const [k,v] of [cx,260,40,36].entries()) data[k*8400]=v;
+    data[8*8400]=score;
+    return detectObjects(data,640,480,0,80,[.2,.1,.8,.9]);
+  };
+  assert.deepEqual(sample(320,.328),{candidate:false,boxes:[]});
+  assert.deepEqual(sample(320,.92),{candidate:true,boxes:[]});
+  assert.equal(sample(120,.88).boxes[0].class_id,4);
+  assert.equal(sample(120,.88).candidate,true);
 });

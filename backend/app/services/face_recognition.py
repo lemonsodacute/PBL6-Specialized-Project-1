@@ -81,6 +81,25 @@ def compare_embeddings(first: NDArray[np.float32], second: NDArray[np.float32]) 
     return float(np.clip(np.dot(_normalize_embedding(first), _normalize_embedding(second)), -1, 1))
 
 
+def consistent_probe(engine, frames):
+    """One comparison probe per request. Never select the closest match to the card."""
+    if len(frames) != 3:
+        raise face_error('INVALID_BURST', 'Cần ba ảnh mới khi xác minh với kính.')
+    samples = [engine.extract_burst_sample(frame) for frame in frames]
+    vectors = [_normalize_embedding(feature, model_output=True) for feature, _ in samples]
+    # The normal single-face, quality and size checks run on every image.
+    # A mixed burst must never authenticate by averaging different identities.
+    if any(compare_embeddings(a, b) < .55 for i, a in enumerate(vectors) for b in vectors[:i]):
+        raise face_error('UNSTABLE_CAPTURE', 'Ba ảnh chưa đồng nhất. Hãy giữ mặt trong khung, tránh ánh sáng chiếu vào kính và chụp lại.')
+    # Compare only image quality within this burst, never against the reference.
+    # All three faces must pass the checks above. Give a relatively glared eye
+    # band less weight, capped at a 2:1 ratio. Stable lighting keeps equal weights.
+    best = min(glare for _, glare in samples)
+    weights = [1.0 / (1.0 + min(1.0, 12 * (glare - best))) for _, glare in samples]
+    pooled = sum(w * v for w, v in zip(weights, vectors))
+    return _normalize_embedding(pooled, model_output=True).astype('float32')
+
+
 class FaceEngine:
     def __init__(self, *, detector_path: Path | None = None, recognizer_path: Path | None = None):
         try:
@@ -235,6 +254,17 @@ class FaceEngine:
     def extract_embedding(self, content: bytes, *, mode: Literal['live', 'card'] = 'live') -> NDArray[np.float32]:
         """Exactly one valid face -> finite, L2-normalized float32 vector (128,)."""
         return self._extract_from_frame(self._decode_image(content), mode=mode)
+
+    def extract_burst_sample(self, content: bytes) -> tuple[NDArray[np.float32], float]:
+        # Run the normal live checks once. Use the same aligned BGR pixels for
+        # SFace and the reflection estimate. The crop never leaves this call.
+        aligned = self._extract_from_frame(self._decode_image(content), preview_only=True, mode='live')
+        gray = self.cv.cvtColor(aligned, self.cv.COLOR_BGR2GRAY)
+        # SFace aligns the eyes near (38, 52) and (74, 52) on a 112px crop.
+        eyes = gray[40:64, 20:92]
+        glare = float(self.np.mean(eyes >= 235))
+        with self.lock:
+            return self._embedding_from_aligned(aligned), glare
 
     def prepare_card(self, content: bytes) -> tuple[bytes, bytes]:
         """CARD detection/alignment/quality; preview has no embedding yet."""

@@ -108,6 +108,8 @@ for (const width of [1440, 390]) test(`private timeline preview, dismissal and r
   await expect.poll(() => event.status).toBe('DISMISSED');
   await page.keyboard.press('Escape');
   await expect(resume).toBeEnabled();
+  await expect(timeline.getByRole('button', { name: /Xem lại ảnh/ })).toBeVisible();
+  await expect(timeline.locator('li[data-status=DISMISSED]')).toContainText('Đã bỏ qua');
   await resume.click();
   await expect(timeline).toContainText('Đang làm bài');
   await expect(resume).toHaveCount(0);
@@ -197,4 +199,34 @@ for (const width of [1440, 320]) test(`monitoring student name switches between 
   await picker.selectOption(secondId);
   await expect(timeline).toContainText('Lần làm thứ 2');
   await expect(timeline.getByRole('button', { name: 'Chuyển thẻ trình duyệt', exact: true })).toHaveCount(0);
+});
+
+test('review status buttons filter the student timeline without opening each event', async ({page}) => {
+  const event = await setup(page);
+  const states = ['NEW', 'REVIEWED', 'CONFIRMED', 'DISMISSED'];
+  await page.route('**/api/v1/proctoring/attempts/*/timeline**', route => {
+    const filter = new URL(route.request().url()).searchParams.get('review_status');
+    const entries = states.filter(status => !filter || status === filter).map(status => ({
+      id: status, kind: 'event', at: event.occurred_at, event: {...event, id: status, status},
+    }));
+    return route.fulfill({headers: cors, json: {data: {attempt_id: attemptId, exam_id: examId, student: event.student,
+      status:'submitted', total_events:4, truncated:false, entries,
+      summary:{total:4,new:1,reviewed:1,confirmed:1,dismissed:1,highest_severity:'low'},
+    }}});
+  });
+  await page.goto('/dashboard/monitor/'+examId+'/'+attemptId);
+  const dialog = page.getByRole('dialog', {name:'Dòng thời gian sinh viên'});
+  const rows = dialog.locator('li[data-status]');
+  await expect(rows).toHaveCount(4);
+  expect(new Set(await rows.evaluateAll(items=>items.map(item=>getComputedStyle(item).borderLeftColor))).size).toBe(4);
+  for (const [i,label] of ['Chưa xem','Đã xem','Đã xác nhận','Đã bỏ qua'].entries()) {
+    const filter = dialog.getByRole('button',{name:label+' 1',exact:true});
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed','true');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute('data-status', states[i]);
+    await expect(rows).toContainText(label);
+  }
+  await dialog.getByRole('button',{name:'Tất cả 4'}).click();
+  await expect(rows).toHaveCount(4);
 });

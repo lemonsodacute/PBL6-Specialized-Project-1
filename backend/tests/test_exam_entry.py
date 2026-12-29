@@ -263,6 +263,44 @@ class ExamEntryTests(TestCase):
                 self.assertEqual(self.start().status_code, 403)
                 self.assertEqual(self.count_attempts(), 0)
 
+    def test_three_frame_ephemeral_identity_and_replay(self):
+        import numpy as np
+        from app.services.face_recognition import compare_embeddings
+        from app.models.entities import IdentityVerification
+        primary, other = np.eye(128, dtype=np.float32)[:2]
+        identity.get_face_embedding.return_value = primary
+        self.face.extract_embedding.side_effect = lambda frame: primary if frame.startswith(b'A') else other
+        self.face.compare_embeddings.side_effect = compare_embeddings
+        self.face.extract_burst_sample.side_effect = lambda frame: (self.face.extract_embedding(frame), 0.)
+
+        def send(*frames, final=True):
+            path = 'verify-entry' if final else 'verify'
+            files = [('extra' if i else 'image', ('live.jpg', frame, 'image/jpeg')) for i, frame in enumerate(frames)]
+            return self.client.post(f'/api/v1/identity/exams/{self.exam.id}/{path}', data={'consent':'true'}, files=files)
+
+        def error(*frames):
+            response = send(*frames)
+            self.assertGreaterEqual(response.status_code, 400)
+            return response.json()['error']['code']
+
+        self.assertEqual(error(b'A1', b'A2'), 'INVALID_BURST')
+        self.assertEqual(error(b'A1', b'A1', b'A2'), 'FRESH_FRAME_REQUIRED')
+        self.assertEqual(error(b'A1', b'B2', b'A3'), 'UNSTABLE_CAPTURE')
+        self.assertFalse(send(b'B1', b'B2', b'B3').json()['data']['verified'])
+        self.assertTrue(send(b'A1', b'A2', b'A3', final=False).json()['data']['verified'])
+        self.assertEqual(error(b'A3'), 'FRESH_FRAME_REQUIRED')
+        self.assertEqual(error(b'A4', b'A2', b'A6'), 'FRESH_FRAME_REQUIRED')
+        result = send(b'A4', b'A5', b'A6').json()['data']
+        self.assertTrue(result['verified'])
+        self.assertTrue(result['prepare_gaze'])
+        self.assertEqual(result['threshold'], identity.match_threshold())
+        for row in self.db.scalars(select(IdentityVerification)):
+            self.assertIsNone(row.image_path)
+            self.assertLessEqual(set(row.liveness_json), {'checked', 'frame_sha256', 'frame2_sha256',
+                'frame3_sha256', 'profile_version', 'purpose', 'frame_received_at', 'prepare_gaze'})
+        self.assertEqual(len(list(self.db.scalars(select(StudentFaceEmbedding)))), 1)
+        self.assertEqual(self.db.scalar(select(StudentFaceEmbedding)).embedding, b'\0' * 512)
+
     def test_reusing_initial_or_previous_frame_is_rejected(self):
         self.verify(b'A-initial', final=False)
         self.assertEqual(self.verify(b'A-initial').json()['error']['code'], 'FRESH_FRAME_REQUIRED')

@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.models.entities import (Answer, AttemptStatus, DetectionEvent, Exam, ExamAttempt, ExamQuestion,
     NotebookNote, PracticeSession, Question, ReviewRequest, User, UserRole)
 from app.services import learning as service
+from app.services.review_notifications import notify_review
 from app.services.audit import record_audit
 from app.services.grading import _mcq_correct, grade_attempt
 from app.proctoring.contracts import ObjectCorrection, ReviewEvent
@@ -173,11 +174,12 @@ def review_data(db, row):
 
 @router.get('/reviews')
 def reviews(kind: Literal['GRADE','PROCTOR'] | None = None, status: Literal['PENDING','ACCEPTED','REJECTED'] | None = None,
-            attempt_id: UUID | None = None, page: int = Query(1, ge=1), limit: int = Query(20, ge=1, le=50),
+            review_id: UUID | None = None, attempt_id: UUID | None = None, page: int = Query(1, ge=1), limit: int = Query(20, ge=1, le=50),
             db: Session = Depends(get_db), user: User = Depends(current_user)):
     query = select(ReviewRequest).join(ExamAttempt, ExamAttempt.id == ReviewRequest.attempt_id).join(Exam, Exam.id == ExamAttempt.exam_id).where(Exam.deleted_at.is_(None))
     if user.role == UserRole.student: query = query.where(ExamAttempt.student_id == user.id)
     elif user.role == UserRole.teacher: query = query.where(Exam.created_by == user.id)
+    if review_id: query = query.where(ReviewRequest.id == review_id)
     if kind: query = query.where(ReviewRequest.kind == kind)
     if status: query = query.where(ReviewRequest.status == status)
     if attempt_id: query = query.where(ReviewRequest.attempt_id == attempt_id)
@@ -212,6 +214,8 @@ def create_review(body: ReviewInput, db: Session = Depends(get_db), user: User =
         service.fail('Bạn đã gửi yêu cầu cho mục này. Theo dõi phản hồi trong danh sách yêu cầu.')
     row = ReviewRequest(id=uuid4(), **body.model_dump(), status='PENDING')
     db.add(row)
+    db.flush()
+    notify_review(db, row, attempt, exam)
     record_audit(db, action='learning_review_requested', user_id=user.id, entity_type='learning_review', entity_id=row.id,
                  metadata={'kind': body.kind, 'attempt_id': str(attempt.id)})
     db.commit()
@@ -262,12 +266,13 @@ def decide(review_id: UUID, body: DecisionInput, background: BackgroundTasks, db
             service.fail('Cảnh báo đã thay đổi. Tải lại trước khi xử lý giải trình.')
         if body.status == 'ACCEPTED':
             _, changed = proctor_events.review(db, event.id, user, ReviewEvent(status='DISMISSED', correction=body.correction,
-                note=body.response[:1000], expected_version=event.review_version))
+                note=body.response[:1000], expected_version=event.review_version), resolve_request=False)
             if changed:
                 message = proctor_realtime.change(db, event, 'proctor_event_reviewed')
                 if db.bind.dialect.name != 'postgresql':
                     background.add_task(proctor_realtime.deliver, message)
     row.status, row.response, row.reviewed_by, row.reviewed_at = body.status, body.response, user.id, service.now()
+    notify_review(db, row, attempt, exam)
     record_audit(db, action='learning_review_decided', user_id=user.id, entity_type='learning_review', entity_id=row.id,
                  metadata={'status': row.status, 'previous_points': str(row.previous_points), 'revised_points': str(row.revised_points), 'response': row.response})
     db.commit()

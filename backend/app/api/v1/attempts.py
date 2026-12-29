@@ -12,13 +12,14 @@ from app.api.deps import current_user
 from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import (
-    Answer, AttemptStatus, Class, ClassEnrollment, Exam, ExamAssignment, ExamAttempt,
+    Answer, AttemptStatus, ClassEnrollment, Exam, ExamAssignment, ExamAttempt,
     DetectionEvent, ExamQuestion, ProctoringSession, Question, QuestionType, User, UserRole, ViolationLog,
     ExamStatus, SeverityLevel,
 )
 from app.schemas.attempts import AnswerSave, AttemptStart
 from app.schemas.content import QuestionForStudent, QuestionForTeacher, student_safe_options
 from app.services.attempts import finalize_expired_attempt
+from app.services.exam_classes import assigned_class_exams, exam_class_labels
 from app.services.student_exam_state import student_result_metadata, student_result_metadata_many
 from app.services.grading import grade_attempt
 from app.services.learning import released
@@ -260,7 +261,7 @@ def list_my_attempts(
     timestamp = ExamAttempt.started_at if time_field == 'started' else ExamAttempt.submitted_at
     if from_time: query=query.where(timestamp >= from_time)
     if to_time: query=query.where(timestamp <= to_time)
-    if class_id: query=query.where(Exam.id.in_(select(ExamAssignment.exam_id).where(ExamAssignment.class_id == class_id)))
+    if class_id: query=query.where(Exam.id.in_(assigned_class_exams(class_id, user)))
     query=ordered(query,sort,{'newest':ExamAttempt.created_at.desc(),'oldest':ExamAttempt.created_at.asc(),'started':ExamAttempt.started_at.desc().nullslast(),'submitted':ExamAttempt.submitted_at.desc().nullslast(),'score_desc':ExamAttempt.score.desc().nullslast(),'score_asc':ExamAttempt.score.asc().nullslast()},ExamAttempt.id)
     query,total=page_query(db,query,page,limit)
     rows = db.scalars(query).all()
@@ -269,10 +270,7 @@ def list_my_attempts(
     summary = _attempt_summaries(db, rows, user)
     exam_ids = {row.exam_id for row in rows}
     exams = {exam.id: exam for exam in db.scalars(select(Exam).where(Exam.id.in_(exam_ids)))} if rows else {}
-    classes_by_exam = {}
-    if rows:
-        for item in db.execute(select(ExamAssignment.exam_id, Class.id, Class.name).join(Class, Class.id == ExamAssignment.class_id).where(ExamAssignment.exam_id.in_(exam_ids))):
-            classes_by_exam.setdefault(item.exam_id, []).append({'id': item.id, 'name': item.name})
+    classes_by_exam = exam_class_labels(db, exams.values(), user, class_id)
     data=[]
     for row in rows:
         exam=exams.get(row.exam_id)

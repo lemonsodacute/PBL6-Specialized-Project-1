@@ -6,7 +6,7 @@ import { FaceFrame, faceHint, type FacePreview } from './FaceFrame';
 
 const classes = [
   ['Người', '#59d7ff'], ['Sách', '#ffb75b'], ['Điện thoại', '#ff90a5'],
-  ['Laptop', '#c8afff'], ['Tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'],
+  ['Laptop', '#c8afff'], ['Nghi tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'],
 ] as const;
 const directions: Record<string, string> = {
   HEAD_LEFT: 'Đầu quay trái', HEAD_RIGHT: 'Đầu quay phải', HEAD_UP: 'Đầu ngẩng lên', HEAD_DOWN: 'Đầu cúi xuống',

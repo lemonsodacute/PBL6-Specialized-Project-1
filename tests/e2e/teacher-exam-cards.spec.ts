@@ -93,7 +93,7 @@ test('compact cards: two sections keep API details, classes and header actions w
   await expect(single).toContainText(`Lớp: ${classes[0].name}`);
   await expect(single.locator('summary')).toHaveCount(0);
   await expect(single.locator('dl svg')).toHaveCount(1);
-  await expect(ongoing.getByRole('link', { name: 'Giám sát', exact: true })).toHaveAttribute('href', `/dashboard/monitor/${rows[3].id}`);
+  await expect(ongoing.getByRole('link', { name: 'Giám sát cả lớp', exact: true })).toHaveAttribute('href', `/dashboard/monitor/${rows[3].id}?view=class`);
   await expect(first).not.toContainText(rows[0].description);
   const heights = await page.getByRole('article').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
@@ -105,6 +105,16 @@ test('compact cards: two sections keep API details, classes and header actions w
   await page.keyboard.press('Escape'); await expect(first.locator('details')).not.toHaveAttribute('open');
   await expect(summary).toBeFocused();
   await page.screenshot({ path: info.outputPath('exam-cards-desktop.png') });
+});
+
+test('camera exam keeps the class shortcut after a submission', async ({ page }) => {
+  const state = await setup(page);
+  state.rows[3].completed_attempt_count = 1;
+  await page.reload();
+  const ongoing = card(page, 3);
+  await expect(ongoing.getByRole('link', { name: 'Giám sát cả lớp' })).toHaveAttribute('href', `/dashboard/monitor/${rows[3].id}?view=class`);
+  await ongoing.getByRole('button', {name: /Thao tác đề/}).click();
+  await expect(page.getByRole('menuitem', {name: 'Xem kết quả', exact: true})).toHaveAttribute('href', `/dashboard/exams/${rows[3].id}/attempts`);
 });
 
 test('compact cards: result links navigate with each exam ID', async ({ page }) => {
@@ -122,13 +132,16 @@ test('compact cards: menus preserve restrictions, publish, close and delete acti
   const state = await setup(page);
   await card(page, 0).getByRole('button', { name: `Thao tác đề ${rows[0].title}` }).click();
   await expect(page.getByRole('menuitem', { name: 'Đóng đề', exact: true })).toBeDisabled();
-  await expect(page.getByRole('menuitem', { name: 'Xóa đề', exact: true })).toBeDisabled();
+  // This teacher isn't the owner. A used exam offers neither direct
+  // deletion nor a deletion request on behalf of its creator.
+  await expect(page.getByRole('menuitem', { name: 'Xóa đề', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Yêu cầu Admin xóa đề', exact: true })).toHaveCount(0);
   await expect(page.getByRole('menuitem', { name: 'Xem kết quả', exact: true })).toHaveAttribute('href', `/dashboard/exams/${rows[0].id}/attempts`);
   await expect(page.getByRole('menuitem', { name: 'Xem giám sát', exact: true })).toHaveAttribute('href', `/dashboard/monitor/${rows[0].id}`);
   await page.keyboard.press('Escape');
   const trigger = card(page, 1).getByRole('button', { name: `Thao tác đề ${rows[1].title}` });
   await trigger.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Xem / Sửa', 'Xuất bản', 'Xóa đề']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Xem toàn bộ đề thi', 'Xem / Sửa', 'Xuất bản', 'Xóa đề']);
   await page.getByRole('menuitem', { name: 'Xuất bản', exact: true }).click();
   await expect(card(page, 1).locator('.ui-badge')).toHaveText('Đã xuất bản');
   await trigger.click(); await page.getByRole('menuitem', { name: 'Đóng đề', exact: true }).click();

@@ -50,11 +50,12 @@ export function ProctorEvidence({ event, onOpen }: { event: ProctorEvent; onOpen
       {sample.bounding_boxes.map(([x1, y1, x2, y2], i) => <rect key={i} x={x1*100} y={y1*100} width={(x2-x1)*100} height={(y2-y1)*100} vectorEffect="non-scaling-stroke" />)}
     </svg>}
   </div>;
+  const decided = event.status === 'DISMISSED' || event.status === 'CONFIRMED';
   if (onOpen) return <div ref={thumbnail} className={styles.thumbnail}>
     {failed === key ? <Button variant="outline" onClick={() => setRetry(value => value + 1)}>Thử tải ảnh lại</Button>
-      : <button type="button" onClick={() => onOpen(event.id)} aria-label={`Xem ảnh và xét duyệt · ${eventLabel(event)}`}>
+      : <button type="button" onClick={() => onOpen(event.id)} aria-label={`${decided ? 'Xem lại ảnh' : 'Xem ảnh và xét duyệt'} · ${eventLabel(event)}`}>
         {stage || <span className={styles.previewPlaceholder} style={{ aspectRatio: `${sample?.width ?? 640} / ${sample?.height ?? 480}` }}>Đang tải ảnh…</span>}
-        <strong>Xem {samples.length || 1} ảnh · Xét duyệt</strong>
+        <strong>{decided ? 'Xem lại' : 'Xem'} {samples.length || 1} ảnh{!decided && ' · Xét duyệt'}</strong>
       </button>}
   </div>;
   if (!event.has_snapshot) return <section><h3>Bằng chứng</h3>

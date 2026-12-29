@@ -55,6 +55,7 @@ export function eventLabel(event: ProctorEvent) {
     if (event.metadata?.review_reason !== 'clipped')
       return event.event_type === 'object_phone' ? 'Camera nghi có điện thoại' : 'Camera nghi có sách';
   }
+  if (event.metadata?.review_reason === 'headphone_review' && event.status === 'CONFIRMED') return 'Đã xác nhận tai nghe';
   if (event.metadata?.review_reason && event.message) return event.message;
   return eventLabels[event.event_type] ?? event.message ?? event.event_type;
 }
@@ -105,8 +106,8 @@ export const proctorApi = {
     if (!result || result.exam_id !== examId || result.is_simulated !== simulated || !result.summary || !Array.isArray(result.types) || !Array.isArray(result.students_requiring_review)) throw new Error('Invalid monitoring report');
     return result;
   },
-  timeline: async (attemptId: string, simulated = false, examId?: string, page = 1) => {
-    const result = (await apiFetch<{ data: StudentTimeline }>(`/proctoring/attempts/${encodeURIComponent(attemptId)}/timeline?${query({ simulated, exam_id: examId, page })}`)).data;
+  timeline: async (attemptId: string, simulated = false, examId?: string, page = 1, reviewStatus?: ProctorStatus) => {
+    const result = (await apiFetch<{ data: StudentTimeline }>(`/proctoring/attempts/${encodeURIComponent(attemptId)}/timeline?${query({ simulated, exam_id: examId, page, review_status: reviewStatus })}`)).data;
     if (!result || result.attempt_id !== attemptId || (examId && result.exam_id !== examId) || !result.student || !Array.isArray(result.entries) || result.entries.some(item => item.event && (!validEvent(item.event) || item.event.is_simulated !== simulated || item.event.attempt_id !== attemptId))) throw new Error('Invalid monitoring timeline');
     return result;
   },

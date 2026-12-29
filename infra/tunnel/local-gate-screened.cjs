@@ -1,7 +1,7 @@
 const http = require('http'), crypto = require('crypto')
 const proxy = require('next/dist/compiled/http-proxy').createProxyServer({ws:true, prependPath:false})
 const origin=process.env.OWL_ORIGIN, host=new URL(origin).host, code=process.env.OWL_CODE
-if(!code || code.length<20 || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(origin)) throw Error('Invalid settings')
+if(!code || code.length<20 || !/^https:\/\/[a-z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com$/.test(origin)) throw Error('Invalid settings')
 const key=crypto.randomBytes(32).toString('hex')
 const cookie='__Host-owl='+key
 function local(r){return r.socket.localPort===3000}

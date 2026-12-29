@@ -34,6 +34,8 @@ class NotificationType(str, Enum):
     profile_verification_result = 'profile_verification_result'
     student_card_update = 'student_card_update'
     student_card_notice = 'student_card_notice'
+    proctor_review = 'proctor_review'
+    grade_review = 'grade_review'
 
 def enum_type(enum_cls: type[Enum], name: str) -> SAEnum:
     return SAEnum(enum_cls, name=name, values_callable=lambda values: [item.value for item in values], native_enum=True)
@@ -394,6 +396,8 @@ class Notification(Base):
     __tablename__ = 'notifications'
     __table_args__ = (
         Index('idx_notifications_recipient_read_created', 'recipient_user_id', 'is_read', 'created_at'),
+        Index('uq_notifications_review', 'recipient_user_id', 'related_review_id', unique=True,
+              postgresql_where=text('related_review_id IS NOT NULL'), sqlite_where=text('related_review_id IS NOT NULL')),
         Index('uq_notifications_proctor_group', 'recipient_user_id', 'related_exam_id', 'related_student_id',
               unique=True, postgresql_where=text('proctor_updated_at IS NOT NULL'),
               sqlite_where=text('proctor_updated_at IS NOT NULL')),
@@ -406,6 +410,7 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     related_exam_id: Mapped[UUID | None] = mapped_column(ForeignKey('exams.id', ondelete='CASCADE'))
     related_attempt_id: Mapped[UUID | None] = mapped_column(ForeignKey('exam_attempts.id', ondelete='SET NULL'))
+    related_review_id: Mapped[UUID | None] = mapped_column(ForeignKey('learning_review_requests.id', ondelete='CASCADE'))
     related_proctor_event_id: Mapped[UUID | None] = mapped_column(ForeignKey('detection_events.id', ondelete='SET NULL'))
     proctor_event_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     proctor_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

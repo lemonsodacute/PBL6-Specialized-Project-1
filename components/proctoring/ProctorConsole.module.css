@@ -174,3 +174,41 @@
   .eventActions { width: 100%; justify-content: flex-start; }
   .eventActions :global(.ui-button) { flex: 0 1 auto; }
 }
+
+.reviewFilters { display: flex; flex-wrap: wrap; gap: 10px; }
+.reviewFilters button, .history li[data-status] {
+  --accent: #00848c;
+  --ink: #06545b;
+  --wash: #e1f5f4;
+}
+.reviewFilters button[data-status="NEW"], .history li[data-status="NEW"] {
+  --accent: #db8907; --ink: #854400; --wash: #fff0c9;
+}
+.reviewFilters button[data-status="REVIEWED"], .history li[data-status="REVIEWED"] {
+  --accent: #4778cd; --ink: #184d9b; --wash: #e3efff;
+}
+.reviewFilters button[data-status="CONFIRMED"], .history li[data-status="CONFIRMED"] {
+  --accent: #dc424d; --ink: #a21c31; --wash: #ffe4e8;
+}
+.reviewFilters button[data-status="DISMISSED"], .history li[data-status="DISMISSED"] {
+  --accent: #229365; --ink: #096244; --wash: #dcf6e8;
+}
+.reviewFilters button, .history .decisionBadge {
+  display: inline-flex; align-items: center; gap: 6px; background: var(--wash);
+  color: var(--ink); font-size: 13px; font-weight: 800; line-height: 1.4;
+  padding: 5px 10px; border-radius: 20px; white-space: nowrap;
+}
+.reviewFilters button {
+  cursor: pointer; justify-content: center; border: 2px solid transparent;
+  flex: 1 0 auto; border-radius: 12px; min-height: 44px;
+}
+.reviewFilters button strong { font-size: 16px; padding-inline: 4px; }
+.reviewFilters button:hover { border-color: var(--accent); }
+.reviewFilters button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 -2px var(--ink); }
+.reviewFilters button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.history li[data-status] {
+  padding: 12px; border: 1px solid var(--border); border-left: 5px solid var(--accent);
+  border-radius: 12px; background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.eventHeading { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.eventHeading .timelineLink { font-weight: 800; text-align: left; }

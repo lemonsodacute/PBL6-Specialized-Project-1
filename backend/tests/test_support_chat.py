@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 from app.core.security import create_access_token, create_refresh_token
+from app.models.learning import ReviewRequest
 from app.models.entities import Notification, SupportConversation, SupportMessage, SupportSession, SupportTurn, User, UserRole
 from tests import test_teacher_results as fixtures
 
@@ -13,7 +14,7 @@ from tests import test_teacher_results as fixtures
 class SupportChatTests(TestCase):
     def setUp(self):
         fixtures.TeacherResultsTests.setUp(self)
-        for model in (SupportConversation, SupportMessage, SupportSession, SupportTurn, Notification): model.__table__.create(self.db.bind)
+        for model in (SupportConversation, SupportMessage, SupportSession, SupportTurn, ReviewRequest, Notification): model.__table__.create(self.db.bind)
         from app.models.entities import SupportArticle, AIActivity, AIDraftReview
         from app.services.support_knowledge import seed
         for model in (SupportArticle, AIActivity, AIDraftReview): model.__table__.create(self.db.bind)

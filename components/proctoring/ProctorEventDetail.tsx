@@ -2,7 +2,7 @@
 import { apiOrigin } from '@/lib/api-origin';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, CircleCheck, Clock, Eye, List, TriangleAlert } from 'lucide-react';
 import { ApiError } from '@/lib/api';
 import { Button, LoadingSkeleton, Modal, Select, Textarea } from '@/components/ui';
 import { eventDate, eventLabel, proctorApi, severityLabels, statusLabels, type AttemptLock, type ProctorDetail, type ProctorEvent, type ProctorStatus, type StudentTimeline } from '@/lib/proctoring';
@@ -30,6 +30,8 @@ function ReopenPanel({ lock, busy, onReopen }: { lock: AttemptLock; busy: boolea
 }
 
 function ReviewNotice({ event }: { event: ProctorEvent }) {
+  if (event.metadata?.review_reason === 'headphone_review' && !['CONFIRMED', 'DISMISSED'].includes(event.status))
+    return <p className={styles.muted}>Gọng kính có thể bị nhận nhầm. Hãy kiểm tra vùng tai trên ảnh. Cảnh báo chỉ được tính khi giám thị xác nhận.</p>;
   if (event.provider !== 'local_yolo' || !['object_phone', 'object_book'].includes(event.event_type)
       || ['CONFIRMED', 'DISMISSED'].includes(event.status)) return null;
   if (event.metadata?.review_reason === 'clipped') {
@@ -141,12 +143,27 @@ function mergeTimeline(previous: StudentTimeline, next: StudentTimeline): Studen
   return { ...next, entries };
 }
 
+const reviewFilters = [
+  { status: undefined, count: 'total', Icon: List },
+  { status: 'NEW', count: 'new', Icon: Clock },
+  { status: 'REVIEWED', count: 'reviewed', Icon: Eye },
+  { status: 'CONFIRMED', count: 'confirmed', Icon: TriangleAlert },
+  { status: 'DISMISSED', count: 'dismissed', Icon: CircleCheck },
+] as const;
+const decisionIcons = { NEW: Clock, REVIEWED: Eye, CONFIRMED: TriangleAlert, DISMISSED: CircleCheck };
+function DecisionBadge({ status }: { status: ProctorStatus }) {
+  const Icon = decisionIcons[status];
+  return <span className={styles.decisionBadge}><Icon aria-hidden size={15} />{statusLabels[status]}</span>;
+}
+
 export function StudentEventTimeline({ suspended, attemptId, examId, simulated, revision, onClose, onEvent, onCamera, onAttempt, onReopened }: {
   suspended: boolean;
   onReopened: () => void;
   attemptId: string; examId?: string; simulated: boolean; revision: number; onClose: () => void; onEvent: (id: string) => void; onCamera?: (id: string, name: string) => void; onAttempt?: (id: string) => void;
 }) {
   const [data, setData] = useState<StudentTimeline | null>(null), [error, setError] = useState(false), [retry, setRetry] = useState(0);
+  const [filter, setFilter] = useState<ProctorStatus>();
+  const [loadedFilter, setLoadedFilter] = useState<ProctorStatus>();
   const [page,setPage]=useState(1),[loading,setLoading]=useState(false);
   const [reopening, setReopening] = useState(false), [reopenError, setReopenError] = useState('');
   const lock = !simulated && data?.attempt_lock?.locked_by_policy ? data.attempt_lock : null;
@@ -170,17 +187,19 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
     const append = page > 1 && loadedRevision.current === revision;
     async function loadTimeline() {
       const first = append ? page : 1;
-      let result = await proctorApi.timeline(attemptId, simulated, examId, first);
+      let result = await proctorApi.timeline(attemptId, simulated, examId, first, filter);
       for (let next = first + 1; active && next <= page && result.truncated; next++) {
-        result = mergeTimeline(result, await proctorApi.timeline(attemptId, simulated, examId, next));
+        result = mergeTimeline(result, await proctorApi.timeline(attemptId, simulated, examId, next, filter));
       }
       if (!active) return;
       loadedRevision.current = revision;
+      setLoadedFilter(filter);
       setData(previous => append && previous ? mergeTimeline(previous, result) : result);
     }
     void loadTimeline().catch(() => { if (active) setError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [attemptId, examId, simulated, revision, retry, page]);
+  }, [attemptId, examId, simulated, revision, retry, page, filter]);
+  const entries = loadedFilter === filter ? data?.entries ?? [] : [];
   const watching = data?.status === 'in_progress' && !simulated;
   useEffect(() => {
     if (!watching) return;
@@ -205,8 +224,20 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
       {data.camera_input === 'missing' && <p className={styles.disclaimer} role="status">AI ở máy chủ không nhận được ảnh từ bài thi này trong 3 phút qua. Nguyên nhân có thể là mạng yếu, đóng trang hoặc trình duyệt bị can thiệp. Hãy xem camera hoặc liên hệ sinh viên.</p>}
       {data.gaze_calibrated === false && <p className={styles.disclaimer}>Chưa có mốc nhìn thẳng cho lượt thi này. Hệ thống chưa thể xác định hướng quay đầu hoặc liếc mắt. Nhận diện vật thể hoạt động độc lập.</p>}
       {data.gaze_calibrated === true && <p className={styles.muted}>Đã hiệu chuẩn hướng nhìn cho lượt thi này.</p>}
-      {data.summary && <div className={styles.metrics}>{[['Tổng cảnh báo',data.summary.total],['Chưa xem',data.summary.new],['Đã xác nhận',data.summary.confirmed],['Đã bỏ qua',data.summary.dismissed]].map(([label,count])=><div className={styles.metric} key={label}><span>{label}</span><strong>{count}</strong></div>)}</div>}
-      {data.total_events===0 && <p>Không có cảnh báo giám sát trong lượt thi này.</p>}
+      {data.summary && <div className={styles.reviewFilters} role="group" aria-label="Lọc cảnh báo theo trạng thái">
+        {reviewFilters.map(({status, count, Icon}) => <button type="button" key={count} data-status={status}
+          aria-pressed={filter === status} onClick={() => {
+            if (filter === status) return;
+            loadedRevision.current = null;
+            setPage(1);
+            setFilter(status);
+          }}>
+          <Icon aria-hidden size={17} />{status ? statusLabels[status] : 'Tất cả'} <strong>{data.summary![count]}</strong>
+        </button>)}
+      </div>}
+      {loading && <p role="status">Đang tải cảnh báo…</p>}
+      {!loading && !error && filter && entries.length === 0 && <p role="status">Không có cảnh báo ở trạng thái “{statusLabels[filter]}”.</p>}
+      {!filter && data.total_events===0 && <p>Không có cảnh báo giám sát trong lượt thi này.</p>}
       {simulated && <p className={styles.simulation}>Mô phỏng · Chỉ các cảnh báo kiểm thử.</p>}
       {((data.status === 'in_progress' && onCamera) || data.recording_url) && <div className={styles.detailActions}>
         {data.status === 'in_progress' && onCamera && <Button onClick={() => onCamera(attemptId, data.student.full_name)}>Xem camera realtime</Button>}
@@ -214,11 +245,14 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
           <a key={part.url} className="ui-button ui-button-outline" href={root + part.url} target="_blank" rel="noreferrer">
             {parts.length === 1 ? 'Mở video bản ghi' : `Bản ghi ${index + 1} (${eventDate(part.uploaded_at)})`}</a>)}
       </div>}
-      <ol className={styles.history}>{data.entries.map(item => <li key={item.id} className={item.event?.has_snapshot ? styles.withImage : undefined}><time dateTime={item.at}>{eventDate(item.at)}</time><div>
-        {item.event ? <button type="button" className={styles.timelineLink} onClick={() => onEvent(item.event!.id)}>{eventLabel(item.event)}</button>
+      <ol className={styles.history}>{entries.map(item => <li key={item.id} data-status={item.event?.status} className={item.event?.has_snapshot ? styles.withImage : undefined}><time dateTime={item.at}>{eventDate(item.at)}</time><div>
+        {item.event ? <div className={styles.eventHeading}>
+          <DecisionBadge status={item.event.status} />
+          <button type="button" className={styles.timelineLink} onClick={() => onEvent(item.event!.id)}>{eventLabel(item.event)}</button></div>
           : <strong>{item.kind === 'review' ? `Giám thị: ${statusLabels[item.status as ProctorStatus] ?? 'Đã xem xét'}` : item.label}</strong>}
-        {item.event && <span>{statusLabels[item.event.status]}{item.event.is_simulated ? ' · Mô phỏng' : ''}
-          {item.event.provider === 'local_yolo' ? ' · Nhận diện vật thể' : item.event.provider === 'local_gaze' ? ' · Theo dõi đầu và mắt' : ''}</span>}
+        {item.event && (item.event.is_simulated || ['local_yolo','local_gaze'].includes(item.event.provider ?? '')) &&
+          <span>{[item.event.is_simulated && 'Mô phỏng', item.event.provider === 'local_yolo' && 'Nhận diện vật thể',
+            item.event.provider === 'local_gaze' && 'Theo dõi đầu và mắt'].filter(Boolean).join(' · ')}</span>}
         {item.event && <ReviewNotice event={item.event} />}
         {item.event && canCorrectObject(item.event) && item.event.status !== 'DISMISSED' &&
           <button type="button" className={styles.timelineLink} onClick={() => onEvent(item.event!.id)}>Báo nhận diện sai</button>}
@@ -227,7 +261,7 @@ export function StudentEventTimeline({ suspended, attemptId, examId, simulated, 
         {item.actor && <span>{item.actor}</span>}{item.note && <p>{item.note}</p>}
         {item.kind === 'review' && item.event_id && <button type="button" className={styles.timelineLink} onClick={() => onEvent(item.event_id!)}>Xem cảnh báo liên quan</button>}
       </div>{item.event?.has_snapshot && <ProctorEvidence event={item.event} onOpen={onEvent} />}</li>)}</ol>
-      {data.truncated && <Button variant="outline" disabled={loading} onClick={()=>setPage(value=>value+1)}>{loading?'Đang tải…':'Xem thêm sự kiện'}</Button>}
+      {loadedFilter === filter && data.truncated && <Button variant="outline" disabled={loading} onClick={()=>setPage(value=>value+1)}>{loading?'Đang tải…':'Xem thêm sự kiện'}</Button>}
     </div>}
   </Modal>;
 }

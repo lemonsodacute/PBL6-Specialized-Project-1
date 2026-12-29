@@ -10,6 +10,7 @@ from app.core.database import get_db, engine as production_engine
 from app.core.security import create_access_token
 from app.main import app
 from app.models.base import Base
+from app.models.learning import ReviewRequest
 from app.models.entities import (AuditLog, Exam, Notification, NotificationType, SystemSettings, User, UserRole, UserSettings)
 from sqlalchemy.orm import Session
 from app.models.entities import SupportConversation
@@ -19,7 +20,7 @@ from tests import test_teacher_results as fixtures
 class SettingsTests(TestCase):
     def setUp(self):
         fixtures.TeacherResultsTests.setUp(self)
-        for model in (UserSettings, SystemSettings, SupportConversation, Notification): model.__table__.create(self.db.bind)
+        for model in (UserSettings, SystemSettings, SupportConversation, ReviewRequest, Notification): model.__table__.create(self.db.bind)
         self.db.add(SystemSettings(id=1, exam_duration_minutes=60, exam_require_camera=True,
                                    exam_require_mic=True, support_text='Contact your administrator.'))
         self.db.commit()

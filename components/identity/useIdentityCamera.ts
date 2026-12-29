@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { captureLiveFrame } from './captureLiveFrame';
 
 function cameraError(cause: unknown): string {
   const name = cause instanceof DOMException ? cause.name : '';
@@ -76,19 +77,12 @@ export function useIdentityCamera() {
     }
   }, [stop]);
 
-  const capture = useCallback(async () => {
+  const capture = useCallback(async (glasses = false) => {
     const video = videoElement.current;
     if (!video || video.readyState < 2 || !video.videoWidth || !stream.current?.getVideoTracks().some(track => track.readyState === 'live')) {
       throw new Error('Hãy mở camera và chờ hình ảnh xuất hiện trước khi chụp.');
     }
-    const canvas = document.createElement('canvas');
-    const ratio = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.round(video.videoWidth * ratio);
-    canvas.height = Math.round(video.videoHeight * ratio);
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Không thể chụp ảnh trên trình duyệt này.');
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Không thể chụp ảnh. Vui lòng thử lại.')), 'image/jpeg', 0.9));
+    return captureLiveFrame(video, stream.current, glasses ? 'glasses' : 'identity');
   }, []);
 
   return { videoRef, state, ready, error, open, stop, capture, onReady: () => setReady(true) };

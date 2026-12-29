@@ -9,12 +9,17 @@ from app.proctoring.adapters import RawPrediction
 from app.proctoring.contracts import EvidenceSummary, SafeMetadata
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.gaze_window import GazeWindow
-from app.proctoring.local_policy import (OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
+from app.proctoring.local_policy import (HEADPHONE_MIN_CONFIDENCE, OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
     box_area, box_iou, touches_frame)
 from app.proctoring.evidence_buffer import GazeEvidenceBuffer
 from proctor_worker.protocol import KEY_FILE, URL, Result
 
 logger = logging.getLogger('app.proctoring.gaze_calibration')
+
+# Building HTTPX's default trust store per adapter stalls the event loop when
+# many cameras start together. Share only the immutable transport settings.
+# Each attempt still owns its client, credentials, observations and buffer.
+_WORKER_SSL_CONTEXT = httpx.create_ssl_context(trust_env=False)
 
 # Numerical scales retain the previous defaults; eye values now use local iris
 # coordinates (versioned separately from legacy blendshapes). These are review
@@ -135,7 +140,8 @@ class LocalWorkerAdapter:
         if len(key) < 32:
             raise RuntimeError('Invalid worker credential')
         self.client = httpx.AsyncClient(base_url=URL, headers={'X-Proctor-Worker-Key':key},
-            timeout=settings.PROCTOR_MODEL_TIMEOUT, trust_env=False, follow_redirects=False)
+            timeout=settings.PROCTOR_MODEL_TIMEOUT, trust_env=False, follow_redirects=False,
+            verify=_WORKER_SSL_CONTEXT)
         diagnostic('adapter_started', module=self.module, worker_url=URL)
 
     async def stop(self):
@@ -198,7 +204,8 @@ class LocalWorkerAdapter:
         for box in observation.detections:
             groups[box.class_name].append(box)
         candidates = []
-        preview = [b for b in observation.detections if b.class_name not in ('cell phone', 'book')]
+        preview = [b for b in observation.detections if b.class_name not in ('cell phone', 'book')
+                   and (b.class_name != 'headphone' or b.confidence >= HEADPHONE_MIN_CONFIDENCE)]
         for label in ('cell phone', 'book', 'smartwatch', 'headphone', 'person'):
             boxes = sorted(groups[label], key=lambda box: box.confidence, reverse=True)
             metadata = SafeMetadata()

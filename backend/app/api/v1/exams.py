@@ -12,7 +12,7 @@ from app.api.deps import current_user, roles
 from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import (
-    Class, ClassEnrollment, Exam, ExamAssignment, ExamAttempt, ExamQuestion,
+    ClassEnrollment, Exam, ExamAssignment, ExamAttempt, ExamQuestion,
     ExamQuestionDrawRule, ExamStatus, AttemptStatus, Question, QuestionBank, User, UserRole,
 )
 from app.schemas.content import (
@@ -26,6 +26,7 @@ from app.services import proctor_lock
 from app.services.audit import record_audit
 from app.services.learning import released
 from app.services.attempts import finalize_expired_attempt
+from app.services.exam_classes import assigned_class_exams, exam_class_labels
 from app.services.student_exam_state import student_result_metadata, student_result_metadata_many
 from app.services.question_types import SUPPORTED_QUESTION_TYPES, require_supported_exam, unsupported_question_type
 
@@ -62,11 +63,8 @@ def _can_view(db: Session, exam: Exam, user: User) -> bool:
 
 def _exam_summary(db: Session, exam: Exam, user: User, summary=None) -> dict:
     question_count = summary['questions'].get(exam.id, 0) if summary is not None else db.scalar(select(func.count()).select_from(ExamQuestion).where(ExamQuestion.exam_id == exam.id)) or 0
-    class_rows = summary['classes'].get(exam.id, []) if summary is not None else db.execute(
-        select(Class.id, Class.name)
-        .join(ExamAssignment, ExamAssignment.class_id == Class.id)
-        .where(ExamAssignment.exam_id == exam.id)
-    ).all()
+    class_rows = (summary['classes'] if summary is not None else
+                  exam_class_labels(db, [exam], user)).get(exam.id, [])
     result = {
         'id': exam.id, 'title': exam.title, 'description': exam.description,
         'created_by': exam.created_by, 'start_time': exam.start_time, 'end_time': exam.end_time,
@@ -77,7 +75,7 @@ def _exam_summary(db: Session, exam: Exam, user: User, summary=None) -> dict:
         'require_fullscreen': exam.require_fullscreen,
         'violation_auto_lock_threshold': exam.violation_auto_lock_threshold,
         'questions_count': question_count,
-        'classes': [{'id': row.id, 'name': row.name} for row in class_rows],
+        'classes': class_rows,
     }
     if user.role == UserRole.student:
         history = summary['history'].get(exam.id, []) if summary is not None else db.scalars(select(ExamAttempt).where(
@@ -114,14 +112,13 @@ def _exam_summary(db: Session, exam: Exam, user: User, summary=None) -> dict:
     return result
 
 
-def _list_summary(db: Session, exams: list[Exam], user: User) -> dict:
+def _list_summary(db: Session, exams: list[Exam], user: User, class_id: UUID | None = None) -> dict:
     ids = [exam.id for exam in exams]
     result = {'questions': {}, 'classes': {}, 'history': {}, 'metadata': {}, 'attempts': {}}
     if not ids:
         return result
     result['questions'] = dict(db.execute(select(ExamQuestion.exam_id, func.count()).where(ExamQuestion.exam_id.in_(ids)).group_by(ExamQuestion.exam_id)).all())
-    for row in db.execute(select(ExamAssignment.exam_id, Class.id, Class.name).join(Class, Class.id == ExamAssignment.class_id).where(ExamAssignment.exam_id.in_(ids))):
-        result['classes'].setdefault(row.exam_id, []).append(row)
+    result['classes'] = exam_class_labels(db, exams, user, class_id)
     if user.role == UserRole.student:
         history = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id.in_(ids), ExamAttempt.student_id == user.id).order_by(ExamAttempt.attempt_number.desc())).all()
         for item in history:
@@ -152,7 +149,7 @@ def list_exams(
     if from_time:query=query.where(Exam.end_time>=from_time)
     if to_time:query=query.where(Exam.start_time<to_time)
     if monitoring_only:query=query.where(Exam.status.in_((ExamStatus.published,ExamStatus.ongoing)),Exam.end_time>datetime.now(timezone.utc))
-    if class_id: query=query.where(Exam.id.in_(select(ExamAssignment.exam_id).where(ExamAssignment.class_id == class_id)))
+    if class_id: query=query.where(Exam.id.in_(assigned_class_exams(class_id, user)))
     if teacher_id: query=query.where(Exam.created_by == teacher_id)
     if require_camera is not None: query=query.where(Exam.require_camera == require_camera)
     if require_mic is not None: query=query.where(Exam.require_mic == require_mic)
@@ -222,7 +219,7 @@ def list_exams(
     # History remains paginated on /attempts/mine.
     query,total=page_query(db,query,None if actionable_only else page,limit)
     exams = db.scalars(query).all()
-    summary = _list_summary(db, exams, user)
+    summary = _list_summary(db, exams, user, class_id)
     return ok([_exam_summary(db, exam, user, summary) for exam in exams], total=total, page=None if actionable_only else page, limit=None if actionable_only else limit)
 
 

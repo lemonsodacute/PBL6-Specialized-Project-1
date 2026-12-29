@@ -202,7 +202,7 @@ function RealStudentAttemptPage() {
         if (!active || submittedRef.current) return;
         if (exam.require_camera) {
           const proofId = await verifyCameraEntry(attempt.exam_id, true, captureFrame, setEntryNeutral,
-            () => active && !submittedRef.current);
+            () => active && !submittedRef.current, media.withGlasses);
           if (!proofId || !active || submittedRef.current) return;
           if (!hasRequiredTracks(true, Boolean(exam.require_mic))) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
           const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, proofId, attempt.id));
@@ -225,7 +225,7 @@ function RealStudentAttemptPage() {
       }
     })();
     return () => { active = false; };
-  }, [id, attempt?.id, exam?.require_camera, exam?.require_mic, exam?.require_fullscreen, entryState.attemptId, entryState.phase, restoreMedia, captureFrame, confirmDeviceEntry, hasRequiredTracks]);
+  }, [id, attempt?.id, exam?.require_camera, exam?.require_mic, exam?.require_fullscreen, entryState.attemptId, entryState.phase, restoreMedia, media.withGlasses, captureFrame, confirmDeviceEntry, hasRequiredTracks]);
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || finished || !entryComplete || !media.ready || (!requireVideo && !requireAudio)) return;
@@ -390,7 +390,7 @@ function RealStudentAttemptPage() {
     try {
       if (requireVideo) {
         const proofId = await verifyCameraEntry(attempt.exam_id, true, media.captureFrame, setEntryNeutral,
-          () => mounted.current && !submittedRef.current);
+          () => mounted.current && !submittedRef.current, media.withGlasses);
         if (!proofId || !mounted.current || submittedRef.current) return;
         if (!media.hasRequiredTracks()) throw new Error('Thiết bị đã ngắt kết nối. Vui lòng kiểm tra lại.');
         const resumed = unwrap<{ id: string }>(await api.attempts.start(attempt.exam_id, proofId, attempt.id));

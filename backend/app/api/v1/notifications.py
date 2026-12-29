@@ -21,6 +21,7 @@ def _serialize(row: Notification, summary=None) -> dict:
         'id': row.id, 'recipient_user_id': row.recipient_user_id, 'type': row.type,
         'title': row.title, 'message': row.message, 'related_exam_id': row.related_exam_id,
         'related_attempt_id': row.related_attempt_id, 'severity': row.severity,
+        'related_review_id': row.related_review_id,
         'related_proctor_event_id': row.related_proctor_event_id,
         'proctor_event_simulated': row.proctor_event_simulated,
         'related_student_id': row.related_student_id,

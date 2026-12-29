@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 import logging
+from typing import Annotated
 import hashlib
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -13,7 +14,7 @@ from app.api.deps import roles
 from app.api.responses import ok
 from app.core.database import get_db
 from app.models.entities import ClassEnrollment, Exam, ExamAssignment, ExamStatus, IdentityVerification, StudentIdentity, StudentCardPreview, StudentCardReference, User, UserRole
-from app.services.face_recognition import MAX_IMAGE_BYTES, face_error, get_face_engine, match_threshold
+from app.services.face_recognition import consistent_probe, MAX_IMAGE_BYTES, face_error, get_face_engine, match_threshold
 from app.services.student_card_identity import active_reference, require_reference, reference_status
 from app.services.student_identity_profile import lock_user
 from app.services.exam_entry import ENTRY_PURPOSE, ENTRY_MISMATCH, ENTRY_FACE_ERRORS
@@ -195,16 +196,16 @@ async def legacy_unavailable(user: User = Depends(roles(UserRole.student))):
 
 
 @router.post('/exams/{exam_id}/verify')
-async def verify(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student))):
-    return await _verify(exam_id, image, consent, db, user)
+async def verify(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None):
+    return await _verify(exam_id, image, consent, db, user, extra=extra)
 
 
 @router.post('/exams/{exam_id}/verify-entry')
-async def verify_entry(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student))):
-    return await _verify(exam_id, image, consent, db, user, final_entry=True)
+async def verify_entry(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None):
+    return await _verify(exam_id, image, consent, db, user, final_entry=True, extra=extra)
 
 
-async def _verify(exam_id, image, consent, db, user, *, final_entry=False):
+async def _verify(exam_id, image, consent, db, user, *, final_entry=False, extra=None):
     if not consent:
         raise face_error('CONSENT_REQUIRED', 'Vui lòng đồng ý xác minh khuôn mặt cho bài thi này.')
     _require_exam(db, exam_id, user)
@@ -228,12 +229,23 @@ async def _verify(exam_id, image, consent, db, user, *, final_entry=False):
     else:
         db.rollback()
     # DNN inference must not hold user/exam locks.
-    content = await _read_image(image)
+    if extra and len(extra) != 2:
+        raise face_error('INVALID_BURST', 'Vui lòng chụp lại đủ ba ảnh khi đeo kính.')
+    frames = [await _read_image(image)]
+    for part in extra or ():
+        frames.append(await _read_image(part))
+        if sum(map(len, frames)) > MAX_IMAGE_BYTES:
+            raise face_error('IMAGE_TOO_LARGE', 'Tổng dung lượng ảnh vượt quá 8 MB.', 413)
     received_at = datetime.now(timezone.utc)
-    frame_hash = hashlib.sha256(content).hexdigest()
+    hashes = [hashlib.sha256(frame).hexdigest() for frame in frames]
+    if len(set(hashes)) != len(frames):
+        raise face_error('FRESH_FRAME_REQUIRED', 'Camera chưa cập nhật đủ ba ảnh. Hãy thử lại.', 409)
     engine = await run_in_threadpool(get_face_engine)
     try:
-        probe = await run_in_threadpool(engine.extract_embedding, content)
+        if extra:
+            probe = await run_in_threadpool(consistent_probe, engine, frames)
+        else:
+            probe = await run_in_threadpool(engine.extract_embedding, frames[0])
     except HTTPException as exc:
         if final_entry and isinstance(exc.detail, dict) and exc.detail.get('code') in ENTRY_FACE_ERRORS:
             exc.detail = {**exc.detail, 'message': ENTRY_FACE_ERRORS[exc.detail['code']]}
@@ -254,10 +266,14 @@ async def _verify(exam_id, image, consent, db, user, *, final_entry=False):
             raise face_error('REFERENCE_CHANGED', 'Ảnh định danh đã thay đổi. Vui lòng xác minh lại.', 409)
         if final_entry and db.scalar(select(IdentityVerification.id).where(
             IdentityVerification.student_id == user_id, IdentityVerification.exam_id == exam_id,
-            IdentityVerification.liveness_json['frame_sha256'].astext == frame_hash,
+            or_(*(IdentityVerification.liveness_json[key].astext.in_(hashes)
+                  for key in ('frame_sha256', 'frame2_sha256', 'frame3_sha256'))),
         ).limit(1)) is not None:
             raise face_error('FRESH_FRAME_REQUIRED', 'Vui lòng chụp ảnh camera mới để xác minh lại.', 409)
-        metadata = {'checked': False, 'frame_sha256': frame_hash}
+        # One-way replay checks only. No images, probe vectors or eyewear setting.
+        metadata = {'checked': False, 'frame_sha256': hashes[0]}
+        if extra:
+            metadata.update(frame2_sha256=hashes[1], frame3_sha256=hashes[2])
         if final_entry:
             metadata.update(purpose=ENTRY_PURPOSE, frame_received_at=received_at.isoformat(), profile_version=profile_version)
             # The server chooses the entry requirements, regardless of form fields.

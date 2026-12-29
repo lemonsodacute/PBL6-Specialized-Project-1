@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.proctoring.contracts import EvidenceSummary, ModelConfig, NormalizedProctorEvent, SafeMetadata
 from app.models.entities import SeverityLevel
 from app.proctoring.diagnostics import diagnostic
-from app.proctoring.local_policy import box_iou, object_review_reason
+from app.proctoring.local_policy import box_iou, object_review_reason, overlaps_eyewear
 
 # The browser submits one frame at a time. A stalled gaze HTTP call must not
 # consume the generic 5s timeout and repeatedly break YOLO's 900ms continuity.
@@ -150,7 +150,7 @@ class TemporalPolicy:
             if reason:
                 key = (kind, reason)
             box = None
-            if provider == 'local_yolo' and kind in ('object_phone', 'object_book') and prediction.evidence and prediction.evidence.bounding_boxes:
+            if provider == 'local_yolo' and kind in ('object_phone', 'object_book', 'object_headphone') and prediction.evidence and prediction.evidence.bounding_boxes:
                 box = prediction.evidence.bounding_boxes[0]
             present.add(key)
             stamp = prediction.occurred_at
@@ -280,6 +280,10 @@ class AdapterRuntime:
                 preview['head'] = getattr(adapter, 'head_state', 'HEAD_INVALID')
                 preview['eyes'] = getattr(adapter, 'gaze_state', 'GAZE_INVALID')
                 preview['face'] = getattr(adapter, 'preview_face', None)
+        face = (preview.get('face') or {}).get('bbox')
+        if 'boxes' in preview and face:
+            preview['boxes'] = [box for box in preview['boxes']
+                                if box['class_id'] != 4 or not overlaps_eyewear(box['bbox'], face)]
         return preview
 
     def calibration_progress(self, attempt_id):

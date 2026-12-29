@@ -108,7 +108,7 @@ class IngestResult:
     notification_changed: bool = False
 
 
-def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id=None) -> IngestResult:
+def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id=None, update_health=True) -> IngestResult:
     policy = policy_for(event, mode)
     now = datetime.now(timezone.utc)
     attempt, exam, student = active_attempt(db, event, now)
@@ -147,7 +147,7 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         # inside cooldown. No schema migration or changes to object aggregation.
         query = query.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
     review_reason = object_review_reason(event.provider, event.event_type, event)
-    if event.provider == 'local_yolo' and event.event_type in ('object_phone', 'object_book'):
+    if event.provider == 'local_yolo' and event.event_type in ('object_phone', 'object_book', 'object_headphone'):
         # Keep review-only detections out of normal aggregates and decisions.
         reason = DetectionEvent.metadata_json['review_reason'].as_string()
         query = query.where(reason == review_reason if review_reason else reason.is_(None))
@@ -169,6 +169,8 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         if event.provider == 'local_yolo' and event.event_type in ('object_phone', 'object_book'):
             item = 'điện thoại' if event.event_type == 'object_phone' else 'sách'
             row.message = f'Nghi có {item} ở mép ảnh' if review_reason == 'clipped' else f'Camera nghi có {item}'
+        if review_reason == 'headphone_review':
+            row.message = 'Nghi có tai nghe · Cần kiểm tra'
         db.add(row); db.flush()
         audit=record_audit(db, action='proctor_event_generated', user_id=actor_id, entity_type='proctor_event', entity_id=row.id,
             metadata={'exam_id':str(exam.id), 'attempt_id':str(attempt.id), 'source':row.source, 'event_type':row.event_type, 'is_simulated':simulated})
@@ -222,7 +224,8 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         if new_incident or (severity_increased and row.status == 'NEW' and row.severity in (
                 SeverityLevel.medium, SeverityLevel.high, SeverityLevel.critical)):
             notification_changed = proctor_notifications.update_group(db, row, student, recipients(db, exam))
-        touch_health(db, event.provider, 'ACTIVE')
+        if update_health:
+            touch_health(db, event.provider, 'ACTIVE')
     db.flush()
     return IngestResult(row, created=created, notification_changed=notification_changed)
 
@@ -267,7 +270,7 @@ def event_access(db, event_id, user, *, lock=False):
     return row
 
 
-def review(db, event_id, user, payload: ReviewEvent):
+def review(db, event_id, user, payload: ReviewEvent, *, resolve_request=True):
     initial = event_access(db, event_id, user)
     db.scalar(select(ExamAttempt).where(ExamAttempt.id == initial.attempt_id).with_for_update())
     row = event_access(db, event_id, user, lock=True)
@@ -291,9 +294,16 @@ def review(db, event_id, user, payload: ReviewEvent):
         from app.models.entities import ReviewRequest
         metadata['corrected_object'] = payload.correction
         row.metadata_json = metadata
-        db.execute(update(ReviewRequest).where(ReviewRequest.event_id == row.id, ReviewRequest.status == 'PENDING')
-            .values(status='ACCEPTED', response=row.review_note or 'Giám thị đã xác nhận nhận diện sai và hủy lỗi.',
-                    reviewed_by=user.id, reviewed_at=row.reviewed_at))
+        if resolve_request:
+            from app.services.review_notifications import notify_review
+            pending = db.scalar(select(ReviewRequest).where(ReviewRequest.event_id == row.id,
+                                ReviewRequest.status == 'PENDING').with_for_update())
+            if pending:
+                pending.status = 'ACCEPTED'
+                pending.response = row.review_note or 'Giám thị đã xác nhận nhận diện sai và hủy lỗi.'
+                pending.reviewed_by, pending.reviewed_at = user.id, row.reviewed_at
+                attempt = db.get(ExamAttempt, row.attempt_id)
+                notify_review(db, pending, attempt, db.get(Exam, attempt.exam_id))
     elif previous_correction and status == 'CONFIRMED':
         metadata.pop('corrected_object')
         row.metadata_json = metadata

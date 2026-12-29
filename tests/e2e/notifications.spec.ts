@@ -102,3 +102,23 @@ test('grouped AI notification shows incident totals and opens the exact student 
   await expect(page.getByRole('dialog',{name:'Dòng thời gian sinh viên'})).toContainText(student.full_name);
   await expect.poll(()=>studentFilter).toBe(student.id);
 });
+
+for (const role of ['teacher','student']) test(role+' opens the exact explanation from the bell', async ({page})=>{
+  const {state}=await setup(page,role,2);
+  const reviewId='55555555-5555-4555-8555-555555555555';
+  Object.assign(state.rows[1],{type:'proctor_review',related_review_id:reviewId,title:'Giải trình cần xem'});
+  await page.route('**/api/v1/learning/reviews**',route=>{
+    const params=new URL(route.request().url()).searchParams;
+    const matches=params.get('review_id')===reviewId && params.get('kind')==='PROCTOR' && !params.has('status');
+    const data=matches?[{id:reviewId,kind:'PROCTOR',status:'ACCEPTED',attempt_id:attempt,exam_id:exam,
+      student_name:'Sinh viên',student:{full_name:'Sinh viên'},exam_title:'Đề kiểm thử',target_label:'Cảnh báo',
+      reason:'Đúng nội dung giải trình đã chọn',response:'Đã xem xét',created_at:new Date().toISOString()}]:[];
+    return route.fulfill({headers,json:{data,meta:{total:data.length,page:1,limit:20}}});
+  });
+  await page.goto(role==='student'?'/student':'/teacher/settings');
+  await page.getByRole('button',{name:'Thông báo, 1 chưa đọc'}).click();
+  await panel(page).getByText('Giải trình cần xem').click();
+  await expect(page).toHaveURL(new RegExp('/'+(role==='student'?'student':'dashboard')+'/reviews[?]tab=proctor&review='+reviewId));
+  await expect(page.getByText('Đúng nội dung giải trình đã chọn')).toBeVisible();
+  expect(state.reads).toEqual([state.rows[1].id]);
+});

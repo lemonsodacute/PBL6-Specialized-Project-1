@@ -39,7 +39,23 @@ OBJECT_MIN_CONFIDENCE = .50
 OBJECT_WARNING_CONFIDENCE = .75
 
 
+# Eyeglass hinges are frequent headphone proposals. Keep plausible detections
+# for a human decision, never infer an earbud from an eye-region overlay.
+HEADPHONE_MIN_CONFIDENCE = .50
+
+
+def overlaps_eyewear(box, face):
+    if not face:
+        return False
+    left, top, right, bottom = face
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return (left + .07 * (right-left) <= cx <= right - .07 * (right-left)
+            and top + .22 * (bottom-top) <= cy <= top + .57 * (bottom-top))
+
+
 def object_review_reason(provider, kind, prediction):
+    if provider == 'local_yolo' and kind == 'object_headphone':
+        return 'headphone_review'
     if provider != 'local_yolo' or kind not in ('object_phone', 'object_book'):
         return None
     boxes = prediction.evidence.bounding_boxes if prediction.evidence else ()
@@ -65,7 +81,7 @@ def local_models():
                                      confidence=.25, elevated_at=.70, elevated='high'),
         # The headphone class has lower measured AP; require stronger evidence.
         'object_headphone': _policy(duration=900, gap=900, severity='medium',
-                                    confidence=.25, elevated_at=.80, elevated='high'),
+                                    confidence=HEADPHONE_MIN_CONFIDENCE, elevated_at=.80, elevated='high'),
         # The worker labels this only after detecting at least TWO people.
         'person_in_background': _policy(duration=600, gap=900, severity='medium',
                                         confidence=.25, elevated_at=.70, elevated='high'),
@@ -75,7 +91,10 @@ def local_models():
         # criteria. Keep it distinct from continuous 2s HIGH events.
         'gaze_repeated': dict(minimum_duration_ms=0, maximum_gap_ms=600,
                              cooldown_ms=10000, severity='medium'),
-        'face_not_detected': _policy(duration=2000, gap=600, severity='low'),
+        # Browser inference + tunnel round trips can exceed 600 ms. Require
+        # at least three actual no-face observations spanning >=2 seconds.
+        # One detected face or a gap above 1.2 s interrupts the sequence.
+        'face_not_detected': _policy(duration=2000, gap=1200, severity='low'),
         # Match the third-training demo: 2 continuous seconds before HIGH.
         # Gaze angles require local validation; these are review signals only.
         'gaze_away': _policy(duration=2000, gap=600, severity='high'),

@@ -270,6 +270,7 @@ def event_report(exam_id: UUID, simulated: bool = False, page: int = Query(1, ge
 
 @router.get('/attempts/{attempt_id}/timeline')
 def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = None, page: int = Query(1, ge=1),
+    review_status: Literal['NEW', 'REVIEWED', 'CONFIRMED', 'DISMISSED'] | None = None,
     db: Session = Depends(get_db), user: User = Depends(current_user)):
     attempt=db.get(ExamAttempt,attempt_id)
     if not attempt: domain.fail(404,'NOT_FOUND','Attempt not found.')
@@ -278,13 +279,15 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
     student=db.get(User,attempt.student_id)
     query=select(DetectionEvent).where(DetectionEvent.exam_id==exam.id,DetectionEvent.attempt_id==attempt.id,DetectionEvent.is_simulated==simulated)
     total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    if review_status:
+        query = query.where(DetectionEvent.status == review_status)
     rows=db.scalars(query.order_by(DetectionEvent.occurred_at.asc(),DetectionEvent.id).offset((page-1)*100).limit(100)).all()
     lock = None if simulated else proctor_lock.lock_info(db, attempt)
     entries=[]
-    if attempt.started_at: entries.append({'id':'started','kind':'started','at':attempt.started_at,'label':'Bắt đầu bài thi'})
-    if attempt.submitted_at and not (lock and lock['locked_by_policy']):
+    if not review_status and attempt.started_at: entries.append({'id':'started','kind':'started','at':attempt.started_at,'label':'Bắt đầu bài thi'})
+    if not review_status and attempt.submitted_at and not (lock and lock['locked_by_policy']):
         entries.append({'id':'submitted','kind':'submitted','at':attempt.submitted_at,'label':'Nộp bài' if attempt.status!=AttemptStatus.terminated else 'Lượt thi đã kết thúc'})
-    if not simulated:
+    if not review_status and not simulated:
         for audit in db.scalars(select(AuditLog).where(AuditLog.entity_type == 'attempt',
                 AuditLog.entity_id == attempt.id, AuditLog.action.in_(['attempt_locked', 'attempt_reopened']))):
             entries.append({'id':audit.id, 'kind':audit.action, 'at':audit.created_at,
@@ -292,7 +295,7 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
                 else 'Giám thị đã mở lại bài thi'})
     for row in rows:
         entries.append({'id':row.id,'kind':'event','at':row.occurred_at,'label':row.message or row.event_type,'event':domain.serialize(db,row,attempt=attempt,student=student)})
-    if rows:
+    if rows and not review_status:
         history=db.execute(select(AuditLog,User.full_name).outerjoin(User,User.id==AuditLog.user_id).where(
             AuditLog.entity_type=='proctor_event',AuditLog.entity_id.in_([row.id for row in rows]),
             AuditLog.action!='proctor_event_generated').order_by(AuditLog.created_at.desc(),AuditLog.id).limit(200)).all()
@@ -320,6 +323,7 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
     recording_url=recordings[0]['url'] if recordings else None
     attempts = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id == exam.id,
         ExamAttempt.student_id == attempt.student_id).order_by(ExamAttempt.attempt_number.desc(), ExamAttempt.id)).all()
+    matched = summary[review_status.lower()] if review_status else total
     return ok({'attempt_id':attempt.id,'attempt_number':attempt.attempt_number,'exam_id':exam.id,'student':{'id':student.id,'full_name':student.full_name,'student_code':student.student_code},
         'attempts':[{'id':item.id,'attempt_number':item.attempt_number,'status':item.status,
                      'started_at':item.started_at,'submitted_at':item.submitted_at} for item in attempts],
@@ -328,7 +332,7 @@ def timeline(attempt_id: UUID, simulated: bool = False, exam_id: UUID | None = N
         'gaze_calibrated':bool(load_baseline(db,attempt.id)) if not simulated and exam.require_camera else None,
         'camera_input':spot_check.input_status(attempt.id, attempt.started_at) if not simulated and exam.require_camera
             and attempt.status==AttemptStatus.in_progress and configured_models() else None,
-        'recording_url':recording_url,'recordings':recordings,'entries':entries,'total_events':total,'truncated':page*100<total,'page':page,'summary':summary})
+        'recording_url':recording_url,'recordings':recordings,'entries':entries,'total_events':total,'truncated':page*100<matched,'page':page,'summary':summary})
 
 
 @router.websocket('/ws')
@@ -482,7 +486,9 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
             if context.gaze_baseline is None:
                 freeze_baseline(db, attempt_id, runtime.gaze_baseline(attempt_id))
             for event in events[:32]:
-                result=domain.ingest(db,event)
+                # A frame can emit events from several providers. Write health
+                # once below, after all event and notification changes.
+                result=domain.ingest(db,event,update_health=False)
                 diagnostic('event_persistence', trace=trace, event_type=event.event_type, created=result.created,
                     duplicate=result.duplicate, suppressed=result.suppressed)
                 if result.event and not result.duplicate:
@@ -496,7 +502,8 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
                     proctor_evidence.attach(result.event, evidence_frames, created_files)
                     changes.append(realtime.change(db, result.event, 'proctor_event_created' if result.created else 'proctor_event_updated',
                         notification_changed=result.notification_changed))
-            for provider,state,code in states:
+            # Acquire shared health rows in a consistent order across attempts.
+            for provider,state,code in sorted(states, key=lambda state: state[0] or ''):
                 if provider and domain.touch_health(db,provider,state,code): changes.append(realtime.health_change(db,provider,exam))
             if accepted:
                 proctor_lock.enforce(db, attempt_id)

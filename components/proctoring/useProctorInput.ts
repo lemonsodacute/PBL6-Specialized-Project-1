@@ -133,7 +133,9 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         context.drawImage(source, 0, 0, canvas.width, canvas.height);
         if (screening && (!screening.profile.gaze || calibrated)) {
           try {
-            const local = await screening.inspect(canvas);
+            const local = await screening.inspect(canvas, face => {
+              if (!disposed) preview?.current?.(face, canvas.width / canvas.height);
+            });
             if (disposed) return;
             onMode?.('local');
             if (!local.verify && !spotFrames) {
@@ -145,6 +147,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
               diagnose('screened_locally');
               return; // No JPEG encoding or upload for ordinary frames.
             }
+            // Show the current camera reading while awaiting the server decision.
+            preview?.current?.(local.preview, canvas.width / canvas.height);
             diagnose('verification_requested');
           } catch {
             if (disposed) return;

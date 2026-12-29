@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.database import get_db
 from app.core.security import create_access_token
 from app.main import app
+from app.models.learning import ReviewRequest
 from app.models.entities import AuditLog, Notification, StudentCardPreview, StudentCardReference, User, UserRole
 from app.services import student_card_previews as previews
 from app.services.student_identity_profile import update_profile, verify_profile
@@ -48,6 +49,7 @@ class PreviewStorageTests(TestCase):
             connection.exec_driver_sql('CREATE TABLE detection_events (id CHAR(32) PRIMARY KEY)')
         from app.models.entities import SupportConversation
         SupportConversation.__table__.create(self.engine)
+        ReviewRequest.__table__.create(self.engine)
         Notification.__table__.create(self.engine)
         self.db = self.enterContext(Session(self.engine, expire_on_commit=False, autoflush=False))
         self.user = self.make_student('001IT123')

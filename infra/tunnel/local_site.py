@@ -55,7 +55,16 @@ def listening(port):
  except OSError:return False
 
 def local_db():
- if not listening(5432):
+ sys.path.insert(0,str(api))
+ from app.core.database import engine
+ from alembic.script import ScriptDirectory
+ head=ScriptDirectory(str(api/'alembic')).get_current_head()
+ target=engine.url
+ local=target.host in ('localhost','127.0.0.1')
+ neon=(target.host or '').endswith('.neon.tech') and target.query.get('sslmode')=='verify-full' and target.query.get('channel_binding')=='require' and not {'host','hostaddr','service'}.intersection(target.query)
+ if target.database!='pbl6' or not (local or neon):
+  raise RuntimeError('Expected local pbl6 or a verified Neon pbl6 connection')
+ if local and not listening(5432):
   print('Starting the existing localhost database',flush=True)
   docker=shutil.which('docker.exe')
   if not docker:raise RuntimeError('Docker Desktop required')
@@ -64,18 +73,13 @@ def local_db():
   if config.get('5432/tcp')!=[{'HostIp':'127.0.0.1','HostPort':'5432'}]:raise RuntimeError('Expected private PostgreSQL on localhost')
   sp.run([docker,'start','pbl6-postgres'],check=True,timeout=60)
   ready(5432)
- sys.path.insert(0,str(api))
- from app.core.database import engine
- from alembic.script import ScriptDirectory
- head=ScriptDirectory(str(api/'alembic')).get_current_head()
- if engine.url.host not in ('localhost','127.0.0.1') or engine.url.database!='pbl6':raise RuntimeError('Unexpected database')
  for i in range(30):
   try:
    with engine.connect() as conn:
     conn.exec_driver_sql('SET TRANSACTION READ ONLY')
     version=conn.exec_driver_sql('select version_num from alembic_version').scalar_one()
     if version!=head:raise RuntimeError(f'Database is at migration {version}, the code needs {head}. Run alembic upgrade head in backend first')
-    print('PostgreSQL pbl6 OK',flush=True)
+    print('PostgreSQL pbl6 OK' if local else 'Neon pbl6 TLS OK',flush=True)
     break
   except RuntimeError:raise
   except Exception:
@@ -109,7 +113,7 @@ def boot():
  launch('cloudflare',[shutil.which('cloudflared.exe') or base/'cloudflared.exe','tunnel','--no-autoupdate','--metrics','127.0.0.1:18990','--protocol','http2','--url','http://127.0.0.1:18987'])
  for _ in range(150):
   check()
-  m=re.search(r'https://[a-zA-Z0-9-]+\.trycloudflare\.com\b',readcf())
+  m=re.search(r'https://[a-zA-Z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com\b',readcf())
   if m:break
   time.sleep(.4)
  else:raise RuntimeError('Cloudflare URL timeout')

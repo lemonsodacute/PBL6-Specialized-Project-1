@@ -39,27 +39,37 @@ function ReviewCard({ review, managed, refresh }: { review: Review; managed: boo
 }
 
 export default function ReviewCenter({ managed = false }: { managed?: boolean }) {
-  const params = useSearchParams(), attemptId = params.get('attempt') || undefined;
+  const params = useSearchParams();
+  return <ReviewList key={params.toString()} managed={managed} />;
+}
+
+function ReviewList({managed}: {managed:boolean}) {
+  const params = useSearchParams(), reviewId = params.get('review'), attemptId = params.get('attempt') || undefined;
   const [tab, setTab] = useState<'GRADE' | 'PROCTOR' | 'ALERTS'>(!managed && params.get('tab') === 'alerts' ? 'ALERTS' : params.get('tab') === 'proctor' ? 'PROCTOR' : 'GRADE');
-  const [status, setStatus] = useState(managed ? 'PENDING' : ''), [page, setPage] = useState(1), [total, setTotal] = useState(0), [version, setVersion] = useState(0);
+  const [status, setStatus] = useState(managed && !reviewId ? 'PENDING' : ''), [page, setPage] = useState(1), [total, setTotal] = useState(0), [version, setVersion] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]), [alerts, setAlerts] = useState<LearningAlert[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
   useEffect(() => {
     let active = true; setLoading(true); setError('');
     const query = new URLSearchParams({ kind: tab === 'ALERTS' ? 'PROCTOR' : tab, page: String(page) });
+    if (reviewId) query.set('review_id', reviewId);
     if (status) query.set('status', status); if (attemptId) query.set('attempt_id', attemptId);
     const load = async () => { try {
       if (tab === 'ALERTS') { const result = await learningApi.alerts(page, attemptId); if (active) { setAlerts(result.data); setTotal(result.meta.total); } }
       else { const result = await learningApi.reviews(query); if (active) { setReviews(result.data); setTotal(result.meta.total); } }
     } catch (cause) { if (active) setError(friendlyError(cause, 'Không tải được danh sách yêu cầu.')); } finally { if (active) setLoading(false); } };
     void load(); return () => { active = false; };
-  }, [tab, status, page, version, attemptId]);
+  }, [tab, status, page, version, attemptId, reviewId]);
   const refresh = () => setVersion(value => value+1);
   return <div className={`workspace-page ${styles.page}`}>
     {managed ? <PageHeader mode="context" title="Phúc khảo & giải trình" /> : <StudentPageHeader title="Phúc khảo & giải trình" />}
     <p className={styles.intro}>{managed ? 'Xem bài làm hoặc bằng chứng, phản hồi từng yêu cầu và lưu kết luận xử lý.' : 'Theo dõi yêu cầu phúc khảo điểm và gửi giải thích cho các cảnh báo giám sát. Cảnh báo tự động cần được giảng viên xem xét.'}</p>
-    <div className={`${styles.toolbar} ${managed ? 'managed-review-filters' : ''}`}><div className={styles.tabs} aria-label="Loại yêu cầu">
-      {([['GRADE','Phúc khảo điểm'],['PROCTOR','Giải trình đã gửi'], ...(!managed ? [['ALERTS','Cảnh báo của tôi']] : [])] as [typeof tab,string][]).map(([value, label]) => <Button variant="outline" key={value} aria-pressed={tab === value} onClick={() => { setTab(value); setPage(1); }}>{label}</Button>)}
-    </div>{tab !== 'ALERTS' && <label>Trạng thái<Select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}><option value="">Tất cả</option>{Object.entries(reviewLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>}<Button variant="outline" onClick={refresh}>Tải lại</Button></div>
+    {reviewId ? <div className={styles.toolbar}>
+      <Link className={styles.link} href={(managed ? '/dashboard/reviews' : '/student/reviews') + '?tab=' + tab.toLowerCase()}>
+        ← {tab === 'PROCTOR' ? 'Danh sách giải trình' : 'Danh sách phúc khảo'}
+      </Link><Button variant="outline" onClick={refresh}>Tải lại</Button>
+    </div> : <div className={`${styles.toolbar} ${managed ? 'managed-review-filters' : ''}`}><div className={styles.tabs} aria-label="Loại yêu cầu">
+      {([['GRADE','Phúc khảo điểm'],['PROCTOR',managed ? 'Giải trình sinh viên' : 'Giải trình đã gửi'], ...(!managed ? [['ALERTS','Cảnh báo của tôi']] : [])] as [typeof tab,string][]).map(([value, label]) => <Button variant="outline" key={value} aria-pressed={tab === value} onClick={() => { setTab(value); setPage(1); }}>{label}</Button>)}
+    </div>{tab !== 'ALERTS' && <label>Trạng thái<Select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}><option value="">Tất cả</option>{Object.entries(reviewLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>}<Button variant="outline" onClick={refresh}>Tải lại</Button></div>}
     {attemptId && <p className={styles.meta}>Đang xem yêu cầu của một bài làm. <Link className={styles.link} href={managed ? '/dashboard/reviews' : '/student/reviews'}>Xem tất cả</Link></p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {loading ? <LoadingSkeleton rows={4} /> : !error && <>

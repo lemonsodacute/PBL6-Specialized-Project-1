@@ -96,6 +96,31 @@ class FacePipelineTests(TestCase):
         self.raw_feature = np.arange(1, 129, dtype=np.float32)[None, :]
         self.recognizer.feature.return_value = self.raw_feature
 
+    def test_burst_uses_relative_reflections_without_changing_identity_checks(self):
+        plain = self.aligned.copy()
+        bright = plain.copy()
+        bright[41:60, 26:46] = 255
+        self.recognizer.alignCrop.side_effect = [plain, bright, plain]
+        a, b = np.eye(128, dtype=np.float32)[:2]
+        reflected = .8 * a + .6 * b
+        self.recognizer.feature.side_effect = [a[None], reflected[None], a[None]]
+        vector = service.consistent_probe(self.engine, [self.content] * 3)
+        expected = 2 * a + .5 * reflected
+        np.testing.assert_allclose(vector, expected / np.linalg.norm(expected), atol=1e-6)
+        self.recognizer.alignCrop.side_effect = [plain, bright, plain]
+        self.recognizer.feature.side_effect = [a[None], b[None], a[None]]
+        with self.assertRaises(HTTPException) as raised:
+            service.consistent_probe(self.engine, [self.content] * 3)
+        self.assertEqual(raised.exception.detail['code'], 'UNSTABLE_CAPTURE')
+
+    def test_burst_under_uniform_light_preserves_normalized_mean(self):
+        a, b = np.eye(128, dtype=np.float32)[:2]
+        second = .8 * a + .6 * b
+        self.recognizer.feature.side_effect = [a[None], second[None], a[None]]
+        vector = service.consistent_probe(self.engine, [self.content] * 3)
+        expected = 2 * a + second
+        np.testing.assert_allclose(vector, expected / np.linalg.norm(expected), atol=1e-6)
+
     def assert_error(self, content, code, status=422):
         with self.assertRaises(HTTPException) as raised:
             self.engine.extract_embedding(content)

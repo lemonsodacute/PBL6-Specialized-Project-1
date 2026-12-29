@@ -8,7 +8,7 @@ function overlaps(a, b) {
 }
 
 // YOLO26n lan4, [1, 4+6, 8400]: cx, cy, w, h, then class probabilities.
-export function detectObjects(data, width, height, padX, padY) {
+export function detectObjects(data, width, height, padX, padY, faceBox) {
   const count = 8400;
   if (data.length !== 10 * count) throw Error('Incompatible detector');
   const candidates = [];
@@ -18,7 +18,7 @@ export function detectObjects(data, width, height, padX, padY) {
       const value = data[(4+j)*count+i];
       if (value > score) { score=value; id=j; }
     }
-    if (id < 0) continue;
+    if (id < 0 || (id === 4 && score < .50)) continue;
     const cx=data[i]-padX, cy=data[i+count]-padY;
     const dx=data[i+2*count]/2, dy=data[i+3*count]/2;
     const bbox=[(cx-dx)/width,(cy-dy)/height,(cx+dx)/width,(cy+dy)/height].map(clamp);
@@ -33,7 +33,15 @@ export function detectObjects(data, width, height, padX, padY) {
   // A single person and their laptop are allowed by the server policy.
   const candidate = kept.filter(b=>b.class_id===0).length > 1 ||
     kept.some(b=>[1,2,4,5].includes(b.class_id));
-  return {candidate, boxes:kept.map(({class_id,bbox})=>({class_id,bbox}))};
+  // Hide ambiguous eyewear in the live overlay only. The server still
+  // receives the candidate for independent verification and human review.
+  const visible = kept.filter(({class_id, bbox}) => {
+    if (class_id !== 4 || !faceBox) return true;
+    const [l,t,r,b]=faceBox;
+    const x=(bbox[0]+bbox[2])/2, y=(bbox[1]+bbox[3])/2;
+    return !(x>=l+.07*(r-l) && x<=r-.07*(r-l) && y>=t+.22*(b-t) && y<=t+.57*(b-t));
+  });
+  return {candidate, boxes:visible.map(({class_id,bbox})=>({class_id,bbox}))};
 }
 
 function iris(points, a, b, center, top, bottom, width, height) {
@@ -100,5 +108,20 @@ export function createFaceGate() {
       Math.abs(h)>=.23 || Math.abs(v)>=.19;
     // Do not label the direction of a suspected event until the server verifies it.
     return candidate ? {candidate,face} : {candidate,face,head:'HEAD_NEUTRAL',eyes:'GAZE_CENTER'};
+  };
+}
+
+// Keep face checks on every sample. Under steady input, alternate detector
+// frames; never skip twice or defer an object check after a slow round trip.
+export function createObjectSchedule() {
+  let last = -Infinity, skipped = false;
+  return (now, urgent) => {
+    if (!urgent && !skipped && now - last < 350) {
+      skipped = true;
+      return false;
+    }
+    last = now;
+    skipped = false;
+    return true;
   };
 }

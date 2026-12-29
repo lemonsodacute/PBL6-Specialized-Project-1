@@ -283,6 +283,33 @@ class CalibratedGazeDirectionTests(TestCase):
         self.assertEqual([i.event_type for i in incidents], ['gaze_away', 'gaze_away'])
         self.assertNotEqual(incidents[0].metadata.incident_id, incidents[1].metadata.incident_id)
 
+    def test_absence_with_slow_camera_and_recovery(self):
+        config = ModelConfig.model_validate(local_models()['local_gaze'])
+        context = AdapterContext(uuid4(), uuid4(), uuid4())
+        start = datetime.now(timezone.utc)
+        missing = Gaze(status='OK', face_detected=False, raw_status='KHONG_THAY_MAT')
+
+        def run(times, present_at=()):
+            adapter, policy = LocalWorkerAdapter('gaze'), TemporalPolicy()
+            warnings = []
+            for ms in times:
+                stamp = start + timedelta(milliseconds=ms)
+                sample = self.gaze() if ms in present_at else missing
+                raw = adapter.gaze_predictions(sample, stamp)
+                warnings.extend(policy.normalize(context, 'local_gaze', config, raw, observed_at=stamp))
+            return [e.event_type for e in warnings]
+
+        for gap in (250, 510, 680, 830, 1000, 1200):
+            with self.subTest(gap=gap):
+                self.assertEqual(run(range(0, 7600, gap)), ['face_not_detected'])
+        self.assertEqual(run([0, 1000, 1999]), [])
+        self.assertEqual(run([0, 1000, 2201, 3201]), [])
+        self.assertEqual(run([0, 1500, 3000, 4500]), [])
+        self.assertEqual(run([0, 800, 1600, 2400, 3200], {1600}), [])
+        self.assertEqual(run(range(0, 7000, 1000), {3000}), ['face_not_detected'] * 2)
+        self.assertEqual(config.policies['head_turned'].maximum_gap_ms, 600)
+        self.assertEqual(config.policies['gaze_away'].maximum_gap_ms, 600)
+
     def test_missing_face_keeps_absence_alert_and_never_invents_eye_direction(self):
         adapter = LocalWorkerAdapter('gaze')
         config = ModelConfig.model_validate(local_models()['local_gaze'])

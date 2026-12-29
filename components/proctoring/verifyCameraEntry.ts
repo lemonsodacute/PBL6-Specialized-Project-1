@@ -1,3 +1,4 @@
+import { captureIdentityPhotos } from '@/components/identity/captureLiveFrame';
 import { api } from '@/lib/api';
 import { entryMismatchMessage } from '@/lib/identity';
 import type { ExamMedia } from './useExamMedia';
@@ -11,10 +12,14 @@ export async function verifyCameraEntry(
   captureFrame: ExamMedia['captureFrame'],
   setNeutral: (progress: GazeCalibrationProgress | null) => void,
   active: () => boolean,
+  withGlasses = false,
 ) {
-  const frame = await captureFrame();
+  const [frame, ...extra] = await captureIdentityPhotos(withGlasses,
+    () => captureFrame(true, withGlasses ? 'glasses' : 'identity'), active);
   if (!active()) return;
-  const proof = await api.identity.verifyEntry(examId, frame, consent);
+  if (!frame || (withGlasses && extra.length !== 2)) throw new Error('Hãy chụp lại đủ số ảnh xác minh.');
+  const proof = await api.identity.verifyEntry(examId, frame, consent, extra);
+  extra.length = 0;
   if (!active()) return;
   if (!proof.verified || proof.status !== 'verified') throw new Error(entryMismatchMessage);
   if (!proof.id) throw new Error('Chưa nhận được xác nhận danh tính. Vui lòng thử lại.');
