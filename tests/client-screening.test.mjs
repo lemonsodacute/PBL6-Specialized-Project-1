@@ -83,7 +83,7 @@ test('local preview distinguishes head and eye directions, including partially o
   assert.equal(gate({face:{status:'missing'}}).head,undefined);
 });
 
-test('independent live prompts require consecutive observations, clear after absence or timeout',()=>{
+test('medium-confidence live prompts require consecutive observations and clear after absence or timeout',()=>{
   const check=createReminders();
   const boxes=[0,0,1,2].map((class_id,i)=>({class_id,bbox:[.2*i,0,.2*i+.1,.3],score:.65}));
   assert.deepEqual(check(boxes,0),[]);
@@ -92,4 +92,45 @@ test('independent live prompts require consecutive observations, clear after abs
   assert.deepEqual(check([],600),[]);
   assert.deepEqual(check(boxes,900),[]);
   assert.deepEqual(check(boxes,3001),[]);
+});
+
+test('strong book/phone prompt on first inference, independent objects remain distinct',()=>{
+  const check=createReminders();
+  const book={class_id:1,bbox:[0,0,.4,.6],score:.70};
+  const phone={class_id:2,bbox:[.5,0,.8,.6],score:.78};
+  assert.deepEqual(check([book,phone],0).sort(),['book','phone']);
+  assert.deepEqual(check([{...phone,bbox:book.bbox}],250),['handheld']);
+  assert.deepEqual(check([{...phone,bbox:book.bbox}],500),['handheld']);
+  assert.deepEqual(check([{...phone,bbox:book.bbox}],1100),['phone']);
+});
+test('same-anchor, overlapping and low-score handhelds cannot produce competing prompts',()=>{
+  const raw=new Float32Array(84000);
+  for (const [i,v] of [300,320,100,130].entries()) raw[i*8400]=v;
+  raw[5*8400]=.71; raw[6*8400]=.55;
+  const result=detectObjects(raw,640,480,0,80,null,createReminders());
+  assert.equal(result.candidate,true);
+  assert.deepEqual(result.reminders,['handheld']);
+  assert.equal(result.boxes[0].class_id,6);
+  const box=(id,x=.2,score=.75)=>({class_id:id,bbox:[x,.2,x+.2,.6],score});
+  const check=createReminders();
+  assert.deepEqual(check([box(1),box(2)],100),['handheld']);
+  assert.deepEqual(check([box(1),box(3)],300),[]);
+  assert.deepEqual(check([box(1,.2,.46)],500),[]);
+  assert.deepEqual(check([box(1,.65,.46)],700),[]);
+  assert.deepEqual(check([box(1,.65,.46)],900),['handheld']);
+});
+test('downward eye movement follows the eye corners even if lids move too; blinks reset it',()=>{
+  const gate=createFaceGate();
+  const neutral={values:[0,0,0,0,.08],cornerY:[-.07,-.07],down:.08};
+  for(let i=0;i<8;i++)gate(neutral,i*200);
+  const down={...neutral,cornerY:[-.01,-.02],down:.60};
+  assert.equal(gate(down,2000).candidate,true);
+  assert.equal(gate(down,2200).eyes,'GAZE_DOWN');
+  assert.equal(gate({pose:[0,-14,0],face:{status:'eyes'}},2300).eyes,undefined);
+  assert.equal(gate(down,2500).eyes,'GAZE_CENTER');
+  assert.equal(gate(neutral,2700).eyes,'GAZE_CENTER');
+  assert.equal(gate({...neutral,down:.7},2900).eyes,'GAZE_CENTER');
+  const nod=gate({...neutral,values:[0,-18,0,0,.08]},3100);
+  assert.equal(nod.head,'HEAD_DOWN');
+  assert.equal(nod.eyes,'GAZE_CENTER');
 });

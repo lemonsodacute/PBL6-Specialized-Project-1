@@ -737,7 +737,9 @@ class LiveProctorPipelineTests(TestCase):
         for tick in (0, 1100):
             self.assertEqual(self.frame(tick).status_code, 200)
         self.assertEqual(self.client.get(self.base+'/warnings', headers=self.headers).json()['data'], [])
-        self.assertEqual(self.frame(2200).status_code, 200)
+        last_frame = self.frame(2200)
+        self.assertEqual(last_frame.status_code, 200)
+        self.assertTrue(last_frame.json()['data']['warnings_changed'])
         warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
         self.assertEqual({r['event_type'] for r in warnings}, {'object_phone','object_book','person_in_background'})
         self.assertEqual(sum(bool(r.get('awaiting_confirmation')) for r in warnings), 2)

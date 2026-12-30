@@ -52,6 +52,8 @@ function loadAcknowledgements(attemptId: string): AcknowledgedWarnings {
 }
 
 export function useStudentWarnings(attemptId: string, enabled: boolean) {
+  const pendingRefresh = useRef<(() => void) | null>(null);
+  const refreshWarnings = useCallback(() => pendingRefresh.current?.(), []);
   const [stored, setStored] = useState<StoredWarning[]>([]);
   const [browser, setBrowser] = useState<BrowserWarning[]>([]);
   const [acknowledged, setAcknowledged] = useState<AcknowledgedWarnings | null>(null);
@@ -62,7 +64,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   }, [attemptId]);
   useEffect(() => {
     if (!enabled) return;
-    let disposed = false, busy = false;
+    let disposed = false, busy = false, queued = false;
     const refresh = async () => {
       if (disposed || busy || document.visibilityState === 'hidden') return;
       busy = true;
@@ -71,12 +73,19 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
         if (!Array.isArray(result.data)) throw new Error('Invalid student warnings');
         if (!disposed) { setStored(result.data); setUnavailable(false); }
       } catch { if (!disposed) setUnavailable(true); }
-      finally { busy = false; }
+      finally {
+        busy = false;
+        if (queued) { queued = false; void refresh(); }
+      }
+    };
+    pendingRefresh.current = () => {
+      if (busy) queued = true;
+      else void refresh();
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
     window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh);
-    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+    return () => { disposed = true; pendingRefresh.current = null; clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, [attemptId, enabled]);
   useEffect(() => {
     if (acknowledged?.attemptId !== attemptId) return;
@@ -124,7 +133,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
     });
   }, [attemptId, pending]);
 
-  return { attemptId, warnings, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
+  return { attemptId, warnings, refreshWarnings, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
 }
 
 export function StudentWarnings({ state, visible = true }: { state: ReturnType<typeof useStudentWarnings>; visible?: boolean }) {

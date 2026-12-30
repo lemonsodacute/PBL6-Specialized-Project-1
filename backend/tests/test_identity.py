@@ -28,7 +28,7 @@ def upload(content=b'photo', content_type='image/jpeg'):
 
 class IdentityTests(TestCase):
     def setUp(self):
-        self.user = SimpleNamespace(id=uuid4(), role=UserRole.student, is_active=True, identity_profile_status='VERIFIED',
+        self.user = SimpleNamespace(id=uuid4(), role=UserRole.student, is_active=True, deleted_at=None, identity_profile_status='VERIFIED',
             identity_profile_version=1, student_card_status='VERIFIED', student_code='001IT123', full_name='Synthetic Student')
         self.now = datetime.now(timezone.utc)
         self.reference = SimpleNamespace(id=uuid4(), status='ACTIVE', created_at=self.now - timedelta(hours=1))

@@ -215,7 +215,7 @@ class GazeAndHeadTracker:
             return invalid('eyes')
         scores = {category.category_name: category.score for category in result.face_blendshapes[0]}
         try:
-            # Blendshapes only guard blink/occlusion; directions use iris geometry.
+            # Check both open eyes before using any downward movement hint.
             _, _, blink = eye_from_blendshapes(scores)
             if blink:
                 return Gaze(status='OK', face_detected=True, face_bbox=bbox, tracking_valid=False,
@@ -228,5 +228,6 @@ class GazeAndHeadTracker:
             return invalid('eyes')
         return Gaze(status='OK', face_detected=True, face_bbox=bbox, yaw=yaw, pitch=pitch, roll=roll,
                     gaze_ratio=ratio, eye_h=eye_h, eye_v=eye_v, blink=blink,
+                    binocular_down=min(scores['eyeLookDownLeft'], scores['eyeLookDownRight']),
                     measurement_source='iris_pnp', reference_pose=reference_pose,
                     **irises, raw_status='UNCALIBRATED')

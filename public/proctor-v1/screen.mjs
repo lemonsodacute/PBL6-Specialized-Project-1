@@ -22,7 +22,10 @@ export function detectObjects(data, width, height, padX, padY, faceBox, reminder
     const cx=data[i]-padX, cy=data[i+count]-padY;
     const dx=data[i+2*count]/2, dy=data[i+3*count]/2;
     const bbox=[(cx-dx)/width,(cy-dy)/height,(cx+dx)/width,(cy+dy)/height].map(clamp);
-    if (bbox[2]>bbox[0] && bbox[3]>bbox[1]) candidates.push({class_id:id,bbox,score});
+    if (bbox[2]<=bbox[0] || bbox[3]<=bbox[1]) continue;
+    // Keep the competing score on the SAME anchor before non-maximum suppression.
+    const rival = id===1 || id===2 ? data[(4+3-id)*count+i] : 0;
+    candidates.push({class_id:id,bbox,score,ambiguous:rival>=.25 && rival>=.55*score});
   }
   const kept = [];
   for (const box of candidates.sort((a,b)=>b.score-a.score)) {
@@ -41,7 +44,11 @@ export function detectObjects(data, width, height, padX, padY, faceBox, reminder
     const x=(bbox[0]+bbox[2])/2, y=(bbox[1]+bbox[3])/2;
     return !(x>=l+.07*(r-l) && x<=r-.07*(r-l) && y>=t+.22*(b-t) && y<=t+.57*(b-t));
   });
-  return {candidate, ...(reminders ? {reminders:reminders(visible,performance.now())} : {}), boxes:visible.map(({class_id,bbox})=>({class_id,bbox}))};
+  const prompts = reminders?.(visible, performance.now());
+  // The neutral display label is browser-only. Never send a guessed class.
+  const boxes=visible.filter(b=>!b.hidden).map(({class_id,bbox,ambiguous})=>
+    ({class_id:ambiguous ? 6 : class_id,bbox}));
+  return {candidate, ...(prompts ? {reminders:prompts} : {}), boxes};
 }
 
 function iris(points, a, b, center, top, bottom, width, height) {
@@ -53,7 +60,8 @@ function iris(points, a, b, center, top, bottom, width, height) {
   const aperture=(down(bottom[0])+down(bottom[1]))/2-upper;
   if (aperture/span<.10 || aperture/span>.65) return null;
   return [1-2*((x(center)-x(a))*dx+(y(center)-y(a))*dy)/(span*span),
-          1-2*(down(center)-upper)/aperture];
+          1-2*(down(center)-upper)/aperture,
+          (down(center)-down(a))/span];
 }
 
 export function faceSample(result, width, height) {
@@ -63,7 +71,10 @@ export function faceSample(result, width, height) {
   const xs=points.map(p=>p.x), ys=points.map(p=>p.y);
   const bounds=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
   const bbox=bounds.map(clamp);
-  if (bounds.some((v,i)=>v!==bbox[i])) return {candidate:true,face:{status:'out_of_frame',bbox}};
+  const partial=bounds.some((v,i)=>v!==bbox[i]);
+  // With a cropped chin still show a usable head pose, never learn a baseline.
+  if (partial && (bounds[0]<0 || bounds[1]<0 || bounds[2]>1 || bounds[3]>1.15))
+    return {candidate:true,face:{status:'out_of_frame',bbox}};
   const m=result.facialTransformationMatrixes?.[0]?.data;
   if (!m || m.length!==16 || points.length<478) return {candidate:true,face:{status:'landmarks',bbox}};
   const right=iris(points,33,133,468,[159,158],[145,153],width,height);
@@ -74,8 +85,13 @@ export function faceSample(result, width, height) {
   const pose=[Math.atan2(m[2],Math.hypot(m[0],m[1]))*degrees,
               -Math.atan2(m[6],m[10])*degrees,Math.atan2(-m[1],m[0])*degrees];
   if (!pose.every(Number.isFinite)) return {candidate:true,face:{status:'pose',bbox}};
-  if (!left || !right) return {candidate:true,face:{status:'eyes',bbox},pose};
-  return {face:{status:'detected',bbox}, values:[...pose,(left[0]+right[0])/2,(left[1]+right[1])/2]};
+  if (partial) return {candidate:true,face:{status:'out_of_frame',bbox},pose};
+  const scores=Object.fromEntries((result.faceBlendshapes?.[0]?.categories ?? []).map(c=>[c.categoryName,c.score]));
+  const blink=Math.max(scores.eyeBlinkLeft ?? 0,scores.eyeBlinkRight ?? 0)>.50;
+  if (blink || !left || !right || [left,right].some(a=>!a.every(Number.isFinite) ||
+      Math.abs(a[0])>1.3 || Math.abs(a[1])>1.3)) return {candidate:true,face:{status:'eyes',bbox},pose};
+  const down=Math.min(scores.eyeLookDownLeft ?? 0,scores.eyeLookDownRight ?? 0);
+  return {face:{status:'detected',bbox},down,cornerY:[left[2],right[2]],values:[...pose,(left[0]+right[0])/2,(left[1]+right[1])/2]};
 }
 
 // Preview in the student's anatomical coordinates. These labels never enter
@@ -95,40 +111,50 @@ function directions([yaw,pitch,roll,h,v]) {
   return {head,eyes};
 }
 
-// Keep weak proposals available for verification, but require repeat observations
-// before prompting. Skipped detector frames are not negative observations.
+// A strong single detection can prompt immediately. Require a spatial match
+// for weaker hits. An unstable label is a reason to ask, never to penalize.
 export function createReminders() {
-  const seen = new Map();
+  let previous=[], peopleAt=-Infinity;
   return (boxes, now) => {
-    const current = new Set();
-    if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2) current.add('people');
-    for (const box of boxes) {
-      if (box.score<.50 || ![1,2].includes(box.class_id)) continue;
-      if (boxes.some(b=>b.class_id!==box.class_id && [1,2,3].includes(b.class_id)
-          && b.score>=.5 && overlaps(box.bbox,b.bbox))) continue;
-      current.add(box.class_id===1?'book':'phone');
+    const prompts=new Set();
+    if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2) {
+      if (now>peopleAt && now-peopleAt<=2000) prompts.add('people');
+      peopleAt=now;
+    } else peopleAt=-Infinity;
+    const handheld=boxes.filter(b=>[1,2].includes(b.class_id)).sort((a,b)=>b.score-a.score);
+    const current=[];
+    for (const box of handheld) {
+      const {bbox,score,class_id:id}=box;
+      if (current.some(hit=>overlaps(bbox,hit.bbox)) ||
+          boxes.some(b=>b.class_id===3 && b.score>=.35 && overlaps(bbox,b.bbox))) {
+        box.hidden=true;
+        continue;
+      }
+      const prev=previous.find(hit=>now>hit.time && now-hit.time<=900 && overlaps(bbox,hit.bbox));
+      const conflict=box.ambiguous || handheld.some(b=>b.class_id!==id && b.score>=.30 &&
+        b.score>=.55*score && overlaps(bbox,b.bbox)) || (prev && prev.id!==id && prev.score>=.4);
+      const uncertainUntil=conflict ? now+800 : (prev?.uncertainUntil ?? 0);
+      current.push({bbox,id,score,time:now,uncertainUntil});
+      box.ambiguous=now<uncertainUntil || score<.50;
+      if (score>=.66 || (score>=.40 && prev?.score>=.40)) {
+        prompts.add(box.ambiguous ? 'handheld' : id===1 ? 'book' : 'phone');
+      }
     }
-    for (const key of seen.keys()) if (!current.has(key)) seen.delete(key);
-    const prompts=[];
-    for (const key of current) {
-      const prev=seen.get(key);
-      if (prev!==undefined && now>prev && now-prev<=2000) prompts.push(key);
-      seen.set(key,now);
-    }
-    return prompts;
+    previous=current;
+    return [...prompts];
   };
 }
 
 // Freeze a local relative reference only from plausible neutral samples.
 // This is a sensitive prefilter, not the authoritative server calibration.
 export function createFaceGate() {
-  let baseline=null, samples=[];
+  let baseline=null, samples=[], corners=[], neutralCorners=null, lastDown=-Infinity;
   const limits=[18,12,15,.25,.22];
   const spread=[6,6,6,.12,.12];
-  return sample=>{
+  return (sample, now=performance.now())=>{
     const {values, face}=sample;
     if (!values || !values.every(Number.isFinite)) {
-      samples=[];
+      samples=[]; corners=[]; lastDown=-Infinity;
       const pose=sample.pose;
       if (pose?.length===3 && pose.every(Number.isFinite)) {
         const {head}=directions(pose.map((v,i)=>v-(baseline?.[i]??0)));
@@ -137,22 +163,37 @@ export function createFaceGate() {
       return {face,candidate:true};
     }
     if (!baseline) {
-      if (values.some((v,i)=>Math.abs(v)>limits[i])) {
-        samples=[]; return {face,candidate:true,...directions(values)};
+      if (sample.down>=.50 || values.some((v,i)=>Math.abs(v)>limits[i])) {
+        samples=[]; corners=[];
+        return {face,candidate:true,...directions(values)};
+
       }
-      samples.push(values);
+      samples.push(values); corners.push(sample.cornerY);
       if (samples.length<7) return {face,candidate:false,initializing:true};
       const columns=values.map((_,i)=>samples.map(row=>row[i]).sort((a,b)=>a-b));
       if (columns.some((col,i)=>col[5]-col[1]>spread[i])) {
-        samples.shift(); return {face,candidate:true,initializing:true};
+        samples.shift(); corners.shift(); return {face,candidate:true,initializing:true};
       }
       baseline=columns.map(col=>col[3]);
+      if (corners.every(c=>c?.length===2)) {
+        neutralCorners=[0,1].map(i=>corners.map(c=>c[i]).sort((a,b)=>a-b)[3]);
+      }
+      corners=[];
       samples=[];
     }
     const [yaw,pitch,roll,h,v]=values.map((n,i)=>n-baseline[i]);
     const candidate=Math.abs(yaw)>=13 || Math.abs(pitch)>=10 || Math.abs(roll)>=17 ||
       Math.abs(h)>=.23 || Math.abs(v)>=.19;
-    return {candidate,face,...directions([yaw,pitch,roll,h,v])};
+    const reading=directions([yaw,pitch,roll,h,v]);
+    // The upper eyelid follows the iris down. Check motion relative to the
+    // corners plus both eyeLookDown scores, separately from head pitch.
+    const lower=neutralCorners && sample.cornerY?.length===2 &&
+      sample.cornerY.every((y,i)=>y-neutralCorners[i]>=.025);
+    const down=sample.down>=.48 && Math.abs(yaw)<18 && Math.abs(pitch)<16 &&
+      Math.abs(h)<.23 && (lower || v<=-.09);
+    if (down && now>lastDown && now-lastDown<=800) reading.eyes='GAZE_DOWN';
+    lastDown=down ? now : -Infinity;
+    return {candidate:candidate || down,face,...reading};
   };
 }
 

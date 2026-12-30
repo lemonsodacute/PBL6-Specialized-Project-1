@@ -294,7 +294,7 @@ class ProctorAlertsTests(TestCase):
         row=self.db.get(ProctorModelHealth,'fixture_model');row.updated_at=datetime.now(timezone.utc)-timedelta(minutes=2);self.db.commit()
         self.assertEqual(self.call('GET',f'/exams/{f.exam.id}/health').json()['data']['modules'][0]['status'],'UNAVAILABLE')
 
-    def test_camera_input_uses_registered_adapter_and_student_gets_only_transport_ack(self):
+    def test_camera_input_returns_only_transport_ack_and_visible_warning_refresh_flag(self):
         from io import BytesIO
         from PIL import Image
         from app.proctoring.adapters import factories,register_model
@@ -310,7 +310,9 @@ class ProctorAlertsTests(TestCase):
         self.assertEqual(self.call('POST',f'/sessions/{f.progress.id}',actor=f.active).status_code,200)
         image=BytesIO();Image.new('RGB',(2,2)).save(image,format='JPEG')
         response=self.call('POST',f'/sessions/{f.progress.id}/frame',actor=f.active,files={'frame':('camera.jpg',image.getvalue(),'image/jpeg')})
-        self.assertEqual(response.status_code,200,response.text);self.assertEqual(response.json()['data'],{'processed':True})
+        self.assertEqual(response.status_code,200,response.text)
+        # Refresh is a boolean hint only. Do not send the event, score, evidence or review state.
+        self.assertEqual(response.json()['data'],{'processed':True,'warnings_changed':True})
         event=self.call('GET',f'/exams/{f.exam.id}/events').json()['data'][0]
         self.assertEqual(event['source'],'MULTI_PERSON');self.assertEqual(float(event['confidence']),.9)
         self.assertEqual(self.call('DELETE',f'/sessions/{f.progress.id}/input',actor=f.active).status_code,200)

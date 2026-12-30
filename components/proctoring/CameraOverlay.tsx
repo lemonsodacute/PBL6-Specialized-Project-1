@@ -2,11 +2,13 @@
 
 import { useEffect, useState, type MutableRefObject } from 'react';
 
+import { createPortal } from 'react-dom';
+import styles from './StudentWarnings.module.css';
 import { FaceFrame, faceHint, type FacePreview } from './FaceFrame';
 
 const classes = [
   ['Người', '#59d7ff'], ['Sách', '#ffb75b'], ['Điện thoại', '#ff90a5'],
-  ['Laptop', '#c8afff'], ['Nghi tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'],
+  ['Laptop', '#c8afff'], ['Nghi tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'], ['Chưa rõ vật dụng', '#ffdf59'],
 ] as const;
 const directions: Record<string, string> = {
   HEAD_LEFT: 'Đầu quay trái', HEAD_RIGHT: 'Đầu quay phải', HEAD_UP: 'Đầu ngẩng lên', HEAD_DOWN: 'Đầu cúi xuống',
@@ -54,25 +56,36 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
   const tone = hint ? 'lost' : centered ? 'center' : away ? 'away' : 'waiting';
   const direction = [head, eyes].map(key => key && Object.hasOwn(directions, key) ? directions[key] : '').filter(Boolean).join(' · ');
   const [reminders, setReminders] = useState<string[]>([]);
+  const handheld = reminders.includes('handheld') || reminders.includes('phone') || reminders.includes('book');
   const prompt = [
     reminders.includes('people') && 'Có nhiều người trong khung hình. Chỉ giữ một người trước camera.',
-    reminders.includes('phone') && 'Có thể có điện thoại. Vui lòng cất điện thoại.',
-    reminders.includes('book') && 'Có thể có sách. Hãy kiểm tra quy định tài liệu.',
+    reminders.includes('handheld') && 'Camera nghi có sách hoặc điện thoại.',
+    reminders.includes('phone') && 'Camera nghi có điện thoại.',
+    reminders.includes('book') && 'Camera nghi có sách.',
   ].filter(Boolean).join(' ');
-  const reminder = prompt ? <div className="camera-direction" data-tone="lost" role="alert">{prompt}</div> : null;
-  const reading = hint && face?.status === 'eyes' && direction ? direction + ' · Chưa thấy rõ mắt'
+  // This immediate prompt never takes focus or records an incident.
+  const reminder = prompt && handheld ? createPortal(
+    <div className={styles.livePrompt} role="alert" data-testid="camera-live-prompt">
+      <strong>{prompt}</strong> Hãy cất vật dụng không được phép sử dụng.
+    </div>, document.fullscreenElement ?? document.body)
+    : prompt ? <div className="camera-direction" data-tone="lost" role="alert">{prompt}</div> : null;
+  const reading = hint && direction && (face?.status === 'eyes' || face?.status === 'out_of_frame') ? direction + ' · ' + (face.status === 'eyes' ? 'Chưa thấy rõ mắt' : hint)
     : hint || direction || (gaze?.update.initializing ? 'Đang lấy mốc nhìn thẳng…' : 'Đang đo hướng nhìn…');
   const [tracking, setTracking] = useState(false);
   // Keep high-frequency camera updates local to this component. Providers
   // sample at different intervals, so a skipped sample must not erase the other.
   useEffect(() => {
-    let boxTimer: number, gazeTimer: number;
+    let boxTimer: number, gazeTimer: number, promptTimer: number;
     sink.current = (update, ratio) => {
       if (!update || Array.isArray(update.boxes)) {
         window.clearTimeout(boxTimer);
         const raw = Array.isArray(update?.raw_boxes) ? update.raw_boxes.slice(0, 32).filter(validBox) : undefined;
         setCanInspect(Boolean(raw));
-        setReminders(update?.reminders ?? []);
+        if (!update || update.reminders?.length) {
+          window.clearTimeout(promptTimer);
+          setReminders(update?.reminders ?? []);
+          if (update) promptTimer = window.setTimeout(() => setReminders([]), 1250);
+        }
         setFrame(update ? { normal: (update.boxes ?? []).slice(0, 32).filter(validBox), raw, ratio } : null);
         boxTimer = window.setTimeout(() => { setFrame(null); setReminders([]); }, 2300);
       }
@@ -83,7 +96,7 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
         gazeTimer = window.setTimeout(() => { setGaze(null); setTracking(false); }, 2300);
       }
     };
-    return () => { sink.current = null; window.clearTimeout(boxTimer); window.clearTimeout(gazeTimer); };
+    return () => { sink.current = null; window.clearTimeout(promptTimer); window.clearTimeout(boxTimer); window.clearTimeout(gazeTimer); };
   }, [sink]);
 
   if (collapsed) {

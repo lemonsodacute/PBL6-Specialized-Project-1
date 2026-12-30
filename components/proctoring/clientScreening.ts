@@ -14,13 +14,17 @@ export function supportedProfile(input?: ClientProfile): input is ClientProfile 
 
 // One pending request at most. A hung worker must never silently disable monitoring.
 export class ClientScreening {
-  private worker = new Worker('/proctor-v1/worker.js?v=4', { name: 'exam-screening' });
+  private worker = new Worker('/proctor-v1/worker.js?v=5', { name: 'exam-screening' });
   private rejectPending?: () => void;
   private closed = false;
+  loaded = false;
   readonly ready: Promise<boolean>;
   private lastCandidate = -Infinity;
   constructor(readonly profile: ClientProfile) {
-    this.ready = this.request({ config: profile }, 20000).then(reply => reply?.ready === true, () => false);
+    this.ready = this.request({ config: profile }, 20000).then(reply => {
+      this.loaded = !this.closed && reply?.ready === true;
+      return this.loaded;
+    }, () => false);
   }
   private request(data: {config?: ClientProfile; bitmap?: ImageBitmap}, timeout: number, onFace?: (face: Screening['preview']) => void) {
     return new Promise<Screening & { ready?: boolean }>((resolve, reject) => {

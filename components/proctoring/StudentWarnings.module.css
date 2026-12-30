@@ -78,3 +78,25 @@
   .dialog { padding: 20px 16px; border-radius: 16px; }
   .dialog h2 { font-size: 19px; }
 }
+
+.livePrompt {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1280;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 11px 18px;
+  border-radius: 12px;
+  border: 1px solid #e7ac49;
+  background: #fff7df;
+  box-shadow: 0 4px 16px #35260b22;
+  color: #683707;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+}
+.livePrompt strong { display: block; font-size: 16px; }

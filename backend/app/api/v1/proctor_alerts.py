@@ -483,7 +483,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     # delayed rolling alert, a neutral frame now is not evidence of earlier gaze.
     gaze_frames = runtime.gaze_evidence(attempt_id, observed_at)
     def save():
-        changes=[]; created_files=[]; accepted=False
+        changes=[]; created_files=[]; accepted_ids=[]
         try:
             attempt,exam=student_attempt(db,attempt_id,user)  # Recheck submit/expiry during inference.
             if context.gaze_baseline is None:
@@ -495,7 +495,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
                 diagnostic('event_persistence', trace=trace, event_type=event.event_type, created=result.created,
                     duplicate=result.duplicate, suppressed=result.suppressed)
                 if result.event and not result.duplicate:
-                    accepted=True
+                    accepted_ids.append(result.event.id)
                     if event.provider == 'local_gaze' and event.event_type == 'gaze_repeated':
                         evidence_frames = gaze_frames
                     else:
@@ -508,14 +508,19 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
             # Acquire shared health rows in a consistent order across attempts.
             for provider,state,code in sorted(states, key=lambda state: state[0] or ''):
                 if provider and domain.touch_health(db,provider,state,code): changes.append(realtime.health_change(db,provider,exam))
-            if accepted:
+            if accepted_ids:
                 proctor_lock.enforce(db, attempt_id)
+            # Do not expose review-only events or evidence in a frame response.
+            visible = bool(accepted_ids) and db.scalar(select(DetectionEvent.id).where(
+                DetectionEvent.attempt_id == attempt_id, DetectionEvent.id.in_(accepted_ids),
+                DetectionEvent.is_simulated.is_(False), proctor_lock.active_student_alert()
+            ).limit(1)) is not None
             db.commit()
             diagnostic('frame_committed', trace=trace, changes=len(changes))
-            return changes, attempt.status.value
+            return changes, attempt.status.value, visible
         except Exception:
             db.rollback(); proctor_evidence.discard(created_files); raise
-    try: changes, attempt_status=await run_in_threadpool(save)
+    try: changes, attempt_status, visible=await run_in_threadpool(save)
     except HTTPException as error:
         if error.status_code==409: await runtime.stop(attempt_id)
         raise
@@ -523,6 +528,8 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     # Preview is opt-in and contains no scores, identity, evidence or review state.
     response={'processed':not states or any(state == 'ACTIVE' for _,state,_ in states)}
     if states and all(state == 'ACTIVE' for _,state,_ in states): spot_check.frame_analysed(attempt_id)
+    if visible and attempt_status == 'in_progress':
+        response['warnings_changed'] = True
     if overlay is not None and attempt_status == 'in_progress':
         response['preview'] = overlay
     if attempt_status != 'in_progress':

@@ -56,6 +56,8 @@ class Gaze(Raw):
     iris_right_y: float | None = Field(default=None, ge=-1.3, le=1.3)
     eye_h: float | None = Field(default=None, ge=-1.3, le=1.3)
     eye_v: float | None = Field(default=None, ge=-1.3, le=1.3)
+    # Minimum of both open eyes' downward blendshape scores. Ephemeral only.
+    binocular_down: float | None = Field(default=None, ge=0, le=1)
     blink: bool | None = None
     raw_status: str | None = None
 

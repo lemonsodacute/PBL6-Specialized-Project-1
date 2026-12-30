@@ -5,7 +5,7 @@ const base = new URL('runtime/', self.location.href).href;
 let detector, landmarker, gate, screen, context, pixels, shouldInspect;
 let objectPending = false, reminders;
 async function initialize(config) {
-  screen = await import('./screen.mjs?v=4');
+  screen = await import('./screen.mjs?v=5');
   shouldInspect = screen.createObjectSchedule();
   reminders = screen.createReminders();
   const loadObjects = async () => {
@@ -22,7 +22,7 @@ async function initialize(config) {
     const {FilesetResolver,FaceLandmarker} = await import(base + 'vision_bundle.mjs');
     landmarker = await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base.slice(0,-1)), {
       baseOptions:{modelAssetPath:base+'face.task', delegate:'CPU'},
-      runningMode:'VIDEO', numFaces:2, outputFacialTransformationMatrixes:true,
+      runningMode:'VIDEO', numFaces:2, outputFaceBlendshapes:true, outputFacialTransformationMatrixes:true,
     });
     gate = screen.createFaceGate();
   };

@@ -26,7 +26,7 @@ export function calibrationProgress(value: unknown): GazeCalibrationProgress | n
 }
 
 /** No frame enters React state; no model/cadence means no camera sampling at all. */
-export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void, preview?: PreviewSink, onMode?: (mode: ScreeningMode) => void) {
+export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void, preview?: PreviewSink, onMode?: (mode: ScreeningMode) => void, onWarning?: () => void) {
   useEffect(() => {
     onMode?.(null);
     onCalibrationProgress?.(null);
@@ -135,6 +135,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
           const acknowledgement = await response.json();
           if (acknowledgement?.data?.attempt_status === 'terminated') { disposed = true; stopScreening(); onLocked?.(); return; }
           if (disposed) return;
+          if (acknowledgement?.data?.warnings_changed === true) onWarning?.();
           const overlay = acknowledgement?.data?.preview;
           if (overlay && !localPreview && performance.now() - started < 2300) preview?.current?.(overlay, canvas.width / canvas.height);
           const progress = calibrationProgress(acknowledgement?.data?.gaze_calibration);
@@ -155,7 +156,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     const tick = async () => {
       if (disposed || busy) return;
       if (!uploading && (!interval || Date.now() - checkedAt >= (screening ? 20000 : 60000))) { await capabilities(); return; }
-      if (uploading && (!screening || (screening.profile.gaze && !calibrated))) { schedule(interval || 250); return; }
+      if (uploading && !screening?.loaded) { schedule(interval || 250); return; }
       const source = video.current;
       if (!source || source.readyState < 2 || !source.videoWidth || !source.videoHeight) { diagnose('video_not_ready'); schedule(interval); return; }
       busy = true;
@@ -179,14 +180,17 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         if (!context) throw new Error('Capture unavailable');
         // Capture the unmirrored source; preview CSS transforms must not flip anatomy.
         context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        if (screening && (!screening.profile.gaze || calibrated)) {
+        // Local advice must not wait for the server to collect its neutral frames.
+        // Until calibration completes every available upload slot is still used.
+        if (screening?.loaded) {
           try {
             const local = await screening.inspect(canvas, face => {
               if (!disposed) preview?.current?.(face, canvas.width / canvas.height);
             });
             if (disposed || !screening) return;
-            onMode?.('local');
-            if (!local.verify && !spotFrames) {
+            const collecting = screening.profile.gaze && !calibrated;
+            onMode?.(collecting ? 'calibrating' : 'local');
+            if (!collecting && !local.verify && !spotFrames) {
               // Reserve time for typing and scrolling on slower devices. A
               // candidate bypasses this pause so verification keeps its cadence.
               localCooldown = Math.min(200, Math.round((performance.now() - started) / 2));
@@ -206,7 +210,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         // One upload at a time. Keep giving the student feedback while the
         // previous frame is being verified, without buffering camera images.
         if (uploading) return;
-        const localPreview = Boolean(screening && (!screening.profile.gaze || calibrated));
+        const localPreview = Boolean(screening?.loaded);
         const task = upload(started, localPreview);
         if (!localPreview) await task;
       } catch { warn('frame_unavailable_or_deferred'); unavailable(); failures = Math.min(failures + 1, 5); }
@@ -218,5 +222,5 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       const token = getSessionToken();
       if (token) void fetch(root + path + '/input', { method: 'DELETE', credentials: 'include', keepalive: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     };
-  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked, preview, onMode]);
+  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked, preview, onMode, onWarning]);
 }

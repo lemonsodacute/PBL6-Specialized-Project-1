@@ -215,7 +215,7 @@ test('camera preview draws separate object boxes and head direction and expires 
   });
   await enter(page);
   const camera = page.getByRole('region', { name: 'Thiết bị giám sát' });
-  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Sách', 'Tai nghe']);
+  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Sách', 'Nghi tai nghe']);
   await expect(camera).toContainText('Đầu quay trái · Mắt ở giữa');
   await expect(camera).not.toContainText('Điện thoại');
   const faceRect = camera.locator('.face-frame');
@@ -239,7 +239,7 @@ test('camera preview draws separate object boxes and head direction and expires 
   await expect(camera).not.toContainText('Điện thoại');
   active = false;
   await expect(camera.locator('svg.camera-boxes rect')).toHaveCount(0);
-  await expect(camera).toContainText('Chưa đủ tín hiệu hướng nhìn');
+  await expect(camera.getByLabel('Hướng hiện tại')).toHaveCount(0);
   await expect(camera).not.toContainText('Đầu quay trái');
 });
 
@@ -1150,4 +1150,29 @@ test('client screening switches back to quiet after checking a recorded head tur
   const after=uploads;
   await expect.poll(()=>quiet).toBeGreaterThanOrEqual(before+8);
   expect(uploads).toBe(after);
+});
+
+test('local object advice stays visible during slow server calibration without a penalty', async ({page})=>{
+  const state=await setup(page);
+  await page.route('**/proctor-v1/worker.js*',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:"onmessage=({data})=>{data.bitmap?.close();postMessage(data.config?{ready:true}:{candidate:true,preview:{boxes:[],reminders:['book'],head:'HEAD_NEUTRAL',eyes:'GAZE_DOWN'}})}",
+  }));
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities',route=>respond(route,{data:{
+    enabled:true,frame_interval_ms:200,client_screening:{version:1,objects:true,gaze:true},
+    gaze_calibration:{status:'COLLECTING',valid_frames:0,required_frames:15},
+  }}));
+  let uploads=0;
+  await page.route('**/proctoring/sessions/attempt-ux/frame',async route=>{
+    uploads++;
+    await new Promise(resolve=>setTimeout(resolve,3500));
+    await respond(route,{data:{processed:true}});
+  });
+  await enter(page);
+  await expect(page.getByTestId('camera-live-prompt')).toContainText('Camera nghi có sách');
+  await expect(page.getByLabel('Hướng hiện tại')).toContainText('Mắt nhìn xuống');
+  await expect.poll(()=>uploads).toBeGreaterThan(0);
+  await expect(page.getByTestId('student-warning-overlay')).toHaveCount(0);
+  await page.getByRole('radio').first().check();
+  expect(state.violations).toEqual([]);
 });

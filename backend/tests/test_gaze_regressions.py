@@ -37,6 +37,22 @@ class GazeRegressions(TestCase):
                                                 predictions, observed_at=stamp))
         return events, labels
 
+    def test_downward_eyes_use_two_independent_signals_and_keep_the_duration_gate(self):
+        def iris(y, down, **extra):
+            return reading(measurement_source='iris_pnp', iris_left_x=0., iris_right_x=0.,
+                           iris_left_y=y, iris_right_y=y, eye_v=y, binocular_down=down, **extra)
+        self.run_frames(iris(.06, .10), 20)
+        for sample in (iris(.06, .85), iris(-.08, .15), iris(-.08, .85, blink=True)):
+            events, labels = self.run_frames(sample, 15)
+            self.assertFalse(events)
+            self.assertNotIn('LIEC_XUONG_DUOI', labels)
+        events, labels = self.run_frames(iris(-.08, .65), 6)
+        self.assertIn('LIEC_XUONG_DUOI', labels)
+        self.assertFalse(events)
+        events, _ = self.run_frames(iris(-.08, .65), 14)
+        self.assertEqual([e.event_type for e in events], ['gaze_away'])
+        self.assertNotIn('binocular_down', self.adapter.gaze_baseline)
+
     def test_face_overlay_is_ephemeral_and_never_becomes_an_object_alert(self):
         from app.proctoring.adapters import AdapterRuntime
         instance = AdapterRuntime()

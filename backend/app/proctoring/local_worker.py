@@ -58,7 +58,8 @@ def handheld_candidates(groups, label):
     for box in groups[label]:
         if box.confidence < OBJECT_MIN_CONFIDENCE or not box_area(box.bbox):
             continue
-        conflicts = [b for b in groups[rival] if b.confidence >= OBJECT_MIN_CONFIDENCE
+        conflicts = [b for b in groups[rival] if (b.confidence >= OBJECT_MIN_CONFIDENCE
+                        or b.confidence >= max(.30, .55 * box.confidence))
                      and box_iou(b.bbox, box.bbox) >= .45]
         # One region with competing labels produces at most one review suggestion.
         if any((b.confidence, b.class_id) > (box.confidence, box.class_id) for b in conflicts):
@@ -348,7 +349,8 @@ class LocalWorkerAdapter:
                 # offset. Preserve the existing neutral gate in its original
                 # MediaPipe coordinate system; freeze the actual PnP median.
                 neutral_quality.update(zip(('yaw', 'pitch', 'roll'), observation.reference_pose))
-            if any(abs(neutral_quality[key]) > limit for key, limit in CALIBRATION_LIMITS.items()):
+            if ((source == 'iris_pnp' and (observation.binocular_down or 0.) >= .50)
+                    or any(abs(neutral_quality[key]) > limit for key, limit in CALIBRATION_LIMITS.items())):
                 self.reset_tracking()
                 return neutral
             if self.gaze_calibration_start is None:
@@ -374,6 +376,9 @@ class LocalWorkerAdapter:
             self.gaze_smooth.clear()
             return neutral
 
+        # Keep auxiliary scores out of the frozen geometry and all stored samples.
+        if source == 'iris_pnp':
+            self.gaze_smooth['binocular_down'].append(observation.binocular_down or 0.)
         for key, value in values.items():
             self.gaze_smooth[key].append(value)
         if self.gaze_valid_frames < GAZE_RECOVERY_FRAMES or len(self.gaze_smooth['yaw']) < 3:
@@ -395,6 +400,12 @@ class LocalWorkerAdapter:
                 ex = ey = 0.
             else:
                 ex, ey = sum(dx) / (2 * GAZE_EYE_H_SCALE), sum(dy) / (2 * GAZE_EYE_V_SCALE)
+                # Lids move with the iris. Two open eyes and a measured drop
+                # from the personal baseline can corroborate small excursions.
+                # A blink, head pitch or the auxiliary score alone cannot trigger.
+                if (smooth['binocular_down'] >= .48 and abs(hx) < .9 and abs(hy) < 1.07
+                        and abs(ex) < .65 and max(dy) < -.025 and sum(dy) / 2 <= -.09):
+                    ey = min(ey, -1.01)
         roll = (smooth['roll']-base['roll']) / GAZE_ROLL_THRESHOLD
         strengths = {
             'QUAY_SANG_PHAI': max(0., hx), 'QUAY_SANG_TRAI': max(0., -hx),
