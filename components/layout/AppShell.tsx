@@ -7,6 +7,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSupportChat } from '@/components/chat/SupportChatProvider';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthContext';
+import { startStudentList } from '@/lib/student-list-navigation';
 import { AIChatbox } from '@/components/ui/AIChatbox';
 import { LoadingSkeleton } from '@/components/ui/Feedback';
 import { useDialogFocus } from '@/components/ui/useDialogFocus';
@@ -98,7 +99,7 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
   useEffect(() => { setOpen(false); }, [pathname]);
   useEffect(() => {
     const destinations = user.role === 'student'
-      ? ['/student', '/student/classes', '/student/live-classes', '/student/exams', '/student/history', '/student/grades', settingsRoute('student'), helpRoute('student')]
+      ? ['/student', '/student/classes', '/student/live-classes', '/student/exams', '/student/history', '/student/grades', '/student/notebook', '/student/reviews', settingsRoute('student'), helpRoute('student')]
       : (user.role === 'admin' ? adminNavItems : teacherNavigation).flatMap(item => 'children' in item ? item.children.map(child => child.href) : [item.href]).concat([settingsRoute(user.role), helpRoute(user.role), '/notifications']);
     for (const href of new Set(destinations)) if (href) router.prefetch(href);
   }, [router, user.role]);
@@ -125,7 +126,9 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
     const current = active ?? (pathname === href || (href === '/dashboard' && pathname === '/teacher') ||
       (pathname.startsWith('/live-class/') && ['/student/live-classes', '/dashboard/live-classes'].includes(href)) ||
       (!['/student', '/dashboard', '/admin', '/teacher'].includes(href) && pathname.startsWith(`${href}/`)));
-    return <SidebarHint key={href} label={label} enabled={compact && hint}><Link href={href} prefetch={true} className={current ? 'current' : ''} aria-current={current ? 'page' : undefined}><NavigationIcon href={href} /><span className="nav-label">{label}</span>{href === '/admin/messages' && chatUnread > 0 && <span className="support-nav-badge" aria-label={`${chatUnread} tin nhắn chưa đọc`}>{chatUnread > 99 ? '99+' : chatUnread}</span>}<NavigationPending /></Link></SidebarHint>;
+    return <SidebarHint key={href} label={label} enabled={compact && hint}><Link href={href} prefetch={true}
+      onNavigate={student && pathname !== href ? () => startStudentList(href) : undefined}
+      className={current ? 'current' : ''} aria-current={current ? 'page' : undefined}><NavigationIcon href={href} /><span className="nav-label">{label}</span>{href === '/admin/messages' && chatUnread > 0 && <span className="support-nav-badge" aria-label={`${chatUnread} tin nhắn chưa đọc`}>{chatUnread > 99 ? '99+' : chatUnread}</span>}<NavigationPending /></Link></SidebarHint>;
   };
 
   return <div className={`app-shell ${sidebarStyles.shell} ${pageTitleStyles.pageTitles} ${teacher ? teacherStyles.shell : admin ? teacherStyles.headerShell : ''} ${student ? `student-app-shell ${canvasStyles.canvas}` : ''} ${student && pathname === '/student' ? `neo-dashboard-shell ${neoStyles.neoShell}` : ''} ${examFocus ? 'exam-focus-shell' : ''}`} data-role={user.role} data-experience={experience} data-sidebar-collapsed={compact}>

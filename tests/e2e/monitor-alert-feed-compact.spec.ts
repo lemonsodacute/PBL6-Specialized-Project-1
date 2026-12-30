@@ -8,7 +8,7 @@ const student = { id: '44444444-4444-4444-8444-444444444444', full_name: 'Lê Ng
 const baseTime = '2026-11-05T08:38:22Z';
 const id = (n: number) => `55555555-5555-4555-8555-${String(n).padStart(12,'0')}`;
 
-async function mockFeed(page: Page) {
+async function mockFeed(page: Page, locked = false) {
   await uiSession(page, 'teacher');
   const now = Date.now();
   const exam = {id:examId,title:'Kiểm thử luồng cảnh báo',status:'ongoing',
@@ -31,13 +31,18 @@ async function mockFeed(page: Page) {
     'access-control-allow-methods':'GET,POST,OPTIONS,PATCH',
   };
   await page.route(`**/api/v1/exams/${examId}`,route=>route.fulfill({headers,json:{data:exam}}));
-  await page.route('**/api/v1/attempts?**',route=>route.fulfill({headers,json:{data:[{id:attemptId,student,status:'submitted'}],meta:{total:1,page:1,limit:30}}}));
+  await page.route('**/api/v1/attempts?**',route=>route.fulfill({headers,json:{data:[{id:attemptId,student,status:locked?'terminated':'submitted',locked_by_policy:locked,started_at:baseTime}],meta:{total:1,page:1,limit:30}}}));
   await page.route('**/api/v1/proctoring/**',route=>{
     const request=route.request();const url=new URL(request.url()),pathname=url.pathname;
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     if(pathname.endsWith('/health'))return route.fulfill({headers,json:{data:{modules:[],simulator_enabled:false,message:null}}});
     if(pathname.endsWith('/events'))return route.fulfill({headers,json:{
       data:events,meta:{total:events.length,page:1,limit:30,event_types:[...types],
+        lock_reasons:locked && url.searchParams.get('attempt_id')===attemptId ? {
+          attempt_id:attemptId,warning_count:3,threshold:3,locked_at:baseTime,source:'snapshot',
+          items:[{event_id:id(3),event_type:types[2],count:2,first_seen:baseTime,last_seen:baseTime},
+            {event_id:id(2),event_type:types[1],count:1,first_seen:baseTime,last_seen:baseTime}]
+        } : null,
         summary:{total:events.length,new:events.filter(item=>item.status==='NEW').length,reviewed:0,dismissed:0,confirmed:0,high_priority:0,total_students:1,taking:0,submitted:1},exam}
     }});
     const event=events.find(item=>pathname.includes(item.id));
@@ -58,7 +63,7 @@ for(const width of [1440,1024,390])test(`monitoring feed is compact and responsi
   await page.setViewportSize({width,height:900});
   await mockFeed(page);
   await page.goto(`/dashboard/monitor/${examId}`);
-  await expect(page.getByRole('heading',{name:'Luồng cảnh báo'})).toBeVisible({timeout:45_000});
+  await expect(page.getByRole('heading',{name:'Luồng cảnh báo',exact:true})).toBeVisible({timeout:45_000});
   const rows=page.locator('[data-proctor-event]');
   await expect(rows).toHaveCount(3);
   const row=rows.first();
@@ -185,4 +190,25 @@ test('missing evidence is explained without displaying a fabricated photograph',
   const detail = page.getByRole('dialog', { name: 'Chi tiết cảnh báo' });
   await expect(detail).toContainText('Không thể khôi phục ảnh từ mô tả cảnh báo.');
   await expect(detail.getByRole('img', { name: /^Ảnh bằng chứng:/ })).toHaveCount(0);
+});
+
+for (const width of [1440,390]) test('lock reasons stay scoped to selected attempt at '+width+'px', async ({page}) => {
+  await page.setViewportSize({width,height:900});
+  await mockFeed(page,true);
+  await page.goto('/dashboard/monitor/'+examId);
+  if (width < 1024) await page.locator('summary').filter({hasText:'Phiên làm bài'}).click();
+  await page.getByRole('button',{name:/Đã khóa bài/}).click();
+  const panel=page.getByRole('region',{name:'Lý do khóa bài'});
+  await expect(panel).toContainText('3/3 lần');
+  await expect(panel.locator('li')).toHaveCount(2);
+  await expect(panel.locator('li').first()).toContainText('Gộp 2 lần');
+  await expect(panel).not.toContainText('điện thoại');
+  await expect(page.getByText('Đã tính khi khóa',{exact:true})).toHaveCount(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await panel.getByRole('button',{name:'Xem'}).first().click();
+  const detail=page.getByRole('dialog',{name:'Chi tiết cảnh báo'});
+  await expect(detail).toContainText('Không phát hiện khuôn mặt');
+  await detail.getByRole('button',{name:'Đóng',exact:true}).click();
+  await page.getByRole('button',{name:'Xem tất cả',exact:true}).click();
+  await expect(panel).toHaveCount(0);
 });

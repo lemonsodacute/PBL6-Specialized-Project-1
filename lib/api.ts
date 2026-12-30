@@ -13,7 +13,7 @@ const API_URL = apiOrigin().replace(/\/$/, '');
 const API_PREFIX = `${API_URL}/api/v1`;
 export async function downloadAPIFile(path:string,filename:string) {
   const token=getSessionToken();
-  const response=await fetch(API_PREFIX+path,{credentials:'include',cache:'no-store',headers:token?{Authorization:`Bearer ${token}`}:{}});
+  const response=await fetchWithSession(API_PREFIX+path,{credentials:'include',cache:'no-store',headers:token?{Authorization:`Bearer ${token}`}:{}});
   if(!response.ok) throw new ApiError('Download failed',response.status);
   if(!response.headers.get('content-type')?.startsWith('text/csv'))throw new Error('Invalid export response');
   const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -23,7 +23,7 @@ export async function fetchProtectedImage(path: string, signal: AbortSignal): Pr
   if (!path.startsWith('/question-images/') && !/^\/question-banks\/[^/]+\/documents\/[^/]+\/images\//.test(path))
     throw new Error('Invalid protected image');
   const token = getSessionToken();
-  const response = await fetch(`${API_PREFIX}${path}`, { signal, credentials: 'include', cache: 'no-store',
+  const response = await fetchWithSession(`${API_PREFIX}${path}`, { signal, credentials: 'include', cache: 'no-store',
     headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('image/png')) throw new Error('Image unavailable');
   return response.blob();
@@ -73,6 +73,92 @@ export class ApiError extends Error {
   }
 }
 
+export const SESSION_USER_KEY = 'ai-proctoring-current-user';
+
+function tabUserId(): string | undefined {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(SESSION_USER_KEY) || 'null')?.id;
+  } catch { return undefined; }
+}
+
+// Read only scheduling and account-binding hints. The server verifies credentials.
+function tokenHints(token: string | null): { exp?: number; ver?: number; sub?: string } {
+  try {
+    const payload = token?.split('.')[1];
+    if (payload) return JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) ?? {};
+  } catch { /* A missing hint leaves recovery to the first 401. */ }
+  return {};
+}
+
+type Renewal = { user: { id: string }; access_token: string };
+let pending: { userId: string; token: string | null; promise: Promise<Renewal> } | undefined;
+
+function renewSession(): Promise<Renewal> {
+  const userId = tabUserId();
+  const token = getSessionToken();
+  const hints = tokenHints(token);
+  if (!userId || (hints.sub && hints.sub !== userId)) {
+    return Promise.reject(new ApiError('Phiên đăng nhập không khớp.', 401, 'SESSION_ACCOUNT_MISMATCH'));
+  }
+  if (pending && pending.userId === userId && pending.token === token) return pending.promise;
+  // Never send a stale access credential to the refresh endpoint. Its
+  // HttpOnly cookie must match this tab, including after a password reset.
+  const promise = apiFetch<Renewal>('/auth/refresh', {
+    method: 'POST', body: { user_id: userId, session_version: hints.ver }, timeoutMs: 12_000,
+  }).then(result => {
+    if (!result?.access_token || result.user?.id !== userId || tabUserId() !== userId || getSessionToken() !== token) {
+      throw new ApiError('Phiên đăng nhập đã thay đổi.', 401, 'SESSION_ACCOUNT_MISMATCH');
+    }
+    setSessionToken(result.access_token);
+    return result;
+  }).finally(() => {
+    if (pending?.promise === promise) pending = undefined;
+  });
+  pending = { userId, token, promise };
+  return promise;
+}
+
+export function watchSession(userId: string) {
+  let retryAfter = 0;
+  const check = () => {
+    if (document.visibilityState === 'hidden' || tabUserId() !== userId || Date.now() < retryAfter) return;
+    const { exp } = tokenHints(getSessionToken());
+    if (typeof exp !== 'number' || exp * 1000 - Date.now() > 5 * 60_000) return;
+    retryAfter = Date.now() + 30_000;
+    void renewSession().catch((error) => {
+      if (error instanceof ApiError && error.status === 401) retryAfter = Date.now() + 5 * 60_000;
+    });
+  };
+  const resume = () => { retryAfter = 0; check(); };
+  const interval = window.setInterval(check, 30_000);
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('online', resume);
+  window.addEventListener('pageshow', check);
+  check();
+  return () => {
+    window.clearInterval(interval);
+    document.removeEventListener('visibilitychange', check);
+    window.removeEventListener('online', resume);
+    window.removeEventListener('pageshow', check);
+  };
+}
+
+// Only retry a rejected authenticated request once. Never replay after an
+// ambiguous network failure, an account change, logout or cancellation.
+export async function fetchWithSession(url: string, init: RequestInit): Promise<Response> {
+  const userId = tabUserId();
+  const token = getSessionToken();
+  const response = await fetch(url, init);
+  if (response.status !== 401 || !userId || !token || init.signal?.aborted || tabUserId() !== userId) return response;
+  const headers = new Headers(init.headers);
+  if (headers.get('authorization') !== 'Bearer ' + token || !getSessionToken()) return response;
+  if (getSessionToken() === token) await renewSession();
+  const fresh = getSessionToken();
+  if (!fresh || userId !== tabUserId() || init.signal?.aborted) return response;
+  headers.set('Authorization', 'Bearer ' + fresh);
+  return fetch(url, { ...init, headers });
+}
+
 function validationMessage(payload: unknown): string | undefined {
   if (!payload || typeof payload !== 'object') return undefined;
   const error = 'error' in payload ? (payload as { error?: unknown }).error : undefined;
@@ -103,12 +189,13 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   // Uu tien Bearer token tu sessionStorage (per-tab) thay vi phu thuoc cookie chung.
   // Cookie van duoc gui qua credentials:'include' lam lop du phong cho 1-tab thuong.
   const sessionToken = getSessionToken();
-  if (sessionToken && !headers.has('Authorization')) {
+  if (path !== '/auth/refresh' && sessionToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${sessionToken}`);
   }
 
   try {
-    const response = await fetch(`${API_PREFIX}${path}`, {
+    const send = path.startsWith('/auth/') && path !== '/auth/me' ? fetch : fetchWithSession;
+    const response = await send(`${API_PREFIX}${path}`, {
       ...options,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       credentials: 'include',
@@ -167,7 +254,7 @@ export async function apiUpload<T>(path: string, form: FormData, signal?: AbortS
   else signal?.addEventListener('abort', abort, { once: true });
   const timeout = window.setTimeout(() => controller.abort(), 60_000);
   try {
-  const response = await fetch(`${API_PREFIX}${path}`, { method: 'POST', credentials: 'include', headers, body: form, signal: controller.signal });
+  const response = await fetchWithSession(`${API_PREFIX}${path}`, { method: 'POST', credentials: 'include', headers, body: form, signal: controller.signal });
   const contentType = response.headers.get('content-type') ?? '';
   const payload = contentType.includes('json') ? await response.json() : await response.text();
   if (!response.ok) {
@@ -218,7 +305,7 @@ export const api = {
     image: async (path: string, signal: AbortSignal) => {
       if (!/^\/api\/v1\/identity\/student-card\/previews\/[0-9a-f-]+\/(card|face)$/.test(path)) throw new Error('Đường dẫn ảnh không hợp lệ.');
       const token = getSessionToken();
-      const response = await fetch(`${API_URL}${path}`, { signal, cache: 'no-store', credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const response = await fetchWithSession(`${API_URL}${path}`, { signal, cache: 'no-store', credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!response.ok) throw new Error('Ảnh xem trước không còn khả dụng. Vui lòng tải lại ảnh thẻ.');
       return response.blob();
     },
@@ -235,7 +322,7 @@ export const api = {
     register: (full_name: string, email: string, password: string) => apiFetch<{ user: unknown; access_token: string }>('/auth/register', { method: 'POST', body: { full_name, email, password } }),
     forgotPassword: (email: string) => apiFetch<{ message: string; reset_token?: string }>('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token: string, password: string) => apiFetch<{ message: string }>('/auth/reset-password', { method: 'POST', body: { token, password } }),
-    refresh: () => apiFetch<{ user?: unknown; access_token?: string }>('/auth/refresh', { method: 'POST' }),
+    refresh: renewSession,
     logout: () => apiFetch<void>('/auth/logout', { method: 'POST' }),
     me: () => apiFetch<{ user: UserProfile }>('/auth/me'),
   },
@@ -320,7 +407,7 @@ export const api = {
     },
     downloadChatFile: async (id: string, messageId: string, filename: string) => {
       const token = getSessionToken();
-      const response = await fetch(`${API_PREFIX}/live-classes/${encodeURIComponent(id)}/chat/${encodeURIComponent(messageId)}/file`, {
+      const response = await fetchWithSession(`${API_PREFIX}/live-classes/${encodeURIComponent(id)}/chat/${encodeURIComponent(messageId)}/file`, {
         credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
@@ -384,7 +471,7 @@ export const api = {
       const uploadHeaders = new Headers({ Accept: 'application/json' });
       const sessionToken = getSessionToken();
       if (sessionToken) uploadHeaders.set('Authorization', `Bearer ${sessionToken}`);
-      const response = await fetch(`${API_PREFIX}/proctoring/sessions/${attemptId}/recording`, { method: 'POST', credentials: 'include', headers: uploadHeaders, body: form });
+      const response = await fetchWithSession(`${API_PREFIX}/proctoring/sessions/${attemptId}/recording`, { method: 'POST', credentials: 'include', headers: uploadHeaders, body: form });
       const payload = await response.json();
       if (!response.ok) throw new ApiError(payload?.error?.message ?? 'Không lưu được video giám sát.', response.status, payload?.error?.code);
       return payload;

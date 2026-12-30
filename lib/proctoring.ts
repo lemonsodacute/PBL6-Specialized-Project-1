@@ -1,5 +1,5 @@
 import { apiOrigin } from './api-origin';
-import { api, apiFetch, getSessionToken, setSessionToken } from './api';
+import { api, apiFetch, getSessionToken, fetchWithSession } from './api';
 
 export type ProctorSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 export type ProctorStatus = 'NEW' | 'REVIEWED' | 'DISMISSED' | 'CONFIRMED';
@@ -34,7 +34,12 @@ export type AttemptLock = { threshold: number | null; warning_count: number; sta
 export type ProctorDetail = ProctorEvent & { exam: { id: string; title: string }; history: ReviewHistory[]; attempt_lock?: AttemptLock };
 export type ProctorSummary = { total: number; new: number; reviewed: number; dismissed: number; confirmed: number; high_priority: number; total_students: number; taking: number; submitted: number };
 export type ProctorExam = { id: string; title: string; status: string; start_time: string; end_time: string };
-export type ProctorFeed = { data: ProctorEvent[]; meta: { total: number; page: number; limit: number; summary: ProctorSummary; exam: ProctorExam; event_types?: string[] } };
+export type LockReasons = {
+  attempt_id: string; locked_at: string; threshold: number; warning_count: number;
+  source: 'snapshot' | 'reconstructed' | 'unavailable';
+  items: { event_id: string | null; event_type: string; count: number; first_seen: string; last_seen: string }[];
+};
+export type ProctorFeed = { data: ProctorEvent[]; meta: { lock_reasons?: LockReasons | null; total: number; page: number; limit: number; summary: ProctorSummary; exam: ProctorExam; event_types?: string[] } };
 export type ProctorHealth = { modules: { provider: string; label: string; source: string; status: 'ACTIVE' | 'DEGRADED' | 'UNAVAILABLE' | 'DISABLED'; error_code?: string | null; last_seen?: string | null }[]; simulator_enabled: boolean; message: string | null };
 export type ProctorAttemptSummary = { id: string; student: ProctorStudent; attempt_number: number; status: string; started_at: string | null; submitted_at: string | null; total: number; highest_severity: ProctorSeverity | null; new: number; reviewed: number; confirmed: number; dismissed: number };
 export type ProctorReport = { exam_id: string; exam_title: string; is_simulated: boolean; summary: ProctorSummary; types: { event_type: string; count: number }[]; students_requiring_review: (ProctorStudent & { count: number })[];
@@ -50,7 +55,7 @@ export type ProctorChange = { type: string; data?: { id?: string; exam_id?: stri
 export const severityLabels: Record<ProctorSeverity, string> = { info: 'Thông tin', low: 'Thấp', medium: 'Trung bình', high: 'Cao', critical: 'Nghiêm trọng' };
 export const statusLabels: Record<ProctorStatus, string> = { NEW: 'Chưa xem', REVIEWED: 'Đã xem', DISMISSED: 'Đã bỏ qua', CONFIRMED: 'Đã xác nhận' };
 export const eventLabels: Record<string, string> = { gaze_repeated: 'Nhìn lệch lặp lại trong 30 giây', person_in_background: 'Có thêm người trong khung hình', object_prohibited: 'Vật dụng cần xem xét', object_book: 'Phát hiện sách', multiple_faces: 'Nhiều khuôn mặt', face_not_detected: 'Không phát hiện khuôn mặt', gaze_away: 'Nhìn ra ngoài', head_turned: 'Quay đầu', person_left_frame: 'Rời khung hình', object_phone: 'Phát hiện điện thoại',
-  object_headphone: 'Phát hiện tai nghe', tab_switched: 'Chuyển thẻ trình duyệt', audio_voice_detected: 'Âm thanh cần xem xét', browser_signal: 'Tín hiệu trình duyệt', window_blur: 'Cửa sổ mất tiêu điểm', copy: 'Sao chép', paste: 'Dán nội dung', fullscreen_exit: 'Thoát toàn màn hình', network_offline: 'Mất kết nối mạng', network_online: 'Kết nối mạng trở lại' };
+  object_headphone: 'Phát hiện tai nghe', tab_switch: 'Chuyển thẻ trình duyệt', right_click: 'Nhấp chuột phải', devtools_open: 'Mở công cụ phát triển', multi_monitor: 'Nhiều màn hình', other: 'Tín hiệu khác', tab_switched: 'Chuyển thẻ trình duyệt', audio_voice_detected: 'Âm thanh cần xem xét', browser_signal: 'Tín hiệu trình duyệt', window_blur: 'Cửa sổ mất tiêu điểm', copy: 'Sao chép', paste: 'Dán nội dung', fullscreen_exit: 'Thoát toàn màn hình', network_offline: 'Mất kết nối mạng', network_online: 'Kết nối mạng trở lại' };
 export function eventLabel(event: ProctorEvent) {
   if (event.provider === 'local_gaze' && ['gaze_away', 'head_turned', 'gaze_repeated'].includes(event.event_type) && event.message) return event.message;
   if (canCorrectObject(event)) {
@@ -80,7 +85,7 @@ export const proctorApi = {
   evidence: async (id: string, signal: AbortSignal, sampleId?: string) => {
     const root = apiOrigin().replace(/\/$/, '');
     const token = getSessionToken();
-    const response = await fetch(`${root}/api/v1/proctoring/events/${encodeURIComponent(id)}/evidence${sampleId ? `?sample_id=${encodeURIComponent(sampleId)}` : ''}`, { signal, credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const response = await fetchWithSession(`${root}/api/v1/proctoring/events/${encodeURIComponent(id)}/evidence${sampleId ? `?sample_id=${encodeURIComponent(sampleId)}` : ''}`, { signal, credentials: 'include', cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(response.headers.get('content-type')?.split(';')[0] ?? '')) throw new Error('Evidence unavailable');
     const blob = await response.blob();
     if (blob.size > 5 * 1024 * 1024) throw new Error('Evidence too large');
@@ -152,7 +157,6 @@ export function connectProctorSocket(userId: string, handlers: { change: (messag
         try {
           const result = await api.auth.refresh();
           if (disposed || (result.user as { id?: string })?.id !== userId || !result.access_token) return;
-          setSessionToken(result.access_token);
         } catch { return; }
       }
       if (event.code === 1008 && examId) return;

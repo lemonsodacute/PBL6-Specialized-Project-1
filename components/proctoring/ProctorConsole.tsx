@@ -8,14 +8,35 @@ import { api, ApiError } from '@/lib/api';
 import { readCollection } from '@/lib/collections';
 import { Button, Card, EmptyState, Input, LoadingSkeleton, Select } from '@/components/ui';
 import { eventLabel, eventLabels, eventTime, proctorApi, statusLabels, connectProctorSocket, uuidPattern,
-  type ProctorEvent, type ProctorFeed, type ProctorHealth } from '@/lib/proctoring';
+  type LockReasons, type ProctorEvent, type ProctorFeed, type ProctorHealth } from '@/lib/proctoring';
 import { useProctorRealtime } from './ProctoringProvider';
 import { ProctorEventDetail, SeverityBadge } from './ProctorEventDetail';
 import { ExamCameraMonitor } from './ExamCameraMonitor';
 import styles from './ProctorConsole.module.css';
 
-type SessionRow = { id: string; status: string; camera_input?: 'ok' | 'missing' | null; student: { id?: string; full_name: string; student_code?: string | null } | null };
+type SessionRow = { id: string; started_at?: string | null; locked_by_policy?: boolean; status: string; camera_input?: 'ok' | 'missing' | null; student: { id?: string; full_name: string; student_code?: string | null } | null };
 const sessionLabels: Record<string, string> = { in_progress: 'Đang làm bài', submitted: 'Đã nộp', auto_submitted: 'Nộp tự động', terminated: 'Đã kết thúc', not_started: 'Chưa bắt đầu' };
+
+function LockSummary({ lock, onView }: { lock: LockReasons; onView: (id: string) => void }) {
+  return <section className={styles.lockSummary} aria-label="Lý do khóa bài">
+    <div className={styles.lockHeading}>
+      <h3><ShieldAlert size={17} aria-hidden="true" /> Lý do khóa bài</h3>
+      <strong>{lock.warning_count}/{lock.threshold} lần · Khóa lúc {eventTime(lock.locked_at)}</strong>
+    </div>
+    {lock.source === 'unavailable' ? <p>Nhật ký cũ chỉ xác nhận tổng số lần. Chưa đủ dữ liệu để xác định từng cảnh báo.</p> :
+      <ol>{lock.items.map((item, index) => {
+        const id = item.event_id;
+        return <li key={index}>
+          <span className={styles.lockNumber}>{index + 1}</span>
+          <div><strong>{eventLabels[item.event_type] ?? item.event_type}</strong>
+            <div>{eventTime(item.first_seen)}{item.count > 1 && <> – {eventTime(item.last_seen)} · <b>Gộp {item.count} lần</b></>}</div>
+          </div>
+          {id && <Button size="sm" variant="outline" onClick={() => onView(id)}>Xem</Button>}
+        </li>;
+      })}</ol>}
+    {lock.source === 'reconstructed' && <p>Đối chiếu từ nhật ký cũ. Số lần khớp với biên bản khóa bài.</p>}
+  </section>;
+}
 
 export function ProctorConsole(props: { examId: string; linkedAttemptId?: string }) {
   const { user } = useAuth(), search = useSearchParams();
@@ -137,13 +158,15 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
   const openEvent = (id: string) => { setSelected(id); };
   const summary = data?.meta.summary, exam = data?.meta.exam;
   const selectedSession = sessions.find(item => item.id === selectedAttemptId);
+  const lock = !simulated && data?.meta.lock_reasons?.attempt_id === selectedAttemptId ? data.meta.lock_reasons : null;
+  const counted = new Set(lock?.items.map(item => item.event_id));
   const selectedLabel = selectedSession?.student?.full_name ?? data?.data.find(event => event.attempt_id === selectedAttemptId)?.student.full_name ?? 'Phiên làm bài đã chọn';
   const live = exam && ['published', 'ongoing'].includes(exam.status) && Date.now() >= Date.parse(exam.start_time) && Date.now() <= Date.parse(exam.end_time);
   const pages = Math.max(1, Math.ceil((data?.meta.total ?? 0) / 30));
   const types = [...new Set([eventType, ...(data?.meta.event_types ?? data?.data.map(event => event.event_type) ?? [])].filter(Boolean))];
   const activeModels = health?.modules.some(module => module.status === 'ACTIVE');
   return <div className={`workspace-page ${styles.console}`}>
-    <header className={styles.header}><div><Link className={styles.back} href="/dashboard/monitor">← Danh sách giám sát</Link><h1>{exam?.title ?? 'Giám sát phiên thi'}</h1>
+    <header className={styles.header} data-exam-context><div><Link className={styles.back} href="/dashboard/monitor">← Danh sách giám sát</Link><h1>{exam?.title ?? 'Giám sát phiên thi'}</h1>
       {exam && <p>{live ? 'Kết thúc lúc ' : 'Thời gian kết thúc: '}<time dateTime={exam.end_time}>{new Date(exam.end_time).toLocaleString('vi-VN')}</time></p>}</div>
       <div className={styles.connection}><span className={live ? styles.live : styles.muted}>{live ? '● LIVE' : 'Xem xét phiên thi'}</span>
         <span role="status">{examConnected ? <Wifi size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}{examConnected ? 'Realtime đã kết nối' : 'Realtime đang kết nối lại'}</span>
@@ -164,6 +187,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
       <section className={styles.feed} aria-labelledby="alert-feed-title">
         <div className={styles.sectionHeading}><div><h2 id="alert-feed-title">Luồng cảnh báo</h2><p>Mới nhất trước · Tín hiệu cần xem xét, không phải kết luận vi phạm.</p></div>{data && <span>{data.meta.total} cảnh báo{selectedAttemptId ? ' trong phiên' : ''}</span>}</div>
         {selectedAttemptId && <div className={styles.attemptFilter}><div><strong>{selectedLabel}</strong><span>Đang lọc theo phiên làm bài{selectedSession?.student?.student_code ? ` · ${selectedSession.student.student_code}` : ''}</span></div><Button variant="outline" size="sm" onClick={() => selectAttempt(null)}>Xem tất cả</Button></div>}
+        {lock && <LockSummary lock={lock} onView={openEvent} />}
         <div className={styles.filters} role="search" aria-label="Lọc cảnh báo"><label>Tìm sinh viên<Input type="search" placeholder="Tên hoặc MSSV" value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /></label>
           <label>Nhóm cảnh báo<Select value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">Tất cả</option><option value="new">Chưa xem</option><option value="priority">Ưu tiên cao</option><option value="reviewed">Đã xem</option><option value="dismissed">Đã bỏ qua</option><option value="confirmed">Đã xác nhận</option></Select></label>
           <label>Loại sự kiện<Select value={eventType} onChange={event => { setEventType(event.target.value); setPage(1); }}><option value="">Tất cả sự kiện</option>{types.map(kind => <option key={kind} value={kind}>{eventLabels[kind] ?? (data?.data.find(event => event.event_type === kind) ? eventLabel(data.data.find(event => event.event_type === kind)!) : kind)}</option>)}</Select></label>
@@ -180,6 +204,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
           </div>
           <div className={styles.compactEventBottom}>
             <div className={styles.eventMeta}>
+              {counted.has(event.id) && <b className={styles.lockBadge}>Đã tính khi khóa</b>}
               <time dateTime={event.last_seen}>{eventTime(event.last_seen)}</time><span>{statusLabels[event.status]}</span>
               {(event.type_occurrence_count ?? event.occurrence_count) > 1 && <strong>{event.type_occurrence_count ?? event.occurrence_count} lần ghi nhận</strong>}
               {event.duration_ms > 0 && <span>{(event.duration_ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây</span>}
@@ -200,7 +225,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
       </section>
       <aside className={styles.students}><details open={studentsOpen} onToggle={event => setStudentsOpen(event.currentTarget.open)}><summary>Phiên làm bài {sessionTotal !== null && <span>{sessionTotal}</span>}</summary>
         {sessionsError ? <p role="alert">Chưa tải được danh sách phiên thi.<Button onClick={refresh}>Thử lại</Button></p> : !sessions.length ? <p className={styles.muted}>{loading ? 'Đang tải phiên thi...' : 'Chưa có phiên làm bài phù hợp.'}</p>
-          : <ul className={styles.sessionList}>{sessions.map(item => <li key={item.id} className={selectedAttemptId === item.id ? styles.activeSession : undefined}><button type="button" aria-pressed={selectedAttemptId === item.id} onClick={() => selectAttempt(item.id)}><div><strong>{item.student?.full_name ?? 'Chưa có thông tin sinh viên'}</strong><span>{item.student?.student_code || 'Chưa có MSSV'}</span><small>{sessionLabels[item.status] ?? item.status}{item.camera_input === 'missing' && ' · Không nhận được ảnh'}</small></div><ChevronRight size={17} aria-hidden="true" /></button>{item.status === 'in_progress' && <button type="button" className={styles.cameraAction} onClick={() => setCamera({ id: item.id, name: item.student?.full_name ?? 'Sinh viên' })}>Xem camera</button>}</li>)}</ul>}
+          : <ul className={styles.sessionList}>{sessions.map(item => <li key={item.id} className={selectedAttemptId === item.id ? styles.activeSession : undefined}><button type="button" aria-pressed={selectedAttemptId === item.id} onClick={() => selectAttempt(item.id)}><div><strong>{item.student?.full_name ?? 'Chưa có thông tin sinh viên'}</strong><span>{item.student?.student_code || 'Chưa có MSSV'}</span><small>{item.locked_by_policy ? <b className={styles.lockBadge}>Đã khóa bài</b> : sessionLabels[item.status] ?? item.status}{item.started_at && <> · {eventTime(item.started_at)}</>}{item.camera_input === 'missing' && ' · Không nhận được ảnh'}</small></div><ChevronRight size={17} aria-hidden="true" /></button>{item.status === 'in_progress' && <button type="button" className={styles.cameraAction} onClick={() => setCamera({ id: item.id, name: item.student?.full_name ?? 'Sinh viên' })}>Xem camera</button>}</li>)}</ul>}
         {sessionTotal !== null && sessionTotal > 30 && <nav className={styles.pagination} aria-label="Phân trang phiên thi"><Button variant="outline" disabled={sessionPage <= 1} onClick={() => setSessionPage(value => value - 1)}>Trước</Button><span>{sessionPage}</span><Button variant="outline" disabled={sessionPage * 30 >= sessionTotal} onClick={() => setSessionPage(value => value + 1)}>Sau</Button></nav>}
       </details><Link className={styles.reportLink} href={`/dashboard/monitor/${examId}?view=report${simulated?'&simulation=1':''}`}>Xem báo cáo và tổng hợp cảnh báo<ChevronRight size={16} aria-hidden="true" /></Link>
         <p className={styles.disclaimer}><CheckCircle2 size={16} aria-hidden="true" />Quyết định của giám thị được lưu cùng thời gian và lịch sử xem xét.</p>

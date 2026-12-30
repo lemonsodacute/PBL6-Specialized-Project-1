@@ -6,6 +6,13 @@ from app.models.entities import UserRole
 import re
 
 
+class SessionRefreshRequest(BaseModel):
+    """Bind the shared refresh cookie to the account selected in this tab."""
+    model_config = ConfigDict(extra='forbid')
+    user_id: UUID
+    session_version: int | None = Field(default=None, ge=0)
+
+
 class StudentPhoneUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     phone: str | None

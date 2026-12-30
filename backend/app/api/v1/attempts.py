@@ -218,11 +218,23 @@ def list_attempts(
             ExamAttempt.id,ExamAttempt.status,ExamAttempt.started_at,User.id.label('student_id'),User.full_name,User.student_code)
         query,total=page_query(db,query,page,limit)
         watched=exam.require_camera and bool(configured_models())
-        return ok([{'id':row.id,'status':row.status,
+        from app.models.entities import AuditLog
+        rows = db.execute(query).all()
+        ended = [row.id for row in rows if row.status == AttemptStatus.terminated]
+        locks = {}
+        if ended:
+            decisions = select(AuditLog.entity_id, AuditLog.action, AuditLog.metadata_json['reason'].as_string()).where(
+                AuditLog.entity_type == 'attempt', AuditLog.entity_id.in_(ended),
+                AuditLog.action.in_(['attempt_locked', 'attempt_reopened'])
+            ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            for attempt_id, action, reason in db.execute(decisions):
+                locks.setdefault(attempt_id, action == 'attempt_locked' and reason == 'proctor_threshold')
+        return ok([{'id':row.id,'status':row.status,'started_at':row.started_at,
+                    'locked_by_policy':locks.get(row.id, False),
                     'camera_input':spot_check.input_status(row.id,row.started_at)
                         if watched and row.status == AttemptStatus.in_progress else None,
                     'student':{'id':row.student_id,'full_name':row.full_name,'student_code':row.student_code}}
-                   for row in db.execute(query)],total=total,page=page,limit=limit)
+                   for row in rows],total=total,page=page,limit=limit)
     scope=query.subquery()
     count_data=db.execute(select(func.sum(case((scope.c.status == AttemptStatus.in_progress,1),else_=0)),
                                 func.sum(case((scope.c.status.in_((AttemptStatus.submitted,AttemptStatus.auto_submitted,AttemptStatus.terminated)),1),else_=0)),
@@ -244,6 +256,7 @@ def list_my_attempts(
     exam_id: UUID | None = Query(default=None), page: int = Query(1,ge=1), limit: int = Query(100,ge=1,le=100),
     q:str=Query('',max_length=255), status:AttemptStatus|None=None, completed_only:bool=False,
     from_time:datetime|None=None,to_time:datetime|None=None, class_id:UUID|None=None,sort:str='newest',time_field:str='submitted',
+    summary_only: bool = False,
     db: Session = Depends(get_db), user: User = Depends(current_user),
 ):
     """Student-owned attempts for the learning area/history pages."""
@@ -264,13 +277,27 @@ def list_my_attempts(
     if class_id: query=query.where(Exam.id.in_(assigned_class_exams(class_id, user)))
     query=ordered(query,sort,{'newest':ExamAttempt.created_at.desc(),'oldest':ExamAttempt.created_at.asc(),'started':ExamAttempt.started_at.desc().nullslast(),'submitted':ExamAttempt.submitted_at.desc().nullslast(),'score_desc':ExamAttempt.score.desc().nullslast(),'score_asc':ExamAttempt.score.asc().nullslast()},ExamAttempt.id)
     query,total=page_query(db,query,page,limit)
-    rows = db.scalars(query).all()
+    pairs = db.execute(query.add_columns(Exam)).all()
+    rows = [row for row, _ in pairs]
+    # Expired attempts were reconciled above before counting/pagination. Only
+    # recheck a deadline crossed during this request, never lock finished rows.
+    now = datetime.now(timezone.utc)
     for row in rows:
-        _finalize_if_expired(db, row)
-    summary = _attempt_summaries(db, rows, user)
-    exam_ids = {row.exam_id for row in rows}
-    exams = {exam.id: exam for exam in db.scalars(select(Exam).where(Exam.id.in_(exam_ids)))} if rows else {}
+        if row.status == AttemptStatus.in_progress and (deadline := _deadline(row)) and deadline < now:
+            _finalize_if_expired(db, row)
+    exams = {exam.id: exam for _, exam in pairs}
     classes_by_exam = exam_class_labels(db, exams.values(), user, class_id)
+    if summary_only:
+        # The dashboard and lists do not need individual answers, proctoring
+        # sessions, or recordings. Use the same grading rules as the detail API.
+        metadata = student_result_metadata_many(db, rows)
+        fields = ('id', 'exam_id', 'student_id', 'attempt_number', 'status', 'started_at',
+                  'submitted_at', 'server_deadline_at', 'score', 'max_score')
+        return ok([{
+            **{key: getattr(row, key) for key in fields},
+            **metadata[row.id], 'exam_title': exam.title, 'classes': classes_by_exam.get(row.exam_id, []),
+        } for row, exam in pairs], total=total, page=page, limit=limit)
+    summary = _attempt_summaries(db, rows, user)
     data=[]
     for row in rows:
         exam=exams.get(row.exam_id)

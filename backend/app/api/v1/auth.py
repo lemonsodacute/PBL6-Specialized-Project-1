@@ -19,7 +19,7 @@ from app.schemas.auth import ForgotPasswordRequest, LoginRequest, RegisterReques
 from app.services.audit import record_audit
 from app.services.email import get_email_sender
 from app.services.passwords import set_password
-from app.schemas.auth import SelfProfileUpdate
+from app.schemas.auth import SelfProfileUpdate, SessionRefreshRequest
 from app.services.student_identity_profile import lock_user
 from app.services.profile_avatar import public_profile
 from sqlalchemy.exc import SQLAlchemyError
@@ -157,7 +157,13 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     return {'message': 'Password has been reset successfully'}
 
 @router.post('/refresh')
-def refresh(response: Response, refresh_token: str | None = Cookie(default=None), db: Session = Depends(get_db), authorization: str | None = Header(default=None)):
+def refresh(
+    response: Response,
+    expected: SessionRefreshRequest | None = None,
+    refresh_token: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+    authorization: str | None = Header(default=None),
+):
     if not refresh_token:
         raise _error('UNAUTHORIZED', 'Refresh token required')
     try:
@@ -165,6 +171,13 @@ def refresh(response: Response, refresh_token: str | None = Cookie(default=None)
         user_id = UUID(payload['sub'])
     except (JWTError, ValueError, TypeError, KeyError) as exc:
         raise _error('UNAUTHORIZED', 'Invalid or expired refresh token') from exc
+    # This body only restricts which valid cookie may refresh the tab. It
+    # never supplies authentication or replaces the account checks below.
+    if expected is not None:
+        if expected.user_id != user_id:
+            raise _error('SESSION_ACCOUNT_MISMATCH', 'Refresh cookie belongs to another account')
+        if expected.session_version is not None and expected.session_version != payload.get('ver', 0):
+            raise _error('UNAUTHORIZED', 'Session ended. Please sign in again')
     if authorization is not None:
         current = get_current_user(db=db, auth_token=None, authorization=authorization)
         if current.id != user_id:

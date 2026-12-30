@@ -138,7 +138,7 @@ export function ExamCameraMonitor({ examId, revision, request, startWithClass = 
         </Select></label>
         {query && !matches.length && <p className={styles.hint}>Không có sinh viên đang thi khớp tên hoặc MSSV này.</p>}
       </div>}
-      {!loading && !error && !sessions.length ? <p className={styles.empty}>Chưa có sinh viên đang làm bài. Camera sẽ xuất hiện khi sinh viên vào thi.</p>
+      {!loading && !error && !sessions.length ? <p className={styles.empty}>Chưa có sinh viên đang làm bài trong đề này. Nếu sinh viên đã vào thi, hãy kiểm tra tên đề phía trên.</p>
         : mode === 'single' && !visible.length && <p className={styles.empty}>{selectedId ? 'Sinh viên này không còn đang làm bài. Hãy chọn sinh viên khác.' : 'Chọn sinh viên ở danh sách trên để bắt đầu xem.'}</p>}
       {visible.length > 0 && !iceServers && !iceError && <p className={styles.hint}>Đang chuẩn bị kết nối camera…</p>}
       <div className={`${styles.grid} ${mode === 'single' ? styles.single : ''}`}>

@@ -55,7 +55,13 @@ export class LiveKitClassroom implements ClassroomTransport {
       this.sessionId = token.room_name.replace(/^classroom-/, '');
       const url = token.server_url || token.url;
       validateClassroomUrl(url);
-      await this.room.connect(url, token.token);
+      // Prefer a direct media path. TURN is a fallback for restricted networks.
+      const iceServers = token.ice_servers;
+      if (iceServers?.length) {
+        await this.room.connect(url, token.token, { rtcConfig: { iceServers, iceTransportPolicy: 'all' } });
+      } else {
+        await this.room.connect(url, token.token);
+      }
       if (this.closed) throw new Error('Đã rời phòng.');
     } catch (error) {
       await this.disconnect();

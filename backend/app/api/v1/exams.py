@@ -218,8 +218,11 @@ def list_exams(
     query=ordered(query,sort,{'newest':Exam.created_at.desc(),'oldest':Exam.created_at.asc(),'name':func.lower(Exam.title).asc(),'start_time':Exam.start_time.asc()},Exam.id)
     # Return all actionable exams so history/page boundaries never hide work.
     # History remains paginated on /attempts/mine.
-    query,total=page_query(db,query,None if actionable_only else page,limit)
+    if not actionable_only:
+        query, total = page_query(db, query, page, limit)
     exams = db.scalars(query).all()
+    if actionable_only:
+        total = len(exams)
     summary = _list_summary(db, exams, user, class_id)
     return ok([_exam_summary(db, exam, user, summary) for exam in exams], total=total, page=None if actionable_only else page, limit=None if actionable_only else limit)
 

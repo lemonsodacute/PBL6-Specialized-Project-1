@@ -1196,6 +1196,50 @@ test('sustained left and right head turns warn locally and merge only the matchi
   expect(state.violations).toEqual([]);
 });
 
+test('downward head and eye reminders are independent and only matching receipts replace them', async ({page}) => {
+  const state=await setup(page);
+  await page.route('**/proctor-v1/worker.js*', route=>route.fulfill({
+    contentType:'text/javascript',
+    body:`let start;
+      onmessage=({data})=>{
+        data.bitmap?.close();
+        if (data.config) return postMessage({ready:true});
+        start ??=performance.now();
+        const t=performance.now()-start;
+        const nod=t<3400;
+        const face={status:nod?'eyes':'detected',bbox:[.35,.15,.65,.65]};
+        const preview={face,head:nod?'HEAD_DOWN':'HEAD_NEUTRAL',eyes:nod?undefined:'GAZE_DOWN'};
+        postMessage({earlyFace:preview});
+        postMessage({candidate:true,preview});
+      }`,
+  }));
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities',route=>respond(route,{data:{
+    enabled:true,frame_interval_ms:200,client_screening:{version:1,objects:true,gaze:true},
+    gaze_calibration:{status:'READY',valid_frames:15,required_frames:15},
+  }}));
+  let saved=false;
+  await page.route('**/proctoring/sessions/attempt-ux/frame',route=>respond(route,{data:{processed:true,warnings_changed:saved}}));
+  await page.route('**/proctoring/sessions/attempt-ux/warnings',route=>respond(route,{data:saved?[
+    {id:'nod',event_type:'head_turned',direction_label:'Cúi đầu xuống',occurred_at:new Date().toISOString(),occurrence_count:1},
+    {id:'look-up',event_type:'gaze_away',direction_label:'Nhìn lên trên',occurred_at:new Date().toISOString(),occurrence_count:1},
+  ]:[]}));
+  await enter(page);
+  const dialog=page.getByRole('dialog',{name:'Cảnh báo giám sát'});
+  await expect(dialog).toContainText('Cúi đầu xuống');
+  await expect(dialog).not.toContainText('Nhìn xuống dưới');
+  await expect(dialog).toContainText('Nhìn xuống dưới');
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(2);
+  saved=true;
+  await expect(dialog).toContainText('Nhìn lên trên');
+  await expect(dialog.getByText('Cúi đầu xuống',{exact:true})).toHaveCount(1);
+  await expect(dialog.getByText('Nhìn xuống dưới',{exact:true})).toHaveCount(1);
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(1);
+  await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
+  await page.waitForTimeout(2200);
+  await expect(dialog).toHaveCount(0);
+  expect(state.violations).toEqual([]);
+});
+
 test('face absence shows a local warning in 2-3s while server verification is pending', async ({page}) => {
   test.setTimeout(65000);
   const state = await setup(page);
@@ -1301,4 +1345,172 @@ test('local object advice stays visible during slow server calibration without a
   await expect(page.getByTestId('student-warning-overlay')).toHaveCount(0);
   await page.getByRole('radio').first().check();
   expect(state.violations).toEqual([]);
+});
+
+test('session renewal: expired access retries the same answer and submits once', async ({ page }) => {
+  const state = await setup(page, false);
+  const refreshes: string[] = [];
+  await page.route('**/api/v1/auth/refresh', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    expect(route.request().headers().authorization).toBeUndefined();
+    const id = route.request().postDataJSON().user_id;
+    expect(id).toBe('11111111-1111-4111-8111-111111111111');
+    refreshes.push(id);
+    return respond(route, { user: { id }, access_token: 'mock-access-' + refreshes.length });
+  });
+  const writes: string[] = [];
+  await page.route('**/api/v1/attempts/attempt-ux/answers', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    writes.push(route.request().postData()!);
+    if (writes.length === 1) return respond(route, { error: { code: 'UNAUTHORIZED' } }, 401);
+    expect(route.request().headers().authorization).toBe('Bearer mock-access-2');
+    return route.fallback();
+  });
+  await page.goto(attemptPath);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-proctoring-access-token'))).toBe('mock-access-1');
+  await page.locator('.answer-option').first().click();
+  await expect.poll(() => state.answers.length).toBe(1);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toBe(writes[1]);
+  expect(refreshes).toHaveLength(2);
+  await submit(page);
+  await expect.poll(() => state.submits).toBe(1);
+});
+
+test('session renewal: unsaved answer prevents submission and reconnect flushes the latest choice', async ({ page }) => {
+  const state = await setup(page, false);
+  let offline = true;
+  await page.route('**/api/v1/attempts/attempt-ux/answers', route =>
+    offline ? route.abort('internetdisconnected') : route.fallback());
+  await page.goto(attemptPath);
+  await page.locator('.answer-option').first().click();
+  await expect(page.getByRole('button', {name: 'Thử lưu lại'})).toBeVisible();
+  await page.locator('.answer-option').nth(1).click();
+  await submit(page);
+  await expect(page.getByText(/Chưa nộp bài vì còn đáp án/)).toBeVisible();
+  expect(state.submits).toBe(0);
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => state.answers.length).toBe(1);
+  expect(state.answers[0].answer_content).toBe('B');
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await expect.poll(() => state.submits).toBe(1);
+});
+
+test('session renewal: visible tab renews before the hour without a page reload', async ({ page }) => {
+  const state = await setup(page, false);
+  state.deadline = new Date(Date.now() + 2 * 3600_000).toISOString();
+  let renewals = 0;
+  await page.route('**/api/v1/auth/refresh', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    const id = route.request().postDataJSON().user_id;
+    const exp = Math.floor(Date.now()/1000) + (++renewals * 3600);
+    const body = Buffer.from(JSON.stringify({ sub: id, exp, ver: 0 })).toString('base64url');
+    return respond(route, { user: { id }, access_token: 'fixture.' + body + '.fixture' });
+  });
+  await page.goto(attemptPath);
+  await expect(page.locator('.answer-option').first()).toBeVisible();
+  await expect.poll(() => renewals).toBe(1);
+  await page.evaluate(() => {
+    const old = Date.now.bind(Date);
+    Date.now = () => old() + 56 * 60_000;
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => renewals).toBe(2);
+  await page.locator('.answer-option').first().click();
+  await expect.poll(() => state.answers.length).toBe(1);
+  expect(renewals).toBe(2);
+});
+
+test('session renewal: a tab never replays an answer under another user', async ({ page }) => {
+  const state = await setup(page, false);
+  await page.goto(attemptPath);
+  await expect(page.locator('.answer-option').first()).toBeVisible();
+  await page.route('**/api/v1/auth/refresh', route => respond(route, { user: { id: 'different' }, access_token: 'different-user' }));
+  let writes = 0;
+  await page.route('**/api/v1/attempts/attempt-ux/answers', route => {
+    if (route.request().method() !== 'OPTIONS') writes++;
+    return respond(route, { error: {code: 'UNAUTHORIZED'} }, 401);
+  });
+  await page.locator('.answer-option').first().click();
+  await expect(page.getByRole('button', {name: 'Thử lưu lại'})).toBeVisible();
+  expect(writes).toBe(1);
+  expect(state.answers.length).toBe(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('ai-proctoring-access-token'))).not.toBe('different-user');
+});
+
+test('session renewal: expired tab restores after a transient network failure', async ({ page }) => {
+  await setup(page, false);
+  let checks = 0, refreshes = 0;
+  await page.route('**/api/v1/auth/me', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    checks++;
+    if (checks === 1) return route.abort('failed');
+    if (route.request().headers().authorization !== 'Bearer recovered-access') {
+      return respond(route, { error: { code: 'UNAUTHORIZED' } }, 401);
+    }
+    return route.fallback();
+  });
+  await page.route('**/api/v1/auth/refresh', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    refreshes++;
+    const id = route.request().postDataJSON().user_id;
+    return respond(route, { user: { id }, access_token: 'recovered-access' });
+  });
+  await page.goto(attemptPath);
+  await expect(page.getByText(/Đang kết nối lại để khôi phục/)).toBeVisible();
+  await expect(page.locator('.answer-option').first()).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-proctoring-access-token'))).toBe('recovered-access');
+  expect(refreshes).toBe(1);
+  await expect(page).toHaveURL(new RegExp(attemptPath + '$'));
+});
+
+
+test('session renewal: 12 hours with 13 renewals, latest answer saved and submitted once', async ({ page }) => {
+  const state = await setup(page, false);
+  state.deadline = new Date(Date.now() + 13 * 3600_000).toISOString();
+  let step = 0;
+  let latest = '';
+  let renewals = 0;
+  const base = Date.now();
+  await page.route('**/api/v1/auth/refresh', async route => {
+    if (route.request().method() === 'OPTIONS') return respond(route, {});
+    expect(route.request().headers().authorization).toBeUndefined();
+    const id = route.request().postDataJSON().user_id;
+    const exp = Math.floor((base + (step + 60) * 60_000) / 1000);
+    const body = Buffer.from(JSON.stringify({ sub: id, exp, ver: 0 })).toString('base64url');
+    latest = 'fixture.' + body + '.fixture';
+    renewals++;
+    return respond(route, { user: { id }, access_token: latest });
+  });
+  for (const suffix of ['answers', 'submit']) {
+    await page.route('**/api/v1/attempts/attempt-ux/' + suffix, route => {
+      if (route.request().method() !== 'OPTIONS') {
+        expect(route.request().headers().authorization).toBe('Bearer ' + latest);
+      }
+      return route.fallback();
+    });
+  }
+  await page.goto(attemptPath);
+  await expect(page.locator('.answer-option').first()).toBeVisible();
+  await expect.poll(() => renewals).toBe(1);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-proctoring-access-token'))).toBe(latest);
+  for (let count = 1; count <= 13; count++) {
+    step = count * 55;
+    await page.evaluate(now => {
+      Date.now = () => now;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pageshow'));
+    }, base + step * 60_000 + 500);
+    await expect.poll(() => renewals).toBe(count + 1);
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-proctoring-access-token'))).toBe(latest);
+    await page.locator('.answer-option').nth((count - 1) % 2).click();
+    await expect.poll(() => state.answers.length).toBe(count);
+  }
+  expect(state.answers[12].answer_content).toBe('A');
+  await page.evaluate(now => { Date.now = () => now; }, base + 720 * 60_000);
+  await submit(page);
+  await expect.poll(() => state.submits).toBe(1);
+  expect(renewals).toBe(14);
 });

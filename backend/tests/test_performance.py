@@ -87,7 +87,17 @@ class ListQueryBudgetTests(TestCase):
         self.db.commit()
         result, queries = self.counted_get('/attempts/mine?page=1&limit=20', self.fixture.student)
         self.assertEqual(len(result['data']), 20)
-        self.assertLessEqual(queries, 36)  # Includes the unchanged per-attempt expiration lock/check.
+        self.assertLessEqual(queries, 14)
+        with patch('app.api.v1.attempts.finalize_expired_attempt') as finalize:
+            compact, count = self.counted_get('/attempts/mine?page=1&limit=20&summary_only=true', self.fixture.student)
+            finalize.assert_not_called()
+        self.assertLessEqual(count, 8)
+        self.assertEqual(result['meta'], compact['meta'])
+        self.assertEqual(len(compact['data']), 20)
+        for item, full in zip(compact['data'], result['data']):
+            self.assertTrue({'id','exam_id','exam_title','attempt_number','status','classes','grading_pending','final_score'} <= item.keys())
+            self.assertFalse({'answers','recording_url','student'} & item.keys())
+            self.assertEqual(item, {key: full[key] for key in item})
         self.assertTrue(all(float(item['score']) == 1 for item in result['data']))
         self.assertTrue(all(item['final_score'] == item['score'] and not item['grading_pending'] for item in result['data']))
         self.assertTrue(all(len(item['answers']) == 1 for item in result['data']))

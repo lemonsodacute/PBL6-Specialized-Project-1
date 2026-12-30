@@ -1,7 +1,7 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@/components/auth/AuthContext';
-import { api, apiFetch, getSessionToken, setSessionToken } from '@/lib/api';
+import { api, apiFetch, getSessionToken } from '@/lib/api';
 import { chatSocketUrl } from '@/lib/support-chat';
 import { subscribeVisibleRefresh } from '@/lib/visible-refresh';
 
@@ -60,8 +60,7 @@ export function SupportChatProvider({ children }: { children: ReactNode }) {
         if (failures >= 3 && !fallback) fallback = setInterval(() => { if (document.visibilityState === 'visible') refresh(false); }, 15000);
         if (event.code === 1008) {
           try {
-            const result = await api.auth.refresh();
-            if (!disposed && result.access_token && (result.user as { id?: string })?.id === userId) setSessionToken(result.access_token);
+            await api.auth.refresh();
           } catch {}
         }
         if (!disposed) reconnect = setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(failures, 4)));

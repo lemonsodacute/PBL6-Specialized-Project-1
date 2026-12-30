@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { readStudentList } from '@/lib/student-list-navigation';
 import { useCollectionState,useServerCollection } from '@/lib/collections';
 import { ConfirmDialog } from '@/components/ui';
 import { friendlyError } from '@/lib/uiErrors';
@@ -9,7 +10,9 @@ import { ClassCollectionList } from './ClassCollectionList';
 import { AdminClassList } from './AdminClassList';
 export type ClassRow={id:string;name:string;description:string|null;students_count:number;exams_count:number;created_at:string;teacher:{id:string;full_name:string;email:string}|null};
 export function ClassCollection({role}:{role:'admin'|'teacher'|'student'}) {
-  const state=useCollectionState({teacher_id:''});const result=useServerCollection<ClassRow>(state,params=>api.classes.list(params));
+  const state=useCollectionState({teacher_id:''});
+  const result=useServerCollection<ClassRow>(state,params=>
+    role === 'student' ? readStudentList('/student/classes', params) : api.classes.list(params));
   const [confirm,setConfirm]=useState<ClassRow|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
   async function remove(){if(!confirm||busy)return;setBusy(true);setError('');try{await api.classes.delete(confirm.id);setConfirm(null);await result.reload();}catch(cause){setError(friendlyError(cause));}finally{setBusy(false);}}
   if(role==='teacher') return <TeacherClassList state={state} rows={result.rows} total={result.total} loading={result.loading} error={result.error||error} onRetry={result.reload}/>;

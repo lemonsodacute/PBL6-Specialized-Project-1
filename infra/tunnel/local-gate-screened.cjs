@@ -4,6 +4,16 @@ const origin=process.env.OWL_ORIGIN, host=new URL(origin).host, code=process.env
 if(!code || code.length<20 || !/^https:\/\/[a-z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com$/.test(origin)) throw Error('Invalid settings')
 const key=crypto.randomBytes(32).toString('hex')
 const cookie='__Host-owl='+key
+const gateCookie=cookie+'; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800'
+// Slide the gate's 8-hour window only when the application actually issues
+// a fresh access cookie. Traffic, failed logins and logout cannot extend it.
+function renewGateOnAuth(p,r){
+ if(local(r)||r.method!=='POST'||p.statusCode!==200||r.headers.origin!==origin)return
+ if(!/^\/api\/v1\/auth\/(?:login|register|refresh)$/.test(r.url))return
+ const issued=p.headers['set-cookie']
+ if(!Array.isArray(issued)||!issued.some(value=>/^auth_token=[^;]+;/.test(value)))return
+ p.headers['set-cookie']=[...issued,gateCookie]
+}
 function local(r){return r.socket.localPort===3000}
 function ok(r){return local(r)||(r.headers.cookie||'').split(/;\s*/).includes(cookie)}
 function valid(r){
@@ -30,6 +40,7 @@ function dest(r){
 }
 proxy.on('error',(_,r,s)=>{if(s.writeHead && !s.headersSent) s.writeHead(502);s.end()})
 proxy.on('proxyRes',(p,r)=>{
+ renewGateOnAuth(p,r)
  // Only static inference binaries can be reused. Never cache requests or evidence.
  const runtime=r.method==='GET' && p.statusCode===200 && !p.headers['set-cookie'] &&
    /^\/proctor-v1\/runtime\/[a-zA-Z0-9_.-]+\.(?:js|mjs|wasm|task|onnx)$/.test(r.url)
@@ -53,7 +64,7 @@ const handle=(r,s)=>{
    if(r.headers.origin!==origin || new URLSearchParams(data).get('code')!==code){
     s.writeHead(403,{'content-type':'text/html; charset=utf-8'});return s.end(page(true))
    }
-   s.writeHead(303,{'Set-Cookie':cookie+'; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800',Location:'/login'});s.end()
+   s.writeHead(303,{'Set-Cookie':gateCookie,Location:'/login'});s.end()
   })
   return
  }

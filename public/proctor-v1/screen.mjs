@@ -181,52 +181,67 @@ export function createReminders() {
 // Freeze a local relative reference only from plausible neutral samples.
 // This is a sensitive prefilter, not the authoritative server calibration.
 export function createFaceGate() {
-  let baseline=null, samples=[], corners=[], neutralCorners=null, lastDown=-Infinity;
+  let baseline=null, samples=[], neutralCorners=null, neutralDown=0, lastDown=-Infinity;
+  let nodding=false;
+  function readPose(values) {
+    const reading=directions(values);
+    // Relax only the exit boundary, so jitter near 10° does not restart a nod.
+    if (nodding && reading.head==='HEAD_NEUTRAL' && values[1]<=-8) reading.head='HEAD_DOWN';
+    nodding=reading.head==='HEAD_DOWN';
+    return reading;
+  }
   const limits=[18,12,15,.25,.22];
   const spread=[6,6,6,.12,.12];
   return (sample, now=performance.now())=>{
     const {values, face}=sample;
     if (!values || !values.every(Number.isFinite)) {
-      samples=[]; corners=[]; lastDown=-Infinity;
+      samples=[]; lastDown=-Infinity;
       const pose=sample.pose;
       if (pose?.length===3 && pose.every(Number.isFinite)) {
-        const {head}=directions(pose.map((v,i)=>v-(baseline?.[i]??0)));
+        const {head}=readPose(pose.map((v,i)=>v-(baseline?.[i]??0)));
         return {face,candidate:true,head};
       }
+      nodding=false;
       return {face,candidate:true};
     }
     if (!baseline) {
       if (sample.down>=.50 || values.some((v,i)=>Math.abs(v)>limits[i])) {
-        samples=[]; corners=[];
-        return {face,candidate:true,...directions(values)};
-
+        samples=[];
+        return {face,candidate:true,...readPose(values)};
       }
-      samples.push(values); corners.push(sample.cornerY);
+      samples.push(sample);
       if (samples.length<7) return {face,candidate:false,initializing:true};
-      const columns=values.map((_,i)=>samples.map(row=>row[i]).sort((a,b)=>a-b));
+      const columns=values.map((_,i)=>samples.map(row=>row.values[i]).sort((a,b)=>a-b));
       if (columns.some((col,i)=>col[5]-col[1]>spread[i])) {
-        samples.shift(); corners.shift(); return {face,candidate:true,initializing:true};
+        samples.shift(); return {face,candidate:true,initializing:true};
       }
       baseline=columns.map(col=>col[3]);
+      const corners=samples.map(row=>row.cornerY);
+      neutralDown=samples.map(row=>row.down ?? 0).sort((a,b)=>a-b)[3];
       if (corners.every(c=>c?.length===2)) {
         neutralCorners=[0,1].map(i=>corners.map(c=>c[i]).sort((a,b)=>a-b)[3]);
       }
-      corners=[];
       samples=[];
     }
     const [yaw,pitch,roll,h,v]=values.map((n,i)=>n-baseline[i]);
     const candidate=Math.abs(yaw)>=13 || Math.abs(pitch)>=10 || Math.abs(roll)>=17 ||
       Math.abs(h)>=.23 || Math.abs(v)>=.19;
-    const reading=directions([yaw,pitch,roll,h,v]);
+    const reading=readPose([yaw,pitch,roll,h,v]);
     // The upper eyelid follows the iris down. Check motion relative to the
     // corners plus both eyeLookDown scores, separately from head pitch.
-    const lower=neutralCorners && sample.cornerY?.length===2 &&
-      sample.cornerY.every((y,i)=>y-neutralCorners[i]>=.025);
-    const down=sample.down>=.48 && Math.abs(yaw)<18 && Math.abs(pitch)<16 &&
-      Math.abs(h)<.23 && (lower || v<=-.09);
-    if (down && now>lastDown && now-lastDown<=800) reading.eyes='GAZE_DOWN';
+    const drop=neutralCorners && sample.cornerY?.length===2
+      ? Math.min(...sample.cornerY.map((y,i)=>y-neutralCorners[i])) : 0;
+    const recent=now>lastDown && now-lastDown<=1200;
+    // Eye shape varies with glasses and camera elevation. A smaller score
+    // must rise above neutral AND agree with motion in both eyes.
+    const relative=sample.down>=.32 && sample.down-neutralDown>=.12 &&
+      (drop>=.035 || (drop>=.018 && v<=-.055));
+    const confirmed=sample.down>=.48 && (drop>=.025 || v<=-.09);
+    const down=Math.abs(yaw)<18 && Math.abs(pitch)<16 && Math.abs(h)<.23 &&
+      (confirmed || relative || (recent && sample.down>=.30 && drop>=.018 && v<=-.04));
+    if (down && recent) reading.eyes='GAZE_DOWN';
     lastDown=down ? now : -Infinity;
-    return {candidate:candidate || down,face,...reading};
+    return {candidate:candidate || down || nodding,face,...reading};
   };
 }
 

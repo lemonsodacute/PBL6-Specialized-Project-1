@@ -39,13 +39,16 @@ const localReminders = {
   face_not_detected: { type: 'face_not_detected', title: 'Camera không thấy khuôn mặt trong 2 giây' },
   HEAD_LEFT: { type: 'head_turned', title: 'Quay đầu sang trái' },
   HEAD_RIGHT: { type: 'head_turned', title: 'Quay đầu sang phải' },
+  HEAD_DOWN: { type: 'head_turned', title: 'Cúi đầu xuống' },
+  GAZE_DOWN: { type: 'gaze_away', title: 'Nhìn xuống dưới' },
 };
 export type LocalReminder = keyof typeof localReminders;
 const reminderKeys = Object.keys(localReminders) as LocalReminder[];
 
 // Only a receipt for the same direction should replace a local reminder.
 function sameIncident(hint: { type: string; title?: string }, type: string, title?: string) {
-  return type === hint.type && (type !== 'head_turned' || !title || title === hint.title);
+  const directional = type === 'head_turned' || type === 'gaze_away';
+  return type === hint.type && (!directional || title === hint.title);
 }
 type AcknowledgedWarnings = { attemptId: string; keys: string[] };
 const storageKey = (attemptId: string) => `proctoowl:warning-ack:${attemptId}`;

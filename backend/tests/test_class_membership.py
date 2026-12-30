@@ -32,6 +32,30 @@ class ClassMembershipTests(TestCase):
         return self.db.scalar(select(func.count()).select_from(ClassEnrollment).where(
             ClassEnrollment.class_id == self.cls.id, ClassEnrollment.student_id == student_id))
 
+    def test_create_own_class_and_add_first_student(self):
+        endpoint = '/api/v1/classes'
+        headers = self.fixture.headers()
+        created = self.client.post(endpoint, headers=headers, json={'name': '  Kiểm thử phần mềm  ', 'description': None})
+        self.assertEqual(created.status_code, 200, created.text)
+        row = created.json()['data']
+        self.assertEqual(row['name'], 'Kiểm thử phần mềm')
+        self.assertEqual(row['homeroom_teacher_id'], str(self.teacher.id))
+        detail = endpoint + '/' + row['id']
+        added = self.client.post(detail + '/enrollments', headers=headers, json={'student_id': str(self.available.id)})
+        self.assertEqual(added.status_code, 200, added.text)
+        self.assertEqual(self.client.get(detail, headers=headers).json()['data']['students_count'], 1)
+        self.assertEqual(self.client.get(detail, headers=self.fixture.headers(self.fixture.other)).status_code, 404)
+
+    def test_class_creation_rejects_invalid_name_or_owner(self):
+        endpoint = '/api/v1/classes'
+        headers = self.fixture.headers()
+        self.assertEqual(self.client.post(endpoint, headers=headers, json={'name': '   '}).status_code, 422)
+        self.assertEqual(self.client.post(endpoint, headers=headers, json={
+            'name': 'Lớp mới', 'homeroom_teacher_id': str(self.fixture.other.id),
+        }).status_code, 403)
+        self.assertEqual(self.client.post(endpoint, headers=self.fixture.headers(self.fixture.student),
+                                          json={'name': 'Lớp mới'}).status_code, 403)
+
     def test_available_excludes_entire_roster_before_pagination_and_search(self):
         for index in range(45):
             student = User(id=uuid4(), full_name=f'Nguyễn candidate {index:02}', email=f'candidate-{index}@example.test',

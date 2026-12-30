@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@/types';
-import { api, setSessionToken, clearSessionToken } from '@/lib/api';
+import { api, ApiError, setSessionToken, getSessionToken, clearSessionToken, watchSession, SESSION_USER_KEY as STORAGE_KEY } from '@/lib/api';
 import { subscribeVisibleRefresh } from '@/lib/visible-refresh';
 
 type AuthContextValue = { user: User | null; authReady: boolean; login: (user: User, accessToken?: string) => void; logout: () => void; refreshProfile: () => Promise<void>; };
@@ -10,12 +10,16 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 // Luu user data vao sessionStorage thay vi localStorage:
 // - Moi tab co sessionStorage rieng -> dang nhap 2 tai khoan khac nhau o 2 tab khong bi xung dot.
 // - localStorage dung chung -> tab sau dang nhap ghi de user/cookie cua tab truoc.
-const STORAGE_KEY = 'ai-proctoring-current-user';
+
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const userId = user?.id;
+  const [reconnecting, setReconnecting] = useState(false);
+  useEffect(() => {
+    if (userId) return watchSession(userId);
+  }, [userId]);
   const profileGeneration = useRef(0);
   const sessionGeneration = useRef(0);
   const restoredProfileFor = useRef<string | null>(null);
@@ -58,7 +62,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const generation = sessionGeneration.current;
+    let retry: number | undefined;
     const restore = async () => {
+      if (!active || generation !== sessionGeneration.current) return;
       // Dung sessionStorage de tach biet session giua cac tab.
       const saved = window.sessionStorage.getItem(STORAGE_KEY);
       if (!saved) {
@@ -66,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
+        const before = getSessionToken();
         const response = await api.auth.me();
         if ((JSON.parse(saved) as User).id !== response.user.id) throw new Error('Session account changed');
         if (active && generation === sessionGeneration.current) {
@@ -73,31 +80,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           restoredProfileFor.current = current.id;
           setUser(current);
           window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-          // /me already validated the account and role. Token rotation can
-          // finish in the background without blocking every workspace route.
+          setReconnecting(false);
           setAuthReady(true);
-          // Lam moi token neu co (refresh truoc de co token moi cho tab nay).
-          try {
-            const refreshed = await api.auth.refresh();
-            const refreshedUser = refreshed.user as Pick<User, 'id'> | undefined;
-            if (refreshed.access_token && refreshedUser?.id === current.id && active && generation === sessionGeneration.current) setSessionToken(refreshed.access_token);
-          } catch {
-            // Refresh that bai khong sao; van con token hien tai trong sessionStorage.
-          }
+          // A recovered /me has already renewed the tab.
+          if (before === getSessionToken()) void api.auth.refresh().catch(() => undefined);
         }
-      } catch {
-        if (active && generation === sessionGeneration.current) {
-          // Chi xoa session cua tab nay, khong anh huong den cac tab khac.
-          setUser(null);
-          window.sessionStorage.removeItem(STORAGE_KEY);
-          clearSessionToken();
+      } catch (cause) {
+        if (!active || generation !== sessionGeneration.current) return;
+        if (cause instanceof ApiError && ([0, 408, 429].includes(cause.status) || cause.status >= 500)) {
+          setReconnecting(true);
+          retry = window.setTimeout(restore, 5_000);
+          return;
         }
-      } finally {
-        if (active && generation === sessionGeneration.current) setAuthReady(true);
+        setReconnecting(false);
+        setUser(null);
+        window.sessionStorage.removeItem(STORAGE_KEY);
+        clearSessionToken();
+        setAuthReady(true);
       }
     };
     void restore();
-    return () => { active = false; };
+    return () => { active = false; window.clearTimeout(retry); };
   }, []);
   const value = useMemo(() => ({
     user, authReady,
@@ -126,7 +129,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearSessionToken();
     },
   }), [authReady, user, refreshProfile]);
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>
+    {reconnecting && !authReady && <p role="status">Đang kết nối lại để khôi phục phiên đăng nhập…</p>}
+    {children}
+  </AuthContext.Provider>;
 }
 
 export function useAuth() {

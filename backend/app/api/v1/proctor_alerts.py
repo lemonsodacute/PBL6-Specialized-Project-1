@@ -180,6 +180,7 @@ def list_events(exam_id: UUID, status: Literal['NEW','REVIEWED','DISMISSED','CON
         'type_occurrence_count':type_totals.get((row.attempt_id, row.event_type), row.occurrence_count)}
         for row,student,attempt in rows], 'meta':{'total':total,'page':page,'limit':limit,
         'event_types':types,
+        'lock_reasons':proctor_lock.lock_reasons(db, exam_id, attempt_id) if attempt_id and not simulated else None,
         'summary':operational_summary(db,exam,simulated),'exam':{'id':exam.id,'title':exam.title,'status':exam.status,'start_time':exam.start_time,'end_time':exam.end_time}}}
 
 

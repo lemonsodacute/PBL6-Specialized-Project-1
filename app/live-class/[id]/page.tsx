@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Button, Card, ConfirmDialog, Table, PageHeader } from '@/components/ui';
-import { api, ApiError, setSessionToken } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthContext';
 import { DeviceSetup } from '@/components/live-class/DeviceSetup';
 import { MeetingRoom } from '@/components/live-class/MeetingRoom';
@@ -87,16 +87,7 @@ function LiveClassRoom({ id }: { id: string }) {
     let active = true;
     const refresh = async () => {
       try {
-        let response;
-        try { response = await api.liveClasses.get(id); }
-        catch (cause) {
-          if (!(cause instanceof ApiError) || cause.status !== 401) throw cause;
-          const renewed = await api.auth.refresh();
-          // Reuse the existing refresh API; never switch to another tab's user.
-          if (!active || (renewed.user as { id?: string } | undefined)?.id !== user.id || !renewed.access_token) throw cause;
-          setSessionToken(renewed.access_token);
-          response = await api.liveClasses.get(id);
-        }
+        const response = await api.liveClasses.get(id);
         const detail = (response as { data: ClassroomSession }).data;
         if (!active) return;
         setSession(detail);

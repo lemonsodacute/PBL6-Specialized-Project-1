@@ -4,7 +4,7 @@ import type { RecordingState } from './class-recordings';
 export type ClassroomPolicy = { chat: boolean; screen_share: boolean; unmute: boolean; waiting_room: boolean; locked: boolean };
 export const defaultClassroomPolicy: ClassroomPolicy = { chat: true, screen_share: false, unmute: true, waiting_room: false, locked: false };
 export type ClassroomSession = LiveClass & { class_name?: string; teacher_name?: string; provider_close_pending?: boolean; policy: ClassroomPolicy; admission?: string; waiting: { id: string; name: string; requested_at: string }[]; recording?: RecordingState; has_published_recording?: boolean; published_recording_id?: string | null };
-export type RoomToken = { provider: 'livekit'; url: string; server_url?: string; room_name: string; token: string };
+export type RoomToken = { provider: 'livekit'; url: string; server_url?: string; room_name: string; token: string; ice_servers?: RTCIceServer[] };
 export type ConnectionState = 'IDLE' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'DISCONNECTED' | 'ERROR';
 export type ClassroomDevices = { camera: boolean; microphone: boolean; videoDevice?: string; audioDevice?: string; outputDevice?: string };
 export type ClassroomMedia = { attach(element: HTMLMediaElement): HTMLMediaElement; detach(element: HTMLMediaElement): HTMLMediaElement };

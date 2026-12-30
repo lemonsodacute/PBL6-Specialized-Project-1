@@ -212,3 +212,18 @@
 }
 .eventHeading { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .eventHeading .timelineLink { font-weight: 800; text-align: left; }
+
+.lockSummary {
+  display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--border);
+  border-left: 4px solid var(--error, #b91c1c); background: var(--surface); border-radius: 12px;
+}
+.lockHeading, .lockHeading h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lockHeading { justify-content: space-between; font-size: 13px; }
+.lockHeading h3 { color: var(--error, #b91c1c); font-size: 15px; margin: 0; }
+.lockSummary ol { display: grid; list-style: none; padding: 0; margin: 0; }
+.lockSummary li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.lockSummary li > div { flex: 1; overflow-wrap: anywhere; }
+.lockSummary p, .lockSummary li div div { color: var(--text-muted); font-size: 12px; line-height: 1.55; margin: 0; }
+.lockBadge, .lockNumber { color: var(--error, #b91c1c); background: var(--error-soft, #fef2f2); font-weight: 700; }
+.lockBadge { padding: 2px 6px; border-radius: 5px; font-size: 12px; }
+.lockNumber { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }

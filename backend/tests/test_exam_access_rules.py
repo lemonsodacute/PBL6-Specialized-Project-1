@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.models.entities import AttemptStatus, Exam, ExamStatus, NotebookNote
+from app.models.entities import AttemptStatus, Exam, ExamStatus, NotebookNote, ProctorEventReceipt
 from app.services import proctor_lock
 from tests import test_teacher_results as fixtures
 
@@ -16,6 +16,7 @@ class ExamAccessRuleTests(TestCase):
         self.addCleanup(self.f.doCleanups)
         self.db, self.client, self.exam = self.f.db, self.f.client, self.f.exam
         NotebookNote.__table__.create(self.db.get_bind())
+        ProctorEventReceipt.__table__.create(self.db.get_bind(), checkfirst=True)
         self.exam.require_camera = False
         self.exam.extra_settings_json = None
         self.db.commit()

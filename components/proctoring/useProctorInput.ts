@@ -3,10 +3,10 @@ import { apiOrigin } from '@/lib/api-origin';
 import { useEffect, type RefObject } from 'react';
 import type { FacePreview } from './FaceFrame';
 import { createFaceAbsenceReminder } from './faceAbsence';
-import { createHeadTurnReminder } from './headTurn';
+import { createGazeDownReminder, createHeadTurnReminder } from './headTurn';
 import type { LocalReminder } from './StudentWarnings';
 import type { PreviewSink } from './CameraOverlay';
-import { getSessionToken } from '@/lib/api';
+import { getSessionToken, fetchWithSession } from '@/lib/api';
 import { ClientScreening, supportedProfile, type ClientProfile } from './clientScreening';
 
 export type ScreeningMode = 'local' | 'server' | 'legacy' | 'loading' | 'calibrating' | 'unavailable' | null;
@@ -41,6 +41,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     let localCooldown = 0, retryUploadAt = 0;
     let checkAbsence = createFaceAbsenceReminder();
     let checkTurn = createHeadTurnReminder();
+    let checkDown = createGazeDownReminder();
     let lastVideoTime = -1;
     // Frames the server asked for at random, whatever local screening says.
     let spotFrames = 0;
@@ -69,6 +70,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       screening?.close(); screening = undefined;
       checkAbsence = createFaceAbsenceReminder();
       checkTurn = createHeadTurnReminder();
+      checkDown = createGazeDownReminder();
       lastVideoTime = -1;
     };
     const fallback = () => {
@@ -82,7 +84,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       const timeout = setTimeout(() => controller?.abort(), 15000);
       try {
         const token = getSessionToken();
-        const response = await fetch(root + path + '/input-capabilities', { credentials: 'include',
+        const response = await fetchWithSession(root + path + '/input-capabilities', { credentials: 'include',
           signal: controller.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} });
         if (disposed) return;
         if (!response.ok) throw new Error(`Input capabilities unavailable (${response.status})`);
@@ -130,7 +132,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         diagnose('frame_send', { trace, width: canvas.width, height: canvas.height, bytes: blob.size });
         const timeout = setTimeout(() => controller?.abort(), 15000);
         try {
-          const response = await fetch(root + path + '/frame', { method: 'POST', body: form, credentials: 'include', signal: controller.signal,
+          const response = await fetchWithSession(root + path + '/frame', { method: 'POST', body: form, credentials: 'include', signal: controller.signal,
             headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(trace ? { 'X-Proctor-Trace': trace } : {}) } });
           if (disposed) return;
           if ([403, 409].includes(response.status)) {
@@ -203,19 +205,20 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
             const capturedAt = performance.now(), videoTime = source.currentTime;
             // The worker can return face data before object detection finishes.
             // Count that camera frame once, even if both messages contain the face.
-            const observeFace = (face?: FacePreview, head?: string) => {
+            const observeFace = (face?: FacePreview, head?: string, eyes?: string) => {
               if (disposed || !screening?.profile.gaze || !face || videoTime === lastVideoTime) return;
               lastVideoTime = videoTime;
               if (checkAbsence(face.status, capturedAt)) onLocalWarning?.('face_not_detected');
               const turn = checkTurn(face.status, head, capturedAt);
               if (turn) onLocalWarning?.(turn);
+              if (checkDown(face.status, eyes, capturedAt)) onLocalWarning?.('GAZE_DOWN');
             };
             const local = await screening.inspect(canvas, update => {
-              observeFace(update.face, update.head);
+              observeFace(update.face, update.head, update.eyes);
               if (!disposed) preview?.current?.(update, canvas.width / canvas.height);
             });
             if (disposed || !screening) return;
-            observeFace(local.preview.face, local.preview.head);
+            observeFace(local.preview.face, local.preview.head, local.preview.eyes);
             const collecting = screening.profile.gaze && !calibrated;
             if (local.preview.phoneReminder) onLocalWarning?.('object_phone');
             onMode?.(collecting ? 'calibrating' : 'local');

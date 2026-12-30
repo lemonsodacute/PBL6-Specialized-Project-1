@@ -6,7 +6,7 @@ import {Button,Card,EmptyState,LoadingSkeleton} from '@/components/ui';
 import {useAuth} from '@/components/auth/AuthContext';
 import {StudentExamCard,type StudentExamListItem} from '@/components/student/StudentExamCard';
 import {useStudentExamRefresh} from '@/components/student/useStudentExamRefresh';
-import {api} from '@/lib/api';
+import {readStudentList} from '@/lib/student-list-navigation';
 import {readCollection,useCollectionState,useServerCollection} from '@/lib/collections';
 import {CollectionToolbar,EmptySearchState} from '@/components/collections/CollectionToolbar';
 import {actionableExamGroups,groupStudentActionableExams} from '@/lib/studentExamStatus';
@@ -21,7 +21,7 @@ export default function StudentExamsPage(){
     // The student catalogue keeps completed exams visible, including those that
     // have exhausted the configured limit. The server still returns attempts
     // scoped to the signed-in student.
-    const result=readCollection<StudentExamListItem>(await api.exams.list({...params,actionable_only:true,include_completed:true,period:undefined,page:undefined,limit:undefined,sort:'newest'}));
+    const result=readCollection<StudentExamListItem>(await readStudentList('/student/exams', params));
     return {data:result.data};
   },undefined,user?.id??'');
   const now=useStudentExamRefresh(reload,user?.id);

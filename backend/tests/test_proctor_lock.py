@@ -110,10 +110,41 @@ class ProctorLockTests(TestCase):
         self.assertTrue(response.json()['data']['locked'])
         self.assertEqual(proctor_lock.warning_count(self.db, self.f.progress.id), 2)
         row = self.db.scalar(select(DetectionEvent).where(DetectionEvent.provider == 'browser_signals'))
+        reasons = proctor_lock.lock_reasons(self.db, self.f.exam.id, self.f.progress.id)
+        self.assertEqual([item['count'] for item in reasons['items']], [1, 1])
+        self.assertIn(str(row.id), [item['event_id'] for item in reasons['items']])
         event = self.h.call('GET', f'/events/{row.id}').json()['data']
         self.assertEqual(self.review(event, 'DISMISSED').status_code, 200)
         self.assertEqual(proctor_lock.warning_count(self.db, self.f.progress.id), 1)
         self.assertEqual(self.reopen().status_code, 200)
+
+    def test_lock_reasons_preserve_original_aggregate_and_do_not_leak_to_other_scopes(self):
+        for _ in range(3):
+            event = self.event()
+        path = f'/exams/{self.f.exam.id}/events?attempt_id={self.f.progress.id}'
+        info = self.h.call('GET', path + '&status=DISMISSED').json()['meta']['lock_reasons']
+        self.assertEqual((info['source'], info['threshold'], info['warning_count']), ('snapshot', 3, 3))
+        self.assertEqual([(item['event_id'], item['count']) for item in info['items']], [(event['id'], 3)])
+        self.assertIsNone(proctor_lock.lock_reasons(self.db, uuid4(), self.f.progress.id))
+        self.assertIsNone(self.h.call('GET', path + '&simulated=true').json()['meta']['lock_reasons'])
+        self.assertNotEqual(self.h.call('GET', path, actor=self.f.other).status_code, 200)
+        self.assertEqual(self.review(event, 'DISMISSED').status_code, 200)
+        self.assertEqual(self.h.call('GET', path).json()['meta']['lock_reasons'], info)
+        self.assertEqual(self.reopen().status_code, 200)
+        self.assertIsNone(self.h.call('GET', path).json()['meta']['lock_reasons'])
+
+    def test_old_lock_only_reports_matching_totals(self):
+        for _ in range(3):
+            self.event()
+        row = proctor_lock.latest_lock(self.db, self.f.progress.id)
+        row.metadata_json = {k: v for k, v in row.metadata_json.items() if k != 'reasons'}
+        self.db.commit()
+        result = proctor_lock.lock_reasons(self.db, self.f.exam.id, self.f.progress.id)
+        self.assertEqual(result['source'], 'reconstructed')
+        row.metadata_json = dict(row.metadata_json, warning_count=4)
+        self.db.commit()
+        result = proctor_lock.lock_reasons(self.db, self.f.exam.id, self.f.progress.id)
+        self.assertEqual((result['source'], result['items']), ('unavailable', []))
 
     def test_acknowledgement_does_not_split_an_ongoing_incident(self):
         incident = uuid4(); event = self.event(incident)

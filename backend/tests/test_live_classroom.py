@@ -52,6 +52,7 @@ class TestProvider(LiveKitProvider):
 
 class LiveClassroomTests(TestCase):
     def setUp(self):
+        self.turn = self.enterContext(patch('app.api.v1.live_classes.classroom_ice_servers', new_callable=AsyncMock, return_value=[]))
         self.engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         self.addCleanup(self.engine.dispose)
         @event.listens_for(self.engine, 'connect')
@@ -90,6 +91,70 @@ class LiveClassroomTests(TestCase):
     def row(self): return self.db.scalar(select(ClassAttendance).where(ClassAttendance.live_class_id == UUID(self.id)))
 
     def live(self): self.assertEqual(self.post('start').status_code, 200)
+
+    def test_only_admitted_participants_receive_temporary_turn_credentials(self):
+        self.live()
+        self.turn.return_value = [{'urls': ['turns:turn.cloudflare.com:443?transport=tcp'],
+                                   'username': 'temporary', 'credential': 'test-only'}]
+        self.assertIn(self.post('token', self.outsider).status_code, (403, 404))
+        self.turn.assert_not_awaited()
+        response = self.post('token', self.student)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        self.assertEqual(response.json()['data']['ice_servers'], self.turn.return_value)
+        self.turn.assert_awaited_once()
+
+    def test_unopened_past_session_is_ended_in_lists_details_and_start(self):
+        past = self.create(scheduled_start=(self.start_time - timedelta(hours=2)).isoformat(),
+                           scheduled_end=(self.start_time - timedelta(hours=1)).isoformat()).json()['data']
+        uid = past['id']
+        self.assertEqual(past['status'], 'ended')
+        for actor in (self.teacher, self.student):
+            def read(path):
+                response = self.client.get('/api/v1/' + path, headers=self.headers(actor))
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()['data']
+            self.assertEqual([r['id'] for r in read('live-classes?status=scheduled')], [self.id])
+            self.assertEqual([r['id'] for r in read('live-classes?status=ended')], [uid])
+            self.assertEqual(read('live-classes/' + uid)['status'], 'ended')
+            schedule = read(f'classes/{self.cls.id}/live-classes')
+            self.assertEqual(next(r['status'] for r in schedule if r['id'] == uid), 'ended')
+        self.assertEqual(self.client.post(f'/api/v1/live-classes/{uid}/start',
+                                         headers=self.headers()).status_code, 409)
+        row = self.db.get(LiveClass, UUID(uid))
+        self.assertIsNone(row.actual_start)
+        self.assertIsNone(row.actual_end)
+
+    def test_ongoing_session_can_run_past_scheduled_end(self):
+        self.live()
+        row = self.db.get(LiveClass, UUID(self.id))
+        row.scheduled_start = self.start_time - timedelta(hours=2)
+        row.scheduled_end = self.start_time - timedelta(hours=1)
+        self.db.commit()
+        data = self.client.get('/api/v1/live-classes?status=ongoing', headers=self.headers(self.student)).json()['data']
+        self.assertEqual([(r['id'], r['status']) for r in data], [(self.id, 'ongoing')])
+
+    def test_student_list_loads_all_class_details_and_recordings_in_one_batch(self):
+        for i in range(19):
+            self.assertEqual(self.create(title=f'Class {i}').status_code, 200)
+        self.db.expunge_all()
+        queries = []
+        def count(_, __, statement, *args):
+            if statement.lstrip().upper().startswith('SELECT'):
+                queries.append(statement)
+        event.listen(self.engine, 'before_cursor_execute', count)
+        try:
+            response = self.client.get('/api/v1/live-classes?limit=20', headers=self.headers(self.student))
+        finally:
+            event.remove(self.engine, 'before_cursor_execute', count)
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = response.json()['data']
+        self.assertEqual(len(rows), 20)
+        self.assertLessEqual(len(queries), 4)
+        detail = self.client.get(f'/api/v1/live-classes/{self.id}', headers=self.headers(self.student)).json()['data']
+        self.assertEqual(next(row for row in rows if row['id'] == self.id), detail)
+        self.assertTrue(all(row['class_name'] == self.cls.name and row['teacher_name'] == self.teacher.full_name
+                            and row['waiting'] == [] for row in rows))
 
     def connect(self, sid='PA_current'):
         self.provider.current[str(self.student.id)] = SimpleNamespace(sid=sid, identity=str(self.student.id), metadata='{}', tracks=[])

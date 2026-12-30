@@ -13,6 +13,7 @@ from app.schemas.content import ClassCreate, ClassUpdate, EnrollmentCreate
 
 from app.schemas.collections import CollectionParams
 from app.services.collections import search, ordered, page_query
+from app.services.classroom_schedule import effective_status
 
 router = APIRouter()
 
@@ -44,7 +45,7 @@ def _serialize_live_class(item: LiveClass) -> dict:
         'scheduled_start': item.scheduled_start, 'scheduled_end': item.scheduled_end,
         'actual_start': item.actual_start, 'actual_end': item.actual_end,
         'meeting_url': item.meeting_url, 'recording_url': item.recording_url,
-        'status': item.status, 'deleted_at': item.deleted_at,
+        'status': effective_status(item), 'deleted_at': item.deleted_at,
         'created_at': item.created_at, 'updated_at': item.updated_at,
     }
 
@@ -58,14 +59,11 @@ def list_classes(params: CollectionParams=Depends(), teacher_id: UUID|None=None,
         query = query.where(Class.id.in_(select(ClassEnrollment.class_id).where(ClassEnrollment.student_id == user.id)))
     query=ordered(query,params.sort,{'newest':Class.created_at.desc(),'oldest':Class.created_at.asc(),'name':func.lower(Class.name).asc()},Class.id)
     query,total=page_query(db,query,params.page,params.limit)
-    rows = db.scalars(query).all()
-    ids = [cls.id for cls in rows]
-    teachers = {teacher.id: teacher for teacher in db.scalars(select(User).where(User.id.in_(
-        {cls.homeroom_teacher_id for cls in rows if cls.homeroom_teacher_id is not None}
-    )))} if rows else {}
-    members = dict(db.execute(select(ClassEnrollment.class_id, func.count()).where(ClassEnrollment.class_id.in_(ids)).group_by(ClassEnrollment.class_id)).all()) if rows else {}
-    exams = dict(db.execute(select(ExamAssignment.class_id, func.count()).where(ExamAssignment.class_id.in_(ids)).group_by(ExamAssignment.class_id)).all()) if rows else {}
-    return ok([_serialize(db, cls, teacher=teachers.get(cls.homeroom_teacher_id), counts=(members.get(cls.id, 0), exams.get(cls.id, 0))) for cls in rows],total=total,page=params.page,limit=params.limit)
+    members = select(func.count()).where(ClassEnrollment.class_id == Class.id).correlate(Class).scalar_subquery()
+    exams = select(func.count()).where(ExamAssignment.class_id == Class.id).correlate(Class).scalar_subquery()
+    rows = db.execute(query.add_columns(User, members, exams).outerjoin(User, User.id == Class.homeroom_teacher_id))
+    return ok([_serialize(db, cls, teacher=teacher, counts=(member_count, exam_count))
+               for cls, teacher, member_count, exam_count in rows], total=total, page=params.page, limit=params.limit)
 
 @router.get('/{class_id}/live-classes')
 def list_live_classes(class_id: UUID, db: Session = Depends(get_db), user: User = Depends(roles(UserRole.admin, UserRole.teacher, UserRole.student))):

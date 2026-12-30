@@ -107,7 +107,9 @@ function RealStudentAttemptPage() {
   const submittedRef = useRef(false);
   // Only a successful browser fullscreen entry counts. Prompting for entry is not an exit.
   const fullscreenHasEntered = useRef(false);
-  const pendingSaves = useRef(new Set<Promise<void>>());
+  const pendingSaves = useRef(new Map<string, Promise<void>>());
+  const unsaved = useRef(new Map<string, { value: JsonValue }>());
+  const [saveWarning, setSaveWarning] = useState('');
   const resources = useRef(new Set<() => void>());
   const initializedAttempt = useRef<string | null>(null);
   const fullscreenCleanup = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -133,6 +135,7 @@ function RealStudentAttemptPage() {
   const finishAttempt = useCallback((status: AttemptStatus = 'submitted') => {
     if (!mounted.current || submittedRef.current) return;
     submittedRef.current = true;
+    unsaved.current.clear();
     setFinished(true); setSubmitting(true); setSettingsOpen(false); setConfirmOpen(false); setFullscreenBlocked(false); setFullscreenError('');
     forgetExamDeviceSetup(id);
     setAttempt(current => current ? { ...current, status } : current);
@@ -232,13 +235,67 @@ function RealStudentAttemptPage() {
     void api.attempts.startProctoring(attempt.id).catch(() => undefined);
   }, [attempt?.id, attempt?.status, finished, entryComplete, media.ready, requireVideo, requireAudio]);
 
+  // One writer per question. A slower response cannot overwrite a newer
+  // choice, including when the first request is waiting for session renewal.
+  const flushAnswer = useCallback((questionId: string): Promise<void> => {
+    const active = pendingSaves.current.get(questionId);
+    if (active) return active;
+    const run = async () => {
+      while (mounted.current && !submittedRef.current && initializedAttempt.current === id) {
+        const draft = unsaved.current.get(questionId);
+        if (!draft) return;
+        try {
+          const response = await api.attempts.saveAnswer(id, { question_id: questionId, answer_content: draft.value });
+          const saved = unwrap<{ saved_at: string }>(response);
+          if (!saved?.saved_at) throw new Error('Missing save acknowledgement');
+          if (unsaved.current.get(questionId) === draft) unsaved.current.delete(questionId);
+          if (mounted.current && !submittedRef.current) setSavedAt(new Date(saved.saved_at).toLocaleTimeString('vi-VN', { hour12: false }));
+        } catch (cause) {
+          if (!mounted.current || submittedRef.current) return;
+          if (cause instanceof ApiError && ['ATTEMPT_EXPIRED', 'ATTEMPT_NOT_IN_PROGRESS'].includes(cause.code ?? '')) {
+            try {
+              const current = unwrap<RealAttempt>(await api.attempts.get(id));
+              if (terminal(current.status)) { finishAttempt(current.status); return; }
+            } catch { /* The pending draft stays in this tab. */ }
+          }
+          if (unsaved.current.get(questionId) !== draft) continue;
+          setSaveWarning(friendlyError(cause, 'Chưa lưu được đáp án.') + ' Hãy giữ tab này mở và thử lưu lại.');
+          return;
+        }
+      }
+    };
+    setSaving(true);
+    const job = run().finally(() => {
+      pendingSaves.current.delete(questionId);
+      if (!mounted.current || submittedRef.current) return;
+      setSaving(pendingSaves.current.size > 0);
+      if (!unsaved.current.size) setSaveWarning('');
+    });
+    pendingSaves.current.set(questionId, job);
+    return job;
+  }, [id, finishAttempt]);
+
+  const flushPending = useCallback(async () => {
+    await Promise.all(Array.from(unsaved.current.keys(), flushAnswer));
+  }, [flushAnswer]);
+
+  useEffect(() => {
+    const resume = () => { if (!submitInFlight.current) void flushPending(); };
+    window.addEventListener('online', resume);
+    return () => window.removeEventListener('online', resume);
+  }, [flushPending]);
+
   const submitAttempt = useCallback(async () => {
     if (!attempt || attempt.status !== 'in_progress' || submitInFlight.current || submittedRef.current) return;
     submitInFlight.current = true; setSubmitting(true); setSubmitError(''); setError('');
     try {
-      // Finish already-dispatched saves before the server locks this attempt.
-      await Promise.allSettled(Array.from(pendingSaves.current));
+      await flushPending();
       if (!mounted.current || submittedRef.current) return;
+      if (unsaved.current.size) {
+        const warning = 'Chưa nộp bài vì còn đáp án chưa được máy chủ xác nhận. Hãy thử lại trước khi hết giờ.';
+        setError(warning); setSubmitError(warning);
+        return;
+      }
       const response = await api.attempts.submit(attempt.id);
       if (!mounted.current) return;
       const submitted = unwrap<Partial<RealAttempt>>(response);
@@ -256,7 +313,7 @@ function RealStudentAttemptPage() {
       submitInFlight.current = false;
       if (mounted.current && !submittedRef.current) setSubmitting(false);
     }
-  }, [attempt, finishAttempt]);
+  }, [attempt, finishAttempt, flushPending]);
 
   // The teacher may have extended the exam since the last check, so ask before submitting.
   const timeUp = useCallback(async () => {
@@ -365,22 +422,9 @@ function RealStudentAttemptPage() {
 
   function saveAnswer(questionId: string, value: JsonValue) {
     if (!attempt || attempt.status !== 'in_progress' || submittedRef.current || submitInFlight.current || fullscreenBlocked || !entryComplete) return;
-    setAnswers(current => ({ ...current, [questionId]: value })); setSaving(true);
-    const job = (async () => {
-      try {
-        const saved = unwrap<{ saved_at: string }>(await api.attempts.saveAnswer(attempt.id, { question_id: questionId, answer_content: value }));
-        if (mounted.current && !submittedRef.current) setSavedAt(new Date(saved.saved_at).toLocaleTimeString('vi-VN', { hour12: false }));
-      } catch (cause) {
-        if (mounted.current && !submittedRef.current) {
-          if (cause instanceof ApiError && ['ATTEMPT_EXPIRED', 'ATTEMPT_NOT_IN_PROGRESS'].includes(cause.code ?? '')) {
-            try { const current = unwrap<RealAttempt>(await api.attempts.get(id)); if (terminal(current.status)) { finishAttempt(current.status); return; } } catch { /* Surface save failure. */ }
-          }
-          setError(friendlyError(cause, 'Không lưu được câu trả lời.'));
-        }
-      }
-    })();
-    pendingSaves.current.add(job);
-    void job.finally(() => { pendingSaves.current.delete(job); if (mounted.current && !submittedRef.current) setSaving(pendingSaves.current.size > 0); });
+    setAnswers(current => ({ ...current, [questionId]: value }));
+    unsaved.current.set(questionId, { value });
+    void flushAnswer(questionId);
   }
   const enterRoom = async () => {
     if (!media.ready || media.busy || submittedRef.current || entryWorking.current || !attempt) return;
@@ -481,9 +525,10 @@ function RealStudentAttemptPage() {
         unavailable: 'Giám sát tạm gián đoạn. Hệ thống đang kết nối lại.'}[screeningMode]}
     </p>}
     {media.lostMessage && <div className="device-loss-banner" role="alert">{media.lostMessage}<Button variant="outline" onClick={() => setSettingsOpen(true)}>Kiểm tra thiết bị</Button></div>}
+    {saveWarning && !submitError && <div className="device-loss-banner" role="alert">{saveWarning} <Button variant="warning" disabled={saving} onClick={() => void flushPending()}>Thử lưu lại</Button></div>}
     {error && <div className="device-loss-banner" role="alert">{error}{submitError && <Button variant="warning" disabled={submitting} onClick={() => void submitAttempt()}>Thử lại</Button>}</div>}
     <div className="attempt-layout"><aside className="question-sidebar"><p>{answeredCount}/{attempt.questions.length} câu đã làm</p><div className="question-index-list">{attempt.questions.map((item, index) => <button key={item.id} disabled={locked} className={index === currentIndex ? 'active' : ''} onClick={() => setCurrentIndex(index)}><span>{index + 1}</span>{isAnswered(answers[item.id]) && <i><Check className="inline-icon" aria-hidden="true" /></i>}</button>)}</div></aside>
-      <main className="question-main"><div className="question-main-top"><Badge>{typeLabel(currentQuestion?.type)}</Badge><span>Câu {currentIndex + 1} / {attempt.questions.length}</span>{saving && <span className="save-status">Đang lưu...</span>}{!saving && savedAt && <span className="save-status saved">Đã lưu lúc {savedAt}</span>}</div>{currentQuestion && <QuestionAnswer attemptId={attempt.id} question={currentQuestion} value={answers[currentQuestion.id]} disabled={locked || fullscreenBlocked || gateOpen} onChange={value => saveAnswer(currentQuestion.id, value)} />}</main>
+      <main className="question-main"><div className="question-main-top"><Badge>{typeLabel(currentQuestion?.type)}</Badge><span>Câu {currentIndex + 1} / {attempt.questions.length}</span>{saving && <span className="save-status">Đang lưu...</span>}{!saving && !saveWarning && savedAt && <span className="save-status saved">Đã lưu lúc {savedAt}</span>}</div>{currentQuestion && <QuestionAnswer attemptId={attempt.id} question={currentQuestion} value={answers[currentQuestion.id]} disabled={locked || fullscreenBlocked || gateOpen} onChange={value => saveAnswer(currentQuestion.id, value)} />}</main>
     </div>
     <div className="attempt-footer" data-camera-avoid><Button variant="outline" disabled={locked || currentIndex === 0} onClick={() => setCurrentIndex(value => value - 1)}><ArrowLeft className="inline-icon" aria-hidden="true" /> Câu trước</Button><span>Thời gian còn lại {formatTime(secondsLeft)}</span><Button variant="outline" disabled={locked || currentIndex >= attempt.questions.length - 1} onClick={() => setCurrentIndex(value => value + 1)}>Câu tiếp theo <ArrowRight className="inline-icon" aria-hidden="true" /></Button></div>
     {entryComplete && (requireVideo || requireAudio) && <FloatingCamera preview={cameraPreview} attemptId={attempt.id} media={media} requireVideo={requireVideo} requireAudio={requireAudio} />}

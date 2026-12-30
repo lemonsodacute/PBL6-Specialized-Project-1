@@ -2,7 +2,7 @@
    title row. Scope only page intros; card/section titles and compact detail
    context lines retain their existing presentation. */
 .pageTitles:global(.app-shell) :global(.workspace-page-title),
-.pageTitles:global(.app-shell) :global(.workspace-page:not(.student-calendar-page) > header:not(.page-context, .dashboard-heading) h1),
+.pageTitles:global(.app-shell) :global(.workspace-page:not(.student-calendar-page) > header:not(.page-context, .dashboard-heading, [data-exam-context]) h1),
 .pageTitles:global(.app-shell) :global(.workspace-page > div:has(> nav[aria-label='Phân hệ hỗ trợ AI']) > header h1),
 .pageTitles:global(.app-shell) :global(#question-banks-title),
 .pageTitles:global(.app-shell) :global(#teaching-classes-title),
@@ -19,7 +19,7 @@
 }
 
 /* The removed title must not leave its paragraph's old heading gap behind. */
-.pageTitles:global(.app-shell) :global(.workspace-page:not(.student-calendar-page) > header:not(.page-context, .dashboard-heading) h1 + p),
+.pageTitles:global(.app-shell) :global(.workspace-page:not(.student-calendar-page) > header:not(.page-context, .dashboard-heading, [data-exam-context]) h1 + p),
 .pageTitles:global(.app-shell) :global(.workspace-page > div:has(> nav[aria-label='Phân hệ hỗ trợ AI']) > header h1 + p),
 .pageTitles:global(.app-shell) :global(.workspace-page-title + p),
 .pageTitles:global(.app-shell) :global(#question-banks-title + p),

@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default='postgresql+psycopg2://postgres:postgres@localhost:5432/ai_proctoring', repr=False)
     JWT_SECRET: str = Field(default='change-me', repr=False)
     JWT_ALGORITHM: str = 'HS256'
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     ENVIRONMENT: str = 'development'
     # Queue reads and short exam writes before entering the sync worker pool.

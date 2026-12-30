@@ -27,7 +27,7 @@ def active_student_alert():
     return (DetectionEvent.status != 'DISMISSED') & student_visible_alert()
 
 
-def warning_count(db, attempt_id):
+def _browser_filter(attempt_id):
     # Browser envelopes mirror ViolationLog; count the original exactly once.
     # All receipt IDs of a dismissed aggregate are excluded, not just its first.
     dismissed = exists(select(ProctorEventReceipt.external_id).join(
@@ -36,12 +36,19 @@ def warning_count(db, attempt_id):
             ProctorEventReceipt.provider == 'browser_signals',
             ProctorEventReceipt.external_id == ViolationLog.id,
             DetectionEvent.status == 'DISMISSED'))
-    browser = db.scalar(select(func.count()).select_from(ViolationLog).where(
-        ViolationLog.attempt_id == attempt_id, ~dismissed)) or 0
+    return (ViolationLog.attempt_id == attempt_id) & ~dismissed
+
+
+def _ai_filter(attempt_id):
+    return ((DetectionEvent.attempt_id == attempt_id) & DetectionEvent.is_simulated.is_(False)
+            & DetectionEvent.source.notin_(['LEGACY', 'BROWSER', 'TAB_SWITCH', 'TEST_SIMULATOR'])
+            & active_student_alert())
+
+
+def warning_count(db, attempt_id):
+    browser = db.scalar(select(func.count()).select_from(ViolationLog).where(_browser_filter(attempt_id))) or 0
     ai = db.scalar(select(func.coalesce(func.sum(DetectionEvent.occurrence_count), 0)).where(
-        DetectionEvent.attempt_id == attempt_id, DetectionEvent.is_simulated.is_(False),
-        DetectionEvent.source.notin_(['LEGACY', 'BROWSER', 'TAB_SWITCH', 'TEST_SIMULATOR']),
-        active_student_alert())) or 0
+        _ai_filter(attempt_id))) or 0
     return int(browser+ai)
 
 
@@ -51,6 +58,57 @@ def latest_lock(db, attempt_id):
         AuditLog.entity_id == attempt_id, AuditLog.action.in_(['attempt_locked', 'attempt_reopened']))
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1))
     return latest if latest and latest.action == 'attempt_locked' else None
+
+
+def _counted_reasons(db, attempt_id):
+    """Use the same predicates as enforcement. An AI aggregate has no per-hit timestamps."""
+    from sqlalchemy.orm import aliased
+    receipt, event = aliased(ProctorEventReceipt), aliased(DetectionEvent)
+    browser = (select(ViolationLog.type, ViolationLog.occurred_at, event.id, event.event_type)
+        .select_from(ViolationLog)
+        .outerjoin(receipt, (receipt.attempt_id == ViolationLog.attempt_id)
+                   & (receipt.provider == 'browser_signals') & (receipt.external_id == ViolationLog.id))
+        .outerjoin(event, (event.id == receipt.event_id) & (event.attempt_id == ViolationLog.attempt_id)
+                   & event.is_simulated.is_(False))
+        .where(_browser_filter(attempt_id)).order_by(ViolationLog.occurred_at, ViolationLog.id))
+    reasons = []
+    for kind, stamp, event_id, event_type in db.execute(browser):
+        reasons.append({'event_id': str(event_id) if event_id else None,
+                        'event_type': event_type or kind.value, 'count': 1,
+                        'first_seen': utc(stamp).isoformat(), 'last_seen': utc(stamp).isoformat()})
+    ai = select(DetectionEvent.id, DetectionEvent.event_type, DetectionEvent.occurrence_count,
+                DetectionEvent.occurred_at, DetectionEvent.first_seen, DetectionEvent.last_seen
+                ).where(_ai_filter(attempt_id)).order_by(DetectionEvent.occurred_at, DetectionEvent.id)
+    for event_id, kind, count, stamp, first, last in db.execute(ai):
+        reasons.append({'event_id': str(event_id), 'event_type': kind, 'count': count,
+                        'first_seen': utc(first or stamp).isoformat(), 'last_seen': utc(last or stamp).isoformat()})
+    return sorted(reasons, key=lambda item: datetime.fromisoformat(item['first_seen']))
+
+
+def lock_reasons(db, exam_id, attempt_id):
+    """Teacher feed only, after exam_access. Never infer causes from severity or feed order."""
+    terminated = db.scalar(select(ExamAttempt.id).where(ExamAttempt.id == attempt_id,
+        ExamAttempt.exam_id == exam_id, ExamAttempt.status == AttemptStatus.terminated))
+    lock = latest_lock(db, attempt_id) if terminated else None
+    saved = (lock.metadata_json or {}) if lock else {}
+    if saved.get('reason') != 'proctor_threshold':
+        return None
+    at = utc(lock.created_at)
+    reasons = saved.get('reasons')
+    source = 'snapshot'
+    if reasons is None:
+        source = 'reconstructed'
+        # Old audits contain only totals. Do not attribute a changed decision to the original lock.
+        changed = db.scalar(select(DetectionEvent.id).where(DetectionEvent.attempt_id == attempt_id,
+            DetectionEvent.is_simulated.is_(False), DetectionEvent.reviewed_at > at,
+            (DetectionEvent.status.in_(['DISMISSED', 'CONFIRMED'])) | (DetectionEvent.review_version > 1)).limit(1))
+        reasons = [] if changed else _counted_reasons(db, attempt_id)
+        if any(datetime.fromisoformat(item['last_seen']) > at for item in reasons):
+            reasons = []
+    if not reasons or sum(item['count'] for item in reasons) != saved.get('warning_count'):
+        source, reasons = 'unavailable', []
+    return {'attempt_id': str(attempt_id), 'locked_at': at.isoformat(), 'source': source,
+            'threshold': saved.get('threshold'), 'warning_count': saved.get('warning_count'), 'items': reasons}
 
 
 def full_deadline(db, attempt, exam):
@@ -84,6 +142,7 @@ def enforce(db, attempt_id):
     attempt.status, attempt.submitted_at = AttemptStatus.terminated, now
     audit = record_audit(db, action='attempt_locked', entity_type='attempt', entity_id=attempt.id,
         metadata={'reason': 'proctor_threshold', 'warning_count': count, 'threshold': threshold,
+                  'reasons': _counted_reasons(db, attempt_id),
                   'remaining_seconds': remaining, 'original_deadline': attempt.server_deadline_at.isoformat() if attempt.server_deadline_at else None})
     audit.created_at = now
     db.flush()

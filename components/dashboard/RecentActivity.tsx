@@ -16,7 +16,7 @@ export function RecentActivity({ examTitles }: { examTitles: Record<string, stri
   useEffect(() => {
     let active = true;
     setLoading(true); setError('');
-    void api.attempts.mine({ limit: 3 }).then(response => {
+    void api.attempts.mine({ limit: 3, summary_only: true }).then(response => {
       if (active) setItems(((response as unknown as { data?: Activity[] }).data ?? response) as Activity[]);
     }).catch(cause => { if (active) setError(friendlyError(cause, 'Không tải được hoạt động gần đây.')); })
       .finally(() => { if (active) setLoading(false); });

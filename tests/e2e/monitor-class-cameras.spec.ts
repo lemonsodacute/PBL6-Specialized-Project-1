@@ -242,3 +242,12 @@ test('mobile camera cards show reconnect states and sidebar selection opens the 
   await page.getByRole('button', { name: 'Dừng xem camera' }).click();
   await expect.poll(() => state.sockets.size).toBe(0);
 });
+
+test('the current exam title stays readable even when nobody is taking this particular exam', async ({page}) => {
+  await setup(page, 0, true);
+  const title = page.getByRole('heading',{name:'Giám sát lớp Kiểm thử phần mềm',level:1});
+  await expect(title).toBeVisible();
+  await expect(title).toHaveCSS('clip-path','none');
+  expect((await title.boundingBox())?.width).toBeGreaterThan(100);
+  await expect(page.getByText(/Chưa có sinh viên đang làm bài trong đề này/)).toBeVisible();
+});

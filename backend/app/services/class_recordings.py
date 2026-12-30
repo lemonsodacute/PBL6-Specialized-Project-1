@@ -41,8 +41,27 @@ def public_record(row):
 
 
 def summary(db, item):
-    rows = list(db.scalars(select(ClassRecording).where(ClassRecording.live_class_id == item.id,
-        ClassRecording.status != 'DELETED', ClassRecording.expires_at > now()).order_by(ClassRecording.created_at.desc())))
+    return summaries(db, [item.id])[item.id]
+
+
+def summaries(db, live_class_ids):
+    """Group only the visible page's recordings, keeping newest-first priority."""
+    grouped = {key: [] for key in live_class_ids}
+    if not grouped:
+        return {}
+    query = select(
+        ClassRecording.live_class_id, ClassRecording.id, ClassRecording.status,
+        ClassRecording.started_at, ClassRecording.updated_at,
+    ).where(
+        ClassRecording.live_class_id.in_(grouped.keys()),
+        ClassRecording.status != 'DELETED', ClassRecording.expires_at > now(),
+    ).order_by(ClassRecording.created_at.desc())
+    for row in db.execute(query):
+        grouped[row.live_class_id].append(row)
+    return {key: _recording_state(rows) for key, rows in grouped.items()}
+
+
+def _recording_state(rows):
     active = next((row for row in rows if row.status in ACTIVE), None)
     latest = active or (rows[0] if rows else None)
     published = next((row for row in rows if row.status == 'PUBLISHED'), None)

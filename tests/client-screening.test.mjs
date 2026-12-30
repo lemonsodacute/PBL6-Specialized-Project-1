@@ -159,3 +159,36 @@ test('downward eye movement follows the eye corners even if lids move too; blink
   assert.equal(nod.head,'HEAD_DOWN');
   assert.equal(nod.eyes,'GAZE_CENTER');
 });
+
+test('a mild downward score must rise from baseline with movement in both eyes', () => {
+  const gate=createFaceGate();
+  const neutral={values:[0,-3,0,0,.08],cornerY:[-.07,-.07],down:.12};
+  for(let i=0;i<7;i++) gate(neutral,i*200);
+  const mild={...neutral,down:.38};
+  for(const cornerY of [[-.07,-.07],[-.01,-.07]]) {
+    for(const t of [1500,1750]) assert.equal(gate({...mild,cornerY},t).eyes,'GAZE_CENTER');
+  }
+  const down={...mild,cornerY:[-.028,-.029]};
+  assert.equal(gate(down,2000).candidate,true);
+  const result=gate(down,2300);
+  assert.equal(result.eyes,'GAZE_DOWN');
+  assert.equal(result.head,'HEAD_NEUTRAL');
+  assert.equal(gate(neutral,2500).candidate,false);
+  const high=createFaceGate();
+  for(let i=0;i<7;i++) high(mild,i*200);
+  for(const t of [2000,2500]) assert.equal(high(down,t).eyes,'GAZE_CENTER');
+});
+
+test('a downward head pose survives small pitch jitter and hidden eyes, then clears at neutral', () => {
+  const gate=createFaceGate();
+  for(let i=0;i<7;i++) gate({values:[0,4,0,0,0]},i*200);
+  assert.equal(gate({values:[0,-5,0,0,0]},1500).head,'HEAD_NEUTRAL');
+  assert.equal(gate({values:[0,-8,0,0,0]},1750).head,'HEAD_DOWN');
+  const partial=gate({face:{status:'eyes'},pose:[0,-5,0]},2000);
+  assert.equal(partial.head,'HEAD_DOWN');
+  assert.equal(partial.eyes,undefined);
+  const held=gate({values:[0,-5,0,0,0]},2250);
+  assert.equal(held.head,'HEAD_DOWN');
+  assert.ok(held.candidate);
+  assert.equal(gate({values:[0,4,0,0,0]},2500).head,'HEAD_NEUTRAL');
+});

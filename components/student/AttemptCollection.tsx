@@ -4,7 +4,7 @@ import { borderProps } from '@/components/ui/Border';
 import Link from 'next/link';
 import {ArrowRight} from 'lucide-react';
 import {useAuth} from '@/components/auth/AuthContext';
-import {api} from '@/lib/api';
+import {readStudentList} from '@/lib/student-list-navigation';
 import {useCollectionState,useServerCollection} from '@/lib/collections';
 import {StatusBadge,Button,Card,EmptyState,Table,LoadingSkeleton} from '@/components/ui';
 import {CollectionToolbar,CollectionPagination,EmptySearchState} from '@/components/collections/CollectionToolbar';
@@ -36,10 +36,8 @@ function durationText(row:AttemptRow,now:number){
 export function AttemptCollection({history=false}:{history?:boolean}){
   const {user}=useAuth();
   const state=useCollectionState({status:'',from_time:'',to_time:''},history?'started':'submitted');
-  const result=useServerCollection<AttemptRow>(state,params=>api.attempts.mine({...params,completed_only:!history,time_field:history?'started':'submitted',
-    from_time:params.from_time?new Date(String(params.from_time)+'T00:00:00+07:00').toISOString():undefined,
-    to_time:params.to_time?new Date(String(params.to_time)+'T23:59:59.999+07:00').toISOString():undefined,
-  }),undefined,user?.id??'');
+  const result=useServerCollection<AttemptRow>(state,params=>
+    readStudentList(history ? '/student/history' : '/student/grades', params),undefined,user?.id??'');
   const now=useStudentExamRefresh(result.reload,user?.id);
   const rows=history?result.rows:result.rows.filter(row=>isCompletedAttempt(row.status));
   const graded=history?0:rows.filter(row=>getStudentFinalScore(row)!==null).length;

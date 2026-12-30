@@ -10,6 +10,7 @@ from sqlalchemy import and_, select, text
 from sqlalchemy import func, case
 from app.schemas.collections import CollectionParams
 from app.services.collections import search, ordered, page_query
+from app.services.classroom_schedule import effective_status, status_filter
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,7 @@ from app.services.classroom_controls import state, project
 from app.services.notifications import create_notification
 from app.services.classroom_attendance import close_interval, connected, disconnected, utc
 from app.services.classroom_provider import ClassroomProvider, get_classroom_provider, room_name
+from app.services.classroom_turn import classroom_ice_servers
 from app.services import class_recordings, classroom_chat
 
 router = APIRouter()
@@ -88,9 +90,15 @@ def _locked_scalar(db, query):
         raise
 
 
+def _can_manage(item, user, homeroom_teacher_id):
+    return user.role == UserRole.admin or (
+        user.role == UserRole.teacher and item.teacher_id == user.id and homeroom_teacher_id == user.id
+    )
+
+
 def _managed(db, item, user):
     cls = db.get(Class, item.class_id)
-    return user.role == UserRole.admin or (user.role == UserRole.teacher and item.teacher_id == user.id and cls and cls.homeroom_teacher_id == user.id)
+    return _can_manage(item, user, cls.homeroom_teacher_id if cls else None)
 
 
 def _authorized(db, item, user):
@@ -101,27 +109,38 @@ def _access(db, item, user, *, manage=False, live=False):
     if not (_managed(db, item, user) if manage else _authorized(db, item, user)):
         fail(404, 'NOT_FOUND', 'Không tìm thấy buổi học hoặc bạn không có quyền truy cập.')
     if live and item.status != LiveClassStatus.ongoing:
-        code = 'SESSION_ENDED' if item.status in (LiveClassStatus.ended, LiveClassStatus.cancelled) else 'ROOM_NOT_LIVE'
+        code = 'SESSION_ENDED' if effective_status(item) in (LiveClassStatus.ended, LiveClassStatus.cancelled) else 'ROOM_NOT_LIVE'
         fail(409, code, 'Buổi học chưa bắt đầu hoặc đã kết thúc.')
 
 
 def _serialize(db, item, user=None):
     cls = db.get(Class, item.class_id)
     teacher = db.get(User, item.teacher_id)
-    return {key: getattr(item, key) for key in ('id', 'class_id', 'teacher_id', 'title', 'description', 'scheduled_start', 'scheduled_end', 'actual_start', 'actual_end', 'meeting_url', 'recording_url', 'status', 'deleted_at', 'created_at', 'updated_at')} | {
-        'class_name': cls.name if cls else None, 'teacher_name': teacher.full_name if teacher else None,
+    return _live_details(item, user, cls.name if cls else None, cls.homeroom_teacher_id if cls else None,
+                         teacher.full_name if teacher else None, class_recordings.summary(db, item))
+
+
+def _live_details(item, user, class_name, homeroom_teacher_id, teacher_name, recording, *, at=None):
+    controls = state(item)
+    return {key: getattr(item, key) for key in ('id', 'class_id', 'teacher_id', 'title', 'description', 'scheduled_start', 'scheduled_end', 'actual_start', 'actual_end', 'meeting_url', 'recording_url', 'deleted_at', 'created_at', 'updated_at')} | {
+        'status': effective_status(item, at),
+        'class_name': class_name, 'teacher_name': teacher_name,
         'provider_close_pending': item.provider_close_pending,
-        'policy': state(item)['policy'],
-        'admission': state(item)['members'].get(str(user.id), {}).get('admission') if user else None,
-        'waiting': [{'id': key, 'name': value['name'], 'requested_at': value['requested_at']} for key, value in state(item)['members'].items() if value.get('admission') == 'waiting'] if user and _managed(db, item, user) else [],
-        **class_recordings.summary(db, item),
+        'policy': controls['policy'],
+        'admission': controls['members'].get(str(user.id), {}).get('admission') if user else None,
+        'waiting': [{'id': key, 'name': value['name'], 'requested_at': value['requested_at']}
+                    for key, value in controls['members'].items() if value.get('admission') == 'waiting']
+                   if user and _can_manage(item, user, homeroom_teacher_id) else [],
+        **recording,
     }
 
 
 @router.get('')
 def list_live_classes(params: CollectionParams=Depends(), status: LiveClassStatus|None=None, class_id: UUID|None=None,from_time:datetime|None=None,to_time:datetime|None=None, db: Session = Depends(get_db), user: User = Depends(member)):
     query = search(select(LiveClass).join(Class,Class.id == LiveClass.class_id).where(LiveClass.deleted_at.is_(None)),params.q,LiveClass.title,Class.name)
-    if status is not None: query=query.where(LiveClass.status == status)
+    at = datetime.now(timezone.utc)
+    if status is not None:
+        query = query.where(status_filter(status, at))
     if class_id is not None: query=query.where(LiveClass.class_id == class_id)
     if from_time:query=query.where(LiveClass.scheduled_end>=from_time)
     if to_time:query=query.where(LiveClass.scheduled_start<to_time)
@@ -131,7 +150,11 @@ def list_live_classes(params: CollectionParams=Depends(), status: LiveClassStatu
         query = query.where(LiveClass.class_id.in_(select(ClassEnrollment.class_id).where(ClassEnrollment.student_id == user.id)))
     query=ordered(query,params.sort,{'newest':LiveClass.scheduled_start.desc(),'oldest':LiveClass.scheduled_start.asc(),'name':func.lower(LiveClass.title).asc(),'active':(case((LiveClass.status == LiveClassStatus.ongoing,0),else_=1).asc(),LiveClass.scheduled_start.desc())},LiveClass.id)
     query,total=page_query(db,query,params.page,params.limit)
-    return ok([_serialize(db,item,user) for item in db.scalars(query)],total=total,page=params.page,limit=params.limit)
+    rows = db.execute(query.add_columns(Class.name, Class.homeroom_teacher_id, User.full_name)
+                      .outerjoin(User, User.id == LiveClass.teacher_id)).all()
+    recordings = class_recordings.summaries(db, [item.id for item, *_ in rows])
+    return ok([_live_details(item, user, name, owner, teacher, recordings[item.id], at=at)
+               for item, name, owner, teacher in rows], total=total, page=params.page, limit=params.limit)
 
 
 @router.post('')
@@ -199,6 +222,8 @@ def get_live_class(live_class_id: UUID, db: Session = Depends(get_db), user: Use
 async def start_live_class(live_class_id: UUID, db: Session = Depends(get_db), user: User = Depends(manager), provider: ClassroomProvider = Depends(get_classroom_provider)):
     item = await asyncio.to_thread(_get_live_class, db, live_class_id, lock=True)
     _access(db, item, user, manage=True)
+    if item.status == LiveClassStatus.scheduled and effective_status(item) == LiveClassStatus.ended:
+        fail(409, 'SESSION_ENDED', 'Buổi học đã hết giờ theo lịch. Vui lòng tạo buổi học mới.')
     if item.status != LiveClassStatus.scheduled:
         fail(409, 'INVALID_SESSION_STATE', 'Chỉ có thể bắt đầu buổi học đang được lên lịch.')
     await provider.ensure_room(room_name(item.id))
@@ -265,6 +290,13 @@ async def room_token(live_class_id: UUID, response: Response, db: Session = Depe
         raise
     response.headers['Cache-Control'] = 'no-store'
     trace_room('token_issued', item, token_request_status=200, server_url_configured=bool(result.get('url')))
+    # This read-only endpoint holds a room lock. Release it before the external
+    # request so classmates joining at the same time do not queue behind TURN.
+    db.rollback()
+    if result.get('provider') == 'livekit':
+        ice_servers = await classroom_ice_servers()
+        if ice_servers:
+            result['ice_servers'] = ice_servers
     return ok(result)
 
 

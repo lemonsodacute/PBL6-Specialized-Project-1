@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowRight, Users } from 'lucide-react';
@@ -14,8 +15,8 @@ export type ClassCollectionListProps = {
 };
 
 /** Shared presentation only; the owning collection retains its API and permissions. */
-export function ClassCollectionList({ state, rows, total, loading, error, onRetry, audience, accessDenied = false }: ClassCollectionListProps & {
-  audience: 'teacher' | 'student'; accessDenied?: boolean;
+export function ClassCollectionList({ state, rows, total, loading, error, onRetry, audience, accessDenied = false, actions }: ClassCollectionListProps & {
+  audience: 'teacher' | 'student'; accessDenied?: boolean; actions?: ReactNode;
 }) {
   const student = audience === 'student';
   const prefix = student ? '/student/classes' : '/dashboard/classes';
@@ -24,7 +25,7 @@ export function ClassCollectionList({ state, rows, total, loading, error, onRetr
   return <div className={`workspace-page ${student ? styles.studentPage : styles.page}`}>
     {student && accessDenied && <Card role="alert">Bạn không có quyền xem lớp học này.</Card>}
     <h1 className={styles.srOnlyTitle}>{student ? 'Lớp học phần' : 'Lớp học'}</h1>
-    <Card className={`${styles.toolbarCard} ${styles.classToolbar}`}><CollectionToolbar state={state} searchLabel={student ? 'Tìm học phần' : 'Tìm lớp học'} placeholder="Nhập tên lớp hoặc mô tả" sorts={commonSorts} /></Card>
+    <Card className={`${styles.toolbarCard} ${styles.classToolbar}`}><CollectionToolbar state={state} searchLabel={student ? 'Tìm học phần' : 'Tìm lớp học'} placeholder="Nhập tên lớp hoặc mô tả" sorts={commonSorts} actions={actions} /></Card>
     <div className={styles.listHeading}><h2>{student ? 'Danh sách học phần' : 'Danh sách lớp học'}</h2>{!loading && !error && <p>{rows.length} / {total ?? rows.length} {student ? 'học phần' : 'lớp'}{students != null && ` · ${students.toLocaleString('vi-VN')} lượt sinh viên${partial ? ' trên trang' : ''}`}</p>}</div>
     {error && <Card role="alert"><p>{error}</p><Button onClick={() => void onRetry()}>Thử lại</Button></Card>}
     {loading ? <LoadingSkeleton rows={4} /> : !error && (rows.length ? <div className={styles.list}>{rows.map((item, index) => {
