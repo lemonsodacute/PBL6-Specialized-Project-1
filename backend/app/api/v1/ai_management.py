@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from io import StringIO
 from typing import Literal
 from uuid import UUID, uuid4
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, or_
@@ -168,11 +168,16 @@ def review_feedback(bank_id: UUID, document_id: UUID, db: Session = Depends(get_
         return ok({str(r.draft_id): feedback_json(r) for r in rows})
 
 
+VIETNAM = timezone(timedelta(hours=7))
+HISTORY_SIZE = 10
+
+
 def bounds(start: date | None, end: date | None):
-    end = end or datetime.now(timezone.utc).date()
+    end = end or datetime.now(VIETNAM).date()
     start = start or end - timedelta(days=6)
     if start > end or (end - start).days > 366: raise HTTPException(422, 'Chọn khoảng ngày tối đa 367 ngày.')
-    return datetime.combine(start, time.min, timezone.utc), datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+    return (datetime.combine(start, time.min, VIETNAM).astimezone(timezone.utc),
+            datetime.combine(end + timedelta(days=1), time.min, VIETNAM).astimezone(timezone.utc))
 
 
 def ratio(numerator, denominator):
@@ -180,7 +185,7 @@ def ratio(numerator, denominator):
 
 
 def dataset(db, start, end):
-    rows = db.scalars(select(AIActivity).where(AIActivity.created_at >= start, AIActivity.created_at < end).order_by(AIActivity.created_at)).all()
+    rows = db.scalars(select(AIActivity).where(AIActivity.created_at >= start, AIActivity.created_at < end).order_by(AIActivity.created_at, AIActivity.id)).all()
     reviews = db.scalars(select(AIDraftReview).join(AIActivity).where(AIActivity.created_at >= start, AIActivity.created_at < end)).all()
     sessions = db.scalars(select(SupportSession).where(SupportSession.created_at >= start, SupportSession.created_at < end).order_by(SupportSession.created_at)).all()
     turns = db.scalars(select(SupportTurn).join(SupportSession).where(SupportSession.created_at >= start, SupportSession.created_at < end,
@@ -188,18 +193,52 @@ def dataset(db, start, end):
     return rows, reviews, sessions, turns
 
 
-def summarize(db, start, end):
-    rows, reviews, sessions, turns = dataset(db, start, end)
+def activity_series(rows, page):
+    # SQLite fixtures return naive UTC. PostgreSQL returns aware timestamps.
+    def local_time(row):
+        stamp = row.created_at
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).astimezone(VIETNAM)
+
+    days = {}
+    events = [row for row in rows if row.feature in ('question', 'support')]
+    for row in events:
+        day = local_time(row).date().isoformat()
+        bucket = days.setdefault(day, {'date': day, 'question': 0, 'support': 0})
+        bucket[row.feature] += 1
+    last_page = max(1, (len(events) + HISTORY_SIZE - 1) // HISTORY_SIZE)
+    page = min(last_page, max(1, page))
+    stop = len(events) - (page - 1) * HISTORY_SIZE
+    items = []
+    for row in reversed(events[max(0, stop-HISTORY_SIZE):stop]):
+        # Allowlist metadata. Never include prompts, document names, identities or provider text.
+        m = row.metrics
+        items.append({'timestamp': local_time(row), 'feature': row.feature, 'role': row.role,
+                      'success': m.get('success') if type(m.get('success')) is bool else None,
+                      'generated': m.get('generated_questions') if type(m.get('generated_questions')) is int else None,
+                      'latency_ms': m.get('latency_ms') if type(m.get('latency_ms')) in (int, float) else None})
+    return {'daily': list(days.values()), 'history': {'items': items, 'page': page,
+            'pages': last_page, 'total': len(events)}}
+
+
+def summarize(db, start, end, *, demo=False, page=1):
+    if demo:
+        from app.services.ai_activity_demo import preview_dataset
+        rows, reviews, sessions, turns = preview_dataset(start, end)
+    else:
+        rows, reviews, sessions, turns = dataset(db, start, end)
     question = [r.metrics for r in rows if r.feature == 'question']; support = [r.metrics for r in rows if r.feature == 'support']
     reviewed = [r for r in reviews if r.decision]; decisions = {v: sum(r.decision == v for r in reviewed) for v in ('accepted', 'edited', 'rejected')}
     ratings = [r.quality_rating for r in reviews if r.quality_rating is not None]
-    avg = lambda values: round(sum(v['latency_ms'] for v in values) / len(values), 2) if values else None
+    def avg(values):
+        samples = [v['latency_ms'] for v in values if type(v.get('latency_ms')) in (int, float)]
+        return round(sum(samples) / len(samples), 2) if samples else None
     total = lambda values, key: sum(v.get(key, 0) or 0 for v in values)
     resolved = {t.session_id for t in turns if t.action == 'resolved'}
     escalated = sum(s.escalated_at is not None for s in sessions)
     helpful = sum(t.action == 'resolved' for t in turns)
     retrieved = [m for m in support if 'retrieval_count' in m]
-    return {'start': start, 'end_exclusive': end, 'timezone': 'UTC',
+    return {'start': start, 'end_exclusive': end, 'timezone': 'Asia/Ho_Chi_Minh', 'demo': demo,
+        **activity_series(rows, page),
         'question': {'requests': len(question), 'success': sum(bool(m.get('success')) for m in question),
             'failures': sum(not m.get('success') for m in question),
             **{k: total(question, k) for k in ('requested_questions', 'generated_questions', 'grounded_questions', 'questions_with_source', 'image_questions', 'provider_failure_count', 'retry_count')},
@@ -218,9 +257,10 @@ def summarize(db, start, end):
 
 
 @router.get('/admin/ai-support/activity')
-def activity(start: date | None = None, end: date | None = None, db: Session = Depends(get_db), user=Depends(admin)):
+def activity(start: date | None = None, end: date | None = None, db: Session = Depends(get_db), user=Depends(admin),
+             demo: bool = False, page: int = Query(1, ge=1)):
     begin, finish = bounds(start, end)
-    result = summarize(db, begin, finish)
+    result = summarize(db, begin, finish, demo=demo, page=page)
     successful = db.scalar(select(AIActivity).where(AIActivity.metrics['success'].as_boolean().is_(True),
         AIActivity.metrics['provider_status'].as_integer() == 200).order_by(AIActivity.created_at.desc()).limit(1))
     failed = db.scalar(select(AIActivity).where(or_(AIActivity.metrics['last_error_code'].as_string().is_not(None),

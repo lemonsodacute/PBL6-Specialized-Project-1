@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRef, type KeyboardEvent } from 'react';
 import { Activity, BookOpen } from 'lucide-react';
+import { AISupportHeader } from './AISupportHeader';
 import styles from './AISupportTabs.module.css';
 
 export const supportTabId = (tab: 'activity' | 'knowledge') => `ai-support-tab-${tab}`;
@@ -21,7 +22,7 @@ export function AISupportTabs({ selected }: { selected: 'activity' | 'knowledge'
     } else if (event.key === ' ') { event.preventDefault(); event.currentTarget.click(); }
   };
   const inactive = selected === 'activity' ? 'knowledge' : 'activity';
-  return <><nav aria-label="Phân hệ hỗ trợ AI"><div ref={list} className={styles.tabs} role="tablist" aria-label="Phân hệ hỗ trợ AI">
+  return <><AISupportHeader selected={selected} /><nav aria-label="Phân hệ hỗ trợ AI"><div ref={list} className={styles.tabs} role="tablist" aria-label="Phân hệ hỗ trợ AI">
     {(['activity', 'knowledge'] as const).map(tab => {
       const active = selected === tab, Icon = tab === 'activity' ? Activity : BookOpen;
       return <Link key={tab} href={`/admin/ai-support/${tab}`} role="tab" id={supportTabId(tab)} aria-controls={supportPanelId(tab)}

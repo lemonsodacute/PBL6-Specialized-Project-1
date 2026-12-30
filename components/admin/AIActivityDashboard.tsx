@@ -37,32 +37,71 @@ function Kpi({ label, value, detail, icon, tone, borderRole }: { label: string; 
     <strong className={styles.kpiValue}>{value}</strong><p>{detail}</p></article>;
 }
 
-function DailyQuestionPlaceholder({ window, requests }: { window: DateWindow; requests: number | null }) {
-  const start = Date.parse(`${window.start}T00:00:00Z`), end = Date.parse(`${window.end}T00:00:00Z`);
-  const days = Math.max(0, Math.round((end - start) / 86400000));
-  const ticks = Array.from({ length: Math.min(7, days + 1) }, (_, index) => index);
-  const dates = ticks.map(index => new Date(start + Math.round(index * days / Math.max(1, ticks.length - 1)) * 86400000).toISOString().slice(0, 10));
-  return <div className={styles.daily} aria-label="Kết quả tạo câu hỏi theo ngày">
-    <div className={styles.dailyPlot}><Info size={22} aria-hidden="true" /><strong>{requests === 0 ? 'Chưa có lượt tạo câu hỏi trong khoảng này.' : 'Chưa có dữ liệu phân bổ theo ngày.'}</strong>
-      <p>{requests === 0 ? 'Biểu đồ cột sẽ hiển thị khi nguồn dữ liệu có hoạt động theo ngày.' : 'Nguồn hiện tại chỉ cung cấp số liệu tổng hợp; không suy diễn các ngày thành 0.'}</p>
+function ActivityTrend({ days }: { days: ActivityData['daily'] }) {
+  if (!days?.length) return <ChartEmpty detail="Chưa ghi nhận lượt sử dụng AI trong khoảng đã chọn." />;
+  const peak = Math.max(...days.map(day => day.question + day.support), 1);
+  return <>
+    <div className={styles.legend}><span>Tạo câu hỏi</span><span>Hỗ trợ người dùng</span></div>
+    <div className={styles.trend} role="list" aria-label="Các ngày có sử dụng AI">
+      {days.slice().reverse().map(({ date, question, support }) =>
+        <div role="listitem" key={date} className={styles.dayRow}>
+          <time dateTime={date}>{date.split('-').reverse().join('/')}</time>
+          <div className={styles.dayBar} aria-hidden="true">
+            <i style={{width: `${100 * question / peak}%`}} />
+            <i style={{width: `${100 * support / peak}%`}} />
+          </div>
+          <span>{count(question)} tạo câu hỏi · {count(support)} hỗ trợ</span>
+        </div>)}
     </div>
-    <div className={styles.dailyDates} aria-label="Mốc ngày trong khoảng đã áp dụng">{dates.map(date => <time dateTime={date} key={date}>{date.slice(8)}/{date.slice(5, 7)}</time>)}</div>
-  </div>;
+  </>;
+}
+
+function History({ history, onPage, demo, busy }: {
+  history: ActivityData['history']; onPage: (page: number) => void; demo: boolean; busy: boolean;
+}) {
+  if (!history?.total) return null;
+  return <section className={styles.panel} aria-label="Lịch sử sử dụng AI" aria-busy={busy}>
+    <div className={styles.panelHeader}>
+      <div><h2><Clock3 size={19} aria-hidden="true" />Lịch sử sử dụng AI{demo && ' · Demo'}</h2>
+        <p>{count(history.total)} lượt trong khoảng đã chọn. Nội dung yêu cầu và tệp tải lên được giữ riêng tư.</p>
+      </div>
+    </div>
+    <Table label="Lịch sử sử dụng AI theo giờ Việt Nam">
+      <thead><tr><th>Thời gian</th><th>Tính năng</th><th>Vai trò</th><th>Kết quả</th><th>Số câu tạo</th><th>Thời gian xử lý</th></tr></thead>
+      <tbody>{history.items.map((item, index) =>
+        <tr key={item.timestamp + index}>
+          <td><time dateTime={item.timestamp}>{timestamp(item.timestamp)}</time></td>
+          <td>{item.feature === 'question' ? 'Tạo câu hỏi' : 'Hỗ trợ người dùng'}</td>
+          <td>{item.role === 'teacher' ? 'Giảng viên' : item.role === 'student' ? 'Sinh viên' : 'Quản trị viên'}</td>
+          <td><Status tone={item.success == null ? 'neutral' : item.success ? 'success' : 'danger'}>
+            {item.success == null ? 'Chưa rõ' : item.success ? 'Thành công' : 'Thất bại'}</Status></td>
+          <td>{item.generated == null ? '—' : count(item.generated)}</td>
+          <td>{item.latency_ms == null ? '—' : `${count(item.latency_ms)} ms`}</td>
+        </tr>)}</tbody>
+    </Table>
+    {history.pages > 1 && <div className={styles.historyNav}>
+      <Button size="sm" variant="outline" disabled={busy || history.page <= 1} onClick={() => onPage(history.page - 1)}>Trước</Button>
+      <span aria-live="polite">Trang {history.page} / {history.pages}</span>
+      <Button size="sm" variant="outline" disabled={busy || history.page >= history.pages} onClick={() => onPage(history.page + 1)}>Sau</Button>
+    </div>}
+  </section>;
 }
 
 export default function AIActivityDashboard() {
-  const [range, setRange] = useState('7');
-  const [draft, setDraft] = useState<DateWindow>(() => ({ start:day(6), end:day() }));
-  const [applied, setApplied] = useState<DateWindow>(() => ({ start:day(6), end:day() }));
+  const [range, setRange] = useState('90');
+  const [demo, setDemo] = useState(false);
+  const [page, setPage] = useState(1);
+  const [draft, setDraft] = useState<DateWindow>(() => ({ start:day(89), end:day() }));
+  const [applied, setApplied] = useState<DateWindow>(() => ({ start:day(89), end:day() }));
   const [data, setData] = useState<ActivityData | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [dateError, setDateError] = useState('');
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const [exporting, setExporting] = useState<string | null>(null);
-  const params = new URLSearchParams(applied).toString();
+  const params = new URLSearchParams({...applied, demo: String(demo), page: String(page)}).toString();
   useEffect(() => {
-    let alive = true; setLoading(true); setData(null); setError(null);
+    let alive = true; setLoading(true); setError(null);
     void apiFetch<{ data: ActivityData }>(`/admin/ai-support/activity?${params}`)
       .then(response => { if (alive) setData(response.data); })
       .catch(cause => { if (alive) setError(requestFailure(cause, 'Không tải được hoạt động AI. Vui lòng thử lại.')); })
@@ -75,11 +114,12 @@ export default function AIActivityDashboard() {
     if (!draft.start || !draft.end || !Number.isFinite(span) || span < 0 || span > 366) {
       setDateError('Chọn khoảng ngày hợp lệ, tối đa 367 ngày; ngày kết thúc phải từ ngày bắt đầu trở đi.'); return;
     }
-    setDateError(''); setApplied({ ...draft }); setVersion(value => value + 1);
+    setDateError(''); setPage(1); setData(null); setApplied({ ...draft }); setVersion(value => value + 1);
   }
   async function download(feature: 'question' | 'support') {
+    if (demo) return;
     setExporting(feature);
-    try { await downloadAPIFile(`/admin/ai-support/export/${feature}?${params}`, `ai-${feature}-${applied.start}-${applied.end}.csv`); }
+    try { await downloadAPIFile(`/admin/ai-support/export/${feature}?${new URLSearchParams(applied)}`, `ai-${feature}-${applied.start}-${applied.end}.csv`); }
     catch (cause) { setError(requestFailure(cause, 'Chưa xuất được CSV. Vui lòng thử lại.')); }
     finally { setExporting(null); }
   }
@@ -106,20 +146,30 @@ export default function AIActivityDashboard() {
         <label><span><Filter size={14} aria-hidden="true" />Khoảng thời gian</span><Select value={range} onChange={event => {
           const value = event.target.value; setRange(value); setDateError('');
           if (value !== 'custom') setDraft({ start:day(Number(value)-1), end:day() });
-        }}><option value="1">Hôm nay</option><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="custom">Tùy chỉnh</option></Select></label>
+        }}><option value="1">Hôm nay</option><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option><option value="custom">Tùy chỉnh</option></Select></label>
         <label>Từ ngày<Input type="date" required value={draft.start} aria-invalid={!!dateError} onChange={event => { setRange('custom'); setDraft({ ...draft,start:event.target.value }); }} /></label>
         <label>Đến ngày<Input type="date" required value={draft.end} aria-invalid={!!dateError} onChange={event => { setRange('custom'); setDraft({ ...draft,end:event.target.value }); }} /></label>
         <Button type="submit" disabled={loading} className={styles.applyButton}><Check size={16} aria-hidden="true" />Áp dụng</Button>
       </form>
-      <p className={styles.filterHelper}><Info size={13} aria-hidden="true" />Dữ liệu được chuẩn hóa theo UTC. Thời điểm sự kiện hiển thị theo giờ Việt Nam.</p>
+      <p className={styles.filterHelper}><Info size={13} aria-hidden="true" /><span aria-label="Mốc ngày trong khoảng đã áp dụng">Đang xem từ <time dateTime={applied.start}>{applied.start.split('-').reverse().join('/')}</time> đến <time dateTime={applied.end}>{applied.end.split('-').reverse().join('/')}</time> theo giờ Việt Nam (UTC+7).</span></p>
+      <div className={styles.sourceRow}>
+        <Status tone={demo ? 'warning' : 'success'}>{demo ? 'Dữ liệu demo · 7 ngày gần nhất' : 'Dữ liệu thực tế'}</Status>
+        <Button variant="outline" size="sm" disabled={loading || !!exporting} onClick={() => {
+          const next = !demo;
+          const dates = { start: day(next ? 6 : 89), end: day() };
+          setRange(next ? '7' : '90'); setDateError(''); setData(null); setDraft(dates); setApplied(dates);
+          setPage(1); setDemo(next);
+        }}>{demo ? 'Về dữ liệu thực tế' : 'Xem dữ liệu demo'}</Button>
+      </div>
+      {demo && <p role="status" className={styles.filterHelper}>Lịch sử mô phỏng chỉ dùng để trình diễn. Trạng thái dịch vụ và sự cố luôn lấy từ hệ thống thực. Chế độ này tắt xuất CSV.</p>}
       {dateError && <p role="alert" className={styles.dateError}>{dateError}</p>}
     </section>
     {error && <div role="alert" className={styles.errorBanner}><AlertCircle size={21} aria-hidden="true" /><div><strong>{error.message}</strong>
       {(error.code || error.status != null) && <p>{error.code && <code>{error.code}</code>}{error.status != null && ` · HTTP ${error.status}`}</p>}</div>
       <Button variant="outline" size="sm" onClick={() => setVersion(value => value+1)}><RefreshCw size={15} aria-hidden="true" />Thử lại</Button></div>}
-    {loading && <div className={styles.loading} role="status" aria-label="Đang tải hoạt động AI"><span className="ui-spinner" aria-hidden="true" />Đang tải hoạt động AI…</div>}
+    {loading && !data && <div className={styles.loading} role="status" aria-label="Đang tải hoạt động AI"><span className="ui-spinner" aria-hidden="true" />Đang tải hoạt động AI…</div>}
     {data && health && <>
-      {requests === 0 && sessions === 0 && <div className={styles.empty} role="status"><Info size={19} aria-hidden="true" /><div><strong>Chưa có dữ liệu trong khoảng thời gian này.</strong><p>Chọn khoảng thời gian khác hoặc sử dụng tính năng AI để bắt đầu ghi nhận hoạt động.</p></div></div>}
+      {requests === 0 && sessions === 0 && !data.history?.total && <div className={styles.empty} role="status"><Info size={19} aria-hidden="true" /><div><strong>Chưa có dữ liệu trong khoảng thời gian này.</strong><p>Chọn khoảng thời gian khác hoặc sử dụng tính năng AI để bắt đầu ghi nhận hoạt động.</p></div></div>}
       <section className={styles.kpis} aria-label="Chỉ số hoạt động AI">
         {requests != null && <Kpi label="Lượt tạo câu hỏi" borderRole="exams" value={count(requests)} detail={success != null ? `${count(success)} / ${count(requests)} lượt xử lý thành công` : 'Lượt xử lý được ghi nhận'} icon={<ShieldCheck size={20} aria-hidden="true" />} tone="success" />}
         {generated != null && <Kpi label="Câu hỏi đã tạo" borderRole="exams" value={count(generated)} detail={requested != null ? `${count(requested)} câu được yêu cầu` : 'Câu hỏi được ghi nhận trong kỳ'} icon={<FileQuestion size={20} aria-hidden="true" />} tone="info" />}
@@ -127,9 +177,10 @@ export default function AIActivityDashboard() {
         {escalation && <Kpi label="Chuyển quản trị viên" borderRole="warning" value={percent(escalation) ?? count(escalation.numerator)} detail={`${count(escalation.numerator)} / ${count(escalation.denominator)} phiên hỗ trợ`} icon={<ArrowRight size={20} aria-hidden="true" />} tone="warning" />}
       </section>
       <div className={styles.overview}>
-        <ChartCard title="Kết quả tạo câu hỏi" description="Theo ngày trong khoảng thời gian đã áp dụng" footer={requests != null ? `${count(requests)} lượt xử lý đã ghi nhận · không bao gồm so sánh tăng trưởng.` : 'Chưa có số liệu lượt xử lý.'}>
-          <DailyQuestionPlaceholder window={applied} requests={requests} />
-          {outcomes.some(item => item.value > 0) && <details className={styles.subDetails}><summary>Phân bố số liệu tổng hợp<ChevronDown size={15} aria-hidden="true" /></summary><DonutChart label="Kết quả tạo câu hỏi tổng hợp" totalLabel="Lượt xử lý" items={outcomes} /></details>}
+        <ChartCard title="Kết quả tạo câu hỏi" description="Số lượt xử lý trong khoảng đã chọn">
+          {outcomes.some(item => item.value > 0)
+            ? <DonutChart label="Kết quả tạo câu hỏi" totalLabel="Lượt xử lý" items={outcomes} />
+            : <ChartEmpty detail="Chưa có lượt tạo câu hỏi trong khoảng đã chọn." />}
         </ChartCard>
         <ChartCard title="Kết quả hỗ trợ" description="Phiên hỗ trợ và phản hồi trong kỳ" footer="Phiên đã phản hồi giải quyết và phiên chuyển quản trị viên có thể trùng nhau; không cộng các nhóm thành tổng.">
           <BarChart label="Kết quả hỗ trợ trong kỳ" items={supportOutcomes} />
@@ -137,7 +188,7 @@ export default function AIActivityDashboard() {
       </div>
       <section className={styles.health} aria-labelledby="provider-health-title" {...borderProps(health.tone==='success'?'success':health.tone==='danger'?'danger':health.tone==='warning'?'warning':'neutral')}>
         <div className={styles.providerIdentity}><span className={`${styles.healthIcon} ${styles[health.tone]}`}><Server size={22} aria-hidden="true" /></span><div>
-          <h2 id="provider-health-title">Tình trạng dịch vụ AI</h2><strong>{providerName(data.health.provider)}</strong><Status tone={health.tone}>{health.label}</Status>
+          <h2 id="provider-health-title">Tình trạng dịch vụ AI{demo && ' · Thực tế'}</h2><strong>{providerName(data.health.provider)}</strong><Status tone={health.tone}>{health.label}</Status>
         </div></div>
         <dl className={styles.healthFacts}>
           <div><dt>Tạo câu hỏi</dt><dd><CheckCircle2 size={14} aria-hidden="true" />{configured(data.health.question_model)}</dd></div>
@@ -146,12 +197,13 @@ export default function AIActivityDashboard() {
           <div><dt>Lần chạm giới hạn trong kỳ</dt><dd>{count(data.rate_limit_errors)}</dd></div>
         </dl><p className={styles.healthNote}>{health.note}</p>
       </section>
-      <ChartCard title="Xu hướng hoạt động AI" description="Tạo câu hỏi & hỗ trợ người dùng theo ngày">
-        <ChartEmpty detail="Chưa có lịch sử theo ngày để hiển thị xu hướng. Bạn vẫn có thể xem số liệu tổng hợp của khoảng thời gian đã chọn ở phía trên." />
+      <ChartCard title={demo ? 'Hoạt động AI theo ngày · Demo' : 'Hoạt động AI theo ngày'} description="Các ngày có lượt tạo câu hỏi hoặc hỗ trợ, từ mới đến cũ">
+        <ActivityTrend days={data.daily} />
       </ChartCard>
+      <History history={data.history} onPage={setPage} demo={demo} busy={loading} />
       <div className={styles.analytics}>
         <section className={styles.panel} aria-labelledby="question-analytics-title" {...borderProps('exams')}>
-          <div className={styles.panelHeader}><div><h2 id="question-analytics-title"><FileQuestion size={19} aria-hidden="true" />Tạo câu hỏi</h2><p>Hiệu suất xử lý và mức đáp ứng yêu cầu</p></div><Button variant="outline" size="sm" disabled={!!exporting} loading={exporting === 'question'} aria-label="Xuất CSV tạo câu hỏi" onClick={() => void download('question')}><Download size={15} aria-hidden="true" />Xuất CSV</Button></div>
+          <div className={styles.panelHeader}><div><h2 id="question-analytics-title"><FileQuestion size={19} aria-hidden="true" />Tạo câu hỏi</h2><p>Hiệu suất xử lý và mức đáp ứng yêu cầu</p></div><Button variant="outline" size="sm" disabled={demo || !!exporting} loading={exporting === 'question'} aria-label="Xuất CSV tạo câu hỏi" onClick={() => void download('question')}><Download size={15} aria-hidden="true" />Xuất CSV</Button></div>
           <Stats items={[{label:'Lượt xử lý',value:requests},{label:'Thành công',value:success,tone:'success'},{label:'Thất bại',value:numberOf(q,'failures'),tone:'danger'}]} />
           <div className={styles.bars}>
             <MetricBar label="Xử lý thành công" value={successRate} tone="success" />
@@ -171,7 +223,7 @@ export default function AIActivityDashboard() {
           </details>
         </section>
         <section className={styles.panel} aria-labelledby="support-analytics-title" {...borderProps('users')}>
-          <div className={styles.panelHeader}><div><h2 id="support-analytics-title"><Headphones size={19} aria-hidden="true" />Hỗ trợ người dùng</h2><p>Kết quả hỗ trợ và khả năng tìm nội dung</p></div><Button variant="outline" size="sm" disabled={!!exporting} loading={exporting === 'support'} aria-label="Xuất CSV hỗ trợ" onClick={() => void download('support')}><Download size={15} aria-hidden="true" />Xuất CSV</Button></div>
+          <div className={styles.panelHeader}><div><h2 id="support-analytics-title"><Headphones size={19} aria-hidden="true" />Hỗ trợ người dùng</h2><p>Kết quả hỗ trợ và khả năng tìm nội dung</p></div><Button variant="outline" size="sm" disabled={demo || !!exporting} loading={exporting === 'support'} aria-label="Xuất CSV hỗ trợ" onClick={() => void download('support')}><Download size={15} aria-hidden="true" />Xuất CSV</Button></div>
           <Stats items={[{label:'Phiên hỗ trợ',value:sessions},{label:'AI giải quyết',value:numberOf(s,'resolved_by_ai_count'),tone:'success'},{label:'Chuyển quản trị viên',value:escalated,tone:'warning'}]} />
           <div className={styles.bars}>
             <MetricBar label="Tỷ lệ chuyển quản trị viên" value={escalation} tone="warning" />
@@ -182,7 +234,7 @@ export default function AIActivityDashboard() {
           <p className={styles.note}><Info size={14} aria-hidden="true" />Phiên tính theo ngày tạo. Tỷ lệ truy xuất tính theo lượt có dữ liệu tìm kiếm; giải quyết dựa trên phản hồi của người dùng.</p>
         </section>
       </div>
-      <AdminCollection title="Sự cố gần đây" description="Sự kiện lỗi gần nhất toàn hệ thống, có thể nằm ngoài khoảng lọc." kind="ai-errors">
+      <AdminCollection title="Sự cố gần đây" description="Lỗi thực tế gần nhất của hệ thống, có thể nằm ngoài khoảng lọc." kind="ai-errors">
         {lastError ? <Table label="Lỗi dịch vụ AI gần nhất"><thead><tr><th>Thời điểm</th><th>Mã lỗi</th><th>Nội dung</th></tr></thead><tbody><tr><td><time dateTime={data.health.last_error_at ?? undefined}>{timestamp(data.health.last_error_at)}</time></td><td><code>{lastError}</code></td><td>{errorDescriptions[lastError] ?? 'Hệ thống đã ghi nhận lỗi từ dịch vụ AI.'}</td></tr></tbody></Table> : <p className={styles.noFailure}><CheckCircle2 size={18} aria-hidden="true" />Chưa ghi nhận sự cố dịch vụ AI.</p>}
         <div className={`${styles.failureCounts} admin-ai-note`}>{numberOf(q,'provider_failure_count') != null && <span>Tạo câu hỏi: <strong>{count(numberOf(q,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(s,'provider_failure_count') != null && <span>Hỗ trợ: <strong>{count(numberOf(s,'provider_failure_count')!)} lần gọi dịch vụ AI lỗi</strong></span>}{numberOf(q,'retry_count') != null && <span>Thử lại tạo câu hỏi: <strong>{count(numberOf(q,'retry_count')!)} lượt</strong></span>}</div>
       </AdminCollection>
@@ -200,10 +252,10 @@ export default function AIActivityDashboard() {
           {numberOf(s,'average_response_latency_ms') != null && <div><dt>Độ trễ phản hồi hỗ trợ trung bình</dt><dd>{count(numberOf(s,'average_response_latency_ms')!)} ms</dd></div>}
         </dl>
         <MetricBar label="Đọc dữ liệu có cấu trúc thành công" value={rateOf(q.structured_parse_success_rate)} tone="info" />
-        <p className={styles.note}>API hiện cung cấp số liệu tổng hợp, chưa có chuỗi thời gian hoặc dữ liệu chi phí tin cậy. Phân tích ảnh chưa có nhãn đánh giá thực tế.</p>
+        <p className={styles.note}>Phân tích ảnh chưa có nhãn đánh giá thực tế.</p>
       </>}{error && <dl className={styles.diagnostics}><div><dt>Yêu cầu dữ liệu / xuất tệp</dt><dd>{error.message}</dd></div>{error.status != null && <div><dt>HTTP</dt><dd>{error.status}</dd></div>}{error.code && <div><dt>Mã lỗi</dt><dd><code>{error.code}</code></dd></div>}</dl>}</div>
     </details>}
-    <p className={styles.footerNote}><Sparkles size={14} aria-hidden="true" />Các chỉ số lấy từ dữ liệu đã ghi nhận. Tỷ lệ luôn đi kèm số mẫu thực tế.</p>
+    <p className={styles.footerNote}><Sparkles size={14} aria-hidden="true" />{demo ? 'Các số liệu mô phỏng được tách riêng khỏi lịch sử thật.' : 'Các tỷ lệ được tính trên số mẫu đã ghi nhận.'}</p>
     </div>
   </div>;
 }

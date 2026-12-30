@@ -24,14 +24,17 @@ test('Admin manages knowledge articles and sees editor/status metadata', async (
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Tiêu đề', { exact: true }).fill('Hướng dẫn kiểm tra camera');
   await dialog.getByLabel('Nội dung (mỗi bước một dòng)').fill('Cho phép camera trong trình duyệt.');
-  await dialog.getByLabel('Keywords (cách nhau bằng dấu phẩy)').fill('camera, microphone');
+  await dialog.getByLabel('Từ khóa (cách nhau bằng dấu phẩy)').fill('camera, microphone');
   await dialog.getByRole('button', { name: 'Lưu bài hướng dẫn' }).click();
   await expect(page.getByText('Hướng dẫn kiểm tra camera', { exact: true })).toBeVisible();
   await expect(page.getByText(/Cập nhật.*Test Admin/)).toBeVisible();
-  await page.getByRole('button', { name: 'Sửa', exact: true }).click();
-  await dialog.getByLabel('Active', { exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Sửa Hướng dẫn kiểm tra camera', exact: true }).click();
+  await dialog.getByLabel('Đang sử dụng', { exact: true }).uncheck();
   await dialog.getByRole('button', { name: 'Lưu bài hướng dẫn' }).click();
-  await expect(page.getByText('Student · Khác · Inactive')).toBeVisible();
+  const row = page.getByRole('row').filter({ hasText: 'Hướng dẫn kiểm tra camera' });
+  for (const label of ['Sinh viên', 'Khác', 'Đã tạm ngưng']) {
+    await expect(row.getByText(label, { exact: true })).toBeVisible();
+  }
   expect(articles[0].is_active).toBe(false);
 });
 

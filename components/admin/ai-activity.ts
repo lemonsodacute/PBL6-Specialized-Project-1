@@ -5,7 +5,15 @@ export type Rate = { numerator: number; denominator: number; rate: number | null
 export type Metrics = Record<string, number | boolean | null | Rate>;
 export type Health = { provider: string; configured: boolean; question_model: string; support_model: string;
   last_success_at: string | null; last_error_at: string | null; last_error_code: string | null; provider_tier: string };
-export type ActivityData = { question: Metrics; support: Metrics; rate_limit_errors: number; health: Health };
+export type ActivityData = {
+  question: Metrics; support: Metrics; rate_limit_errors: number; health: Health; demo?: boolean;
+  daily?: { date: string; question: number; support: number }[];
+  history?: {
+    page: number; pages: number; total: number;
+    items: { timestamp: string; role: string; feature: 'question' | 'support'; success: boolean | null;
+      generated: number | null; latency_ms: number | null }[];
+  };
+};
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'brand';
 export type Failure = { message: string; code: string | null; status: number | null };
 export type DateWindow = { start: string; end: string };

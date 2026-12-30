@@ -43,12 +43,6 @@
 .kpiValue{display:block;font:800 40px/1.1 var(--font-body);letter-spacing:-.025em;font-variant-numeric:tabular-nums;color:var(--tone);margin-top:12px}
 .kpi p{font-size:12px;line-height:1.5;margin-top:5px}
 .overview{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;align-items:stretch}
-.daily{display:grid;gap:8px}
-.dailyPlot{display:grid;align-content:center;justify-items:center;gap:8px;min-height:170px;border-bottom:2px solid var(--ai-line);padding:16px;text-align:center;background:repeating-linear-gradient(to top,transparent 0,transparent 40px,var(--ai-line) 41px,transparent 42px);color:var(--ai-muted)}
-.dailyPlot strong{font-size:15px;color:var(--ai-ink)}
-.page .dailyPlot p{max-width:45ch;font-size:13px;color:var(--ai-muted)}
-.dailyDates{display:flex;justify-content:space-between;gap:4px;font-size:12px;color:var(--ai-muted);font-variant-numeric:tabular-nums}
-.dailyDates time{flex:1;text-align:center}
 .analytics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
 .panel{padding:20px;display:grid;gap:18px;align-content:start}
 .panelHeader{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
@@ -121,3 +115,21 @@
 @container ai-activity (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics,.overview{grid-template-columns:1fr}.health{grid-template-columns:1fr}.providerIdentity strong{display:inline-block;margin-right:10px}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.applyButton{grid-column:auto}.healthFacts{grid-template-columns:repeat(4,minmax(0,1fr))}.healthNote{padding-top:8px}}
 @container ai-activity (max-width:600px){.healthFacts{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters>label:first-child{grid-column:1/-1}.page .applyButton{grid-column:1/-1}.filterPanel{padding:14px}.diagnostics{grid-template-columns:1fr}.failureRow{grid-template-columns:32px minmax(0,1fr);gap:10px}.failureDetails{grid-column:2;max-width:none}.failureDetails summary{justify-content:flex-start}.failureIcon{width:32px;height:32px;min-width:32px}.errorBanner{flex-wrap:wrap}.errorBanner button{margin-left:32px}.headingIcon{display:none}.header p{font-size:13px}}
 @container ai-activity (max-width:440px){.kpis{grid-template-columns:1fr;gap:12px}.kpi{padding:14px 16px}.kpiTop{min-height:32px}.panel{padding:16px;gap:16px}.panelHeader{flex-wrap:wrap}.panelHeader button{min-height:40px}.panelHeader h2{font-size:17px}.health{padding:16px}.healthFacts{gap:14px 12px}.stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px}.stats dt{font-size:10px}.stats dd{font-size:20px}.technical summary{padding:14px}.technicalBody{padding:16px}.filterHelper{align-items:flex-start!important}.filters label{font-size:12px}.page .footerNote{align-items:flex-start}}
+.sourceRow,.historyNav,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:14px}
+.sourceRow{justify-content:space-between;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+.historyNav{justify-content:flex-end}
+.legend{margin-bottom:12px;gap:22px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend span:before{content:"";width:10px;height:10px;border-radius:3px}
+.dayBar i:first-child,.legend span:first-child:before{background:var(--primary)}
+.dayBar i:last-child,.legend span:last-child:before{background:var(--tag-blue,#5186d6)}
+.trend{display:grid;gap:14px;max-height:276px;overflow:auto;padding-right:8px}
+.dayRow{display:grid;grid-template-columns:88px 1fr minmax(184px,auto);align-items:center;gap:16px;font-size:13px;font-variant-numeric:tabular-nums}
+.dayBar{display:flex;height:13px;overflow:hidden;border-radius:4px;background:var(--surface-muted)}
+.dayRow span{text-align:right;color:var(--text-secondary)}
+@container ai-activity (max-width:580px){.dayRow{grid-template-columns:auto 1fr;gap:5px}.dayBar{grid-area:2/1/3/3}.dayRow span{font-size:12px}}
+
+/* Leave the lower-right corner free for the fixed 50px support launcher. */
+@media (min-width: 1100px) {
+  .page {padding-inline-end:calc(60px + env(safe-area-inset-right))}
+}

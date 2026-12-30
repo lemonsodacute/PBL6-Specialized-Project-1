@@ -23,6 +23,21 @@ def compile_test_types(_type, _compiler, **_kwargs):
     return 'TEXT'
 
 
+class PointDefaultsTests(TestCase):
+    def test_default_scores_serialize_like_explicit_decimal_scores(self):
+        from app.schemas.content import ExamQuestionCreate, QuestionCreate, RandomQuestionRequest
+
+        cases = [
+            (QuestionCreate(question_bank_id=uuid4(), type='mcq_single', content='Demo'), 'default_points'),
+            (ExamQuestionCreate(question_id=uuid4()), 'points'),
+            (RandomQuestionRequest(question_bank_id=uuid4(), count=2), 'points_each'),
+        ]
+        for payload, key in cases:
+            with self.subTest(field=key):
+                self.assertIsInstance(getattr(payload, key), Decimal)
+                self.assertEqual(payload.model_dump(mode='json', warnings='error')[key], '1')
+
+
 class QuestionSelectionTests(TestCase):
     def setUp(self):
         self.engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})

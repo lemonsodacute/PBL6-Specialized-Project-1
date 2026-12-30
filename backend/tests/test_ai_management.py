@@ -1,7 +1,7 @@
 """Isolated DB acceptance fixtures, never reported as real teacher evaluations."""
 import csv
 from io import StringIO
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -19,6 +19,39 @@ class ManagementTests(TestCase):
     def setUp(self):
         self.fixture = support.SupportAssistantTests(); self.fixture.setUp(); self.addCleanup(self.fixture.doCleanups)
         self.client = self.fixture.client; self.db = self.fixture.db; self.headers = self.fixture.headers(self.fixture.admin)
+
+    def test_history_local_midnight_privacy_and_pagination(self):
+        url = '/api/v1/admin/ai-support/activity?start=2026-10-20&end=2026-10-20'
+        for minute in range(-1, 12):
+            at = datetime(2026, 10, 19, 17, tzinfo=timezone.utc) + timedelta(minutes=minute)
+            self.db.add(AIActivity(id=uuid4(), role='teacher', feature='question', created_at=at,
+                metrics={'success': True, 'generated_questions': 2, 'prompt': 'secret-payload'}))
+        self.db.commit()
+        reply = self.client.get(url, headers=self.headers)
+        self.assertNotIn('secret-payload', reply.text)
+        result = reply.json()['data']
+        self.assertFalse(result['demo'])
+        self.assertEqual(result['daily'], [{'date': '2026-10-20', 'question': 12, 'support': 0}])
+        self.assertEqual(len(result['history']['items']), 10)
+        self.assertIsNone(result['question']['average_latency_ms'])
+        page = self.client.get(url + '&page=2', headers=self.headers).json()['data']['history']
+        self.assertEqual(len(page['items']), 2)
+        self.assertEqual(page['total'], 12)
+        self.assertTrue(page['items'][1]['timestamp'].startswith('2026-10-20T00:00'))
+        self.assertEqual(self.client.get(url + '&page=0', headers=self.headers).status_code, 422)
+
+    def test_preview_does_not_create_telemetry_or_export_it(self):
+        url = '/api/v1/admin/ai-support/activity'
+        sample = self.client.get(url + '?demo=true', headers=self.headers).json()['data']
+        self.assertTrue(sample['demo'])
+        self.assertGreater(sample['question']['requests'], 0)
+        self.assertGreater(sample['support']['sessions'], 0)
+        self.assertEqual(sum(d['question']+d['support'] for d in sample['daily']), sample['history']['total'])
+        live = self.client.get(url, headers=self.headers).json()['data']
+        self.assertEqual(live['history']['total'], 0)
+        csv_data = self.client.get('/api/v1/admin/ai-support/export/question', headers=self.headers).text
+        self.assertEqual(len(csv_data.splitlines()), 1)
+        self.assertEqual(self.client.get(url + '?demo=true', headers=self.fixture.headers(self.fixture.student)).status_code, 403)
 
     def test_kb_edit_deactivate_role_scope_secret_rejection_and_metadata_audit(self):
         path = '/api/v1/admin/ai-support/articles'

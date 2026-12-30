@@ -80,7 +80,7 @@ class QuestionCreate(ContentInput):
     question_bank_id: UUID
     type: SupportedQuestionType
     content: str = Field(min_length=1, max_length=50000)
-    default_points: Decimal = Field(default=1, gt=0)
+    default_points: Decimal = Field(default=Decimal('1'), gt=0)
     topic: str | None = Field(default=None, max_length=255)
     difficulty: QuestionDifficulty | None = None
     options_json: object | None = None
@@ -158,7 +158,7 @@ class ExamUpdateContent(ContentInput):
 class ExamQuestionCreate(BaseModel):
     question_id: UUID
     order_index: int = Field(default=0, ge=0)
-    points: Decimal = Field(default=1, gt=0)
+    points: Decimal = Field(default=Decimal('1'), gt=0)
 
 
 class RandomQuestionRequest(BaseModel):
@@ -167,7 +167,7 @@ class RandomQuestionRequest(BaseModel):
     topic: str | None = None
     difficulty: QuestionDifficulty | None = None
     count: int = Field(gt=0, le=500)
-    points_each: Decimal = Field(default=1, gt=0)
+    points_each: Decimal = Field(default=Decimal('1'), gt=0)
     order_start: int = Field(default=0, ge=0)
 
 

@@ -10,7 +10,13 @@ export const activitySample:ActivityData = {
     acceptance_rate:ratio(7,10),edit_rate:ratio(2,10),reject_rate:ratio(1,10),insufficient_reviewed_samples:true,average_teacher_rating:4.3,teacher_rating_count:10},
   support:{sessions:4,resolved_by_ai_count:0,escalated_count:2,escalation_rate:ratio(2,4),retrieval_hit_rate:ratio(1,2),kb_not_found_count:1,
     provider_failure_count:1,average_response_latency_ms:870,helpful_rate:ratio(0,2)},
-  rate_limit_errors:0,
+  rate_limit_errors:0, demo:false,
+  daily:[{date:'2026-10-21',question:4,support:3},{date:'2026-10-22',question:2,support:1}],
+  history:{page:1,pages:1,total:10,items:Array.from({length:10},(_,index)=>({
+    timestamp:new Date(Date.UTC(2026,9,index<3?22:21,13-index)).toISOString(),
+    role:'teacher',feature:index%3===0?'support':'question',success:index!==1,
+    generated:index%3===0?null:index===1?0:index<5?5:4,latency_ms:870+index,
+  }))},
   health:{provider:'gemini-openai-compatible',configured:true,question_model:'configured',support_model:'configured',
     last_success_at:'2026-10-18T14:08:00Z',last_error_at:'2026-10-18T14:09:00Z',last_error_code:'AI_PROVIDER_UNAVAILABLE',provider_tier:'configured externally'},
 };

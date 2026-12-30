@@ -16,7 +16,7 @@ for(const width of [320,390,768,1024,1440])for(const theme of ['light','dark'] a
     await expect(page.getByRole('progressbar',{name:'Đạt kiểm tra nguồn',exact:true})).toHaveAttribute('aria-valuetext','100% · 22 / 22');
     await expect(page.getByRole('progressbar',{name:'Tra cứu kho tri thức thành công',exact:true})).toHaveAttribute('aria-valuetext','50% · 1 / 2');
     await expect(page.getByRole('region',{name:'Tình trạng dịch vụ AI'})).toContainText('Lần gọi gần nhất không khả dụng');
-    await expect(page.getByRole('region',{name:'Sự cố gần đây'})).toContainText('AI_PROVIDER_UNAVAILABLE');
+    await expect(page.getByRole('group',{name:'Sự cố gần đây'})).toContainText('AI_PROVIDER_UNAVAILABLE');
     await expect(page.getByText('gemini-openai-compatible',{exact:true})).toBeHidden();
     await page.evaluate(()=>document.fonts.ready);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -47,11 +47,12 @@ for(const width of [320,390,768,1024,1440])for(const theme of ['light','dark'] a
 test('draft dates apply together; both CSV exports use applied window; invalid ranges do not fetch',async({page})=>{
   const state=await activitySession(page);await page.goto('/admin/ai-support/activity');
   await expect(page.getByRole('region',{name:'Chỉ số hoạt động AI'})).toBeVisible();
-  expect(state.requests.some(url=>url.includes('start=2026-10-16&end=2026-10-22'))).toBe(true);
+  expect(state.requests.some(url=>url.includes('start=2026-07-25&end=2026-10-22'))).toBe(true);
   const dates=page.getByLabel('Mốc ngày trong khoảng đã áp dụng');
-  await expect(dates.locator('time').first()).toHaveAttribute('datetime','2026-10-16');
+  await expect(dates.locator('time').first()).toHaveAttribute('datetime','2026-07-25');
   await expect(dates.locator('time').last()).toHaveAttribute('datetime','2026-10-22');
-  await expect(page.getByText('Chưa có dữ liệu phân bổ theo ngày.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('list',{name:'Các ngày có sử dụng AI'})).toContainText('2 tạo câu hỏi · 1 hỗ trợ');
+  await expect(page.getByRole('region',{name:'Lịch sử sử dụng AI'}).locator('tbody tr')).toHaveCount(10);
   const initial=state.requests.length;
   await page.getByRole('combobox',{name:'Khoảng thời gian',exact:true}).selectOption('30');
   expect(state.requests.length).toBe(initial);
@@ -79,6 +80,7 @@ test('zero denominators stay unknown; no false healthy state, NaN, infinity or i
   }
   Object.assign(data.question,{average_teacher_rating:null,average_latency_ms:null});
   data.support.average_response_latency_ms=null;
+  data.daily=[];data.history={total:0,page:1,pages:1,items:[]};
   Object.assign(data.health,{last_success_at:null,last_error_at:null,last_error_code:null});
   await activitySession(page,data);await page.goto('/admin/ai-support/activity');
   await expect(page.getByText('Chưa có dữ liệu trong khoảng thời gian này.',{exact:true})).toBeVisible();
@@ -108,7 +110,7 @@ test('health respects event recency and configuration; route tabs preserve Knowl
   const state=await activitySession(page,data);await page.goto('/admin/ai-support/activity');
   const health=page.getByRole('region',{name:'Tình trạng dịch vụ AI'});
   await expect(health).toContainText('Lần gọi gần nhất thành công');
-  await expect(page.getByRole('region',{name:'Sự cố gần đây'})).toContainText('AI_PROVIDER_UNAVAILABLE');
+  await expect(page.getByRole('group',{name:'Sự cố gần đây'})).toContainText('AI_PROVIDER_UNAVAILABLE');
   state.data.health.configured=false;await page.getByRole('button',{name:'Áp dụng',exact:true}).click();
   await expect(health).toContainText('Chưa cấu hình');
   const tabs=page.getByRole('navigation',{name:'Phân hệ hỗ trợ AI'});
@@ -116,4 +118,15 @@ test('health respects event recency and configuration; route tabs preserve Knowl
   await tabs.getByRole('tab',{name:'Kho tri thức',exact:true}).click();await expect(page).toHaveURL(/\/admin\/ai-support\/knowledge$/);
   await expect(page.getByRole('heading',{level:1,name:'Kho tri thức',exact:true})).toBeVisible();
   await expect(tabs.getByRole('tab',{name:'Kho tri thức',exact:true})).toHaveAttribute('aria-current','page');
+});
+
+test('preview is clearly labelled and cannot export synthetic counts',async({page})=>{
+  const state=await activitySession(page);await page.goto('/admin/ai-support/activity');
+  await page.getByRole('button',{name:'Xem dữ liệu demo'}).click();
+  await expect(page.getByText('Dữ liệu demo · 7 ngày gần nhất')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Xuất CSV hỗ trợ'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Xuất CSV tạo câu hỏi'})).toBeDisabled();
+  expect(state.requests.some(url=>url.includes('demo=true'))).toBe(true);
+  await page.getByRole('button',{name:'Về dữ liệu thực tế'}).click();
+  await expect(page.getByRole('button',{name:'Xuất CSV tạo câu hỏi'})).toBeEnabled();
 });
