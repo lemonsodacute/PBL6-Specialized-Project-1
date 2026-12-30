@@ -15,6 +15,7 @@ from app.services.review_notifications import notify_review
 from app.services.audit import record_audit
 from app.services.grading import _mcq_correct, grade_attempt
 from app.proctoring.contracts import ObjectCorrection, ReviewEvent
+from app.proctoring.local_policy import REVIEWED_OBJECTS
 from app.services.proctor_lock import student_visible_alert
 
 router = APIRouter(prefix='/learning')
@@ -169,7 +170,7 @@ def review_data(db, row):
         'max_points': link.points if link else None, 'event_version': event.review_version if event else None,
         'event_status': event.status if event else None,
         'object_event_type': event.event_type if event and event.provider == 'local_yolo'
-            and event.event_type in ('object_phone', 'object_book') else None}
+            and event.event_type in REVIEWED_OBJECTS else None}
 
 
 @router.get('/reviews')

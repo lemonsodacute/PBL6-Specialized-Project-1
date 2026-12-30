@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, func, exists
 from app.models.entities import (AuditLog, DetectionEvent, Exam, ExamAttempt, ExamStatus,
     AttemptStatus, ProctorEventReceipt, ViolationLog, ProctoringSession)
+from app.proctoring.local_policy import REVIEWED_OBJECTS
 from app.services.audit import record_audit
 
 
@@ -11,22 +12,19 @@ def utc(value):
 
 
 def student_visible_alert():
-    """Offer a reminder for a sustained handheld detection, never a penalty."""
+    """Every alert except a detection that still needs a teacher's review."""
     reason = DetectionEvent.metadata_json['review_reason'].as_string()
-    handheld = ((DetectionEvent.provider == 'local_yolo')
-                & DetectionEvent.event_type.in_(['object_phone', 'object_book'])
-                & (DetectionEvent.metadata_json['object_context'].as_string() == 'foreground')
-                & reason.in_(['low_confidence', 'clipped']))
-    return reason.is_(None) | handheld | (DetectionEvent.status == 'CONFIRMED')
+    # Events stored before held objects counted at once carry these reasons.
+    held = ((DetectionEvent.provider == 'local_yolo')
+            & DetectionEvent.event_type.in_(REVIEWED_OBJECTS)
+            & (DetectionEvent.metadata_json['object_context'].as_string() == 'foreground')
+            & reason.in_(['low_confidence', 'clipped']))
+    return reason.is_(None) | held | (DetectionEvent.status == 'CONFIRMED')
 
 
 def active_student_alert():
+    """What the student is warned about is exactly what counts toward the lock."""
     return (DetectionEvent.status != 'DISMISSED') & student_visible_alert()
-
-
-def countable_alert():
-    handheld = (DetectionEvent.provider == 'local_yolo') & DetectionEvent.event_type.in_(['object_phone', 'object_book'])
-    return active_student_alert() & (~handheld | (DetectionEvent.status == 'CONFIRMED'))
 
 
 def warning_count(db, attempt_id):
@@ -43,7 +41,7 @@ def warning_count(db, attempt_id):
     ai = db.scalar(select(func.coalesce(func.sum(DetectionEvent.occurrence_count), 0)).where(
         DetectionEvent.attempt_id == attempt_id, DetectionEvent.is_simulated.is_(False),
         DetectionEvent.source.notin_(['LEGACY', 'BROWSER', 'TAB_SWITCH', 'TEST_SIMULATOR']),
-        countable_alert())) or 0
+        active_student_alert())) or 0
     return int(browser+ai)
 
 

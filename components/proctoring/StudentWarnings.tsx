@@ -5,11 +5,11 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useDialogFocus } from '@/components/ui/useDialogFocus';
 import { apiFetch } from '@/lib/api';
-import { eventLabels } from '@/lib/proctoring';
+import { eventLabels, suspectedObjects } from '@/lib/proctoring';
 import { ReviewRequestForm } from '@/components/learning/ReviewRequestForm';
 import styles from './StudentWarnings.module.css';
 
-type StoredWarning = { id: string; event_type: string; occurred_at: string; occurrence_count: number; type_occurrence_count?: number; direction_label?: string; reported?: boolean; awaiting_confirmation?: boolean };
+type StoredWarning = { id: string; event_type: string; occurred_at: string; occurrence_count: number; type_occurrence_count?: number; direction_label?: string; reported?: boolean; suspected?: boolean };
 type BrowserWarning = { id: string; event_type: string; delivery: 'pending' | 'sent' | 'failed' };
 const guidance: Record<string, string> = {
   object_phone: 'Vui lòng cất điện thoại khỏi khu vực làm bài.',
@@ -145,9 +145,9 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   const allWarnings: StudentWarning[] = [
     ...browser.map(item => ({ key: item.id, type: item.event_type, detail: item.delivery === 'sent' ? 'Đã ghi nhận để giáo viên xem xét.' : item.delivery === 'failed' ? 'Chưa gửi được cảnh báo tới máy chủ. Vui lòng kiểm tra kết nối mạng.' : 'Đang gửi cảnh báo tới máy chủ…' })),
     ...stored.map(item => ({ key: `${item.id}:${item.occurrence_count}`, eventId: item.id, reported: item.reported, type: item.event_type, count: item.type_occurrence_count ?? item.occurrence_count,
-      title: item.awaiting_confirmation ? (item.event_type === 'object_phone' ? 'Đã ghi nhận hình ảnh nghi có điện thoại' : 'Đã ghi nhận hình ảnh nghi có sách') :
+      title: item.suspected ? suspectedObjects[item.event_type]?.replace('Camera', 'Đã ghi nhận hình ảnh') :
         ['gaze_away', 'head_turned', 'gaze_repeated'].includes(item.event_type) ? item.direction_label : undefined,
-      detail: item.awaiting_confirmation ? 'Chờ giám thị xác nhận. Cảnh báo này chưa tính vào ngưỡng khóa bài.' : 'Đã ghi nhận để giáo viên xem xét.' })),
+      detail: item.suspected ? 'Đã tính vào số cảnh báo của bài thi. Nếu camera nhận nhầm, hãy báo để giáo viên xem lại.' : 'Đã ghi nhận để giáo viên xem xét.' })),
   ];
 
   // Every *new recorded incident* may show again, even when the user already

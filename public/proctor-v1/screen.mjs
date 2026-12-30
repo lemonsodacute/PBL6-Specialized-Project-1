@@ -115,7 +115,7 @@ function directions([yaw,pitch,roll,h,v]) {
 // A strong single detection can prompt immediately. Require a spatial match
 // for weaker hits. An unstable label is a reason to ask, never to penalize.
 export function createReminders() {
-  let previous=[], peopleAt=-Infinity, lastPhone=-Infinity, reminded=false;
+  let previous=[], previousHeadphones=[], peopleAt=-Infinity, lastPhone=-Infinity, reminded=false;
   return (boxes, now) => {
     const prompts=new Set();
     if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2) {
@@ -168,6 +168,12 @@ export function createReminders() {
       }
     }
     previous=current;
+    // Same prompt rule. A headphone is worn, so it never competes with a
+    // phone or book label for the same region.
+    const headphones=boxes.filter(b=>b.class_id===4 && b.score>=.50);
+    if (headphones.some(({bbox,score})=>score>=.66 || previousHeadphones.some(hit=>
+        now>hit.time && now-hit.time<=900 && overlaps(bbox,hit.bbox)))) prompts.add('headphone');
+    previousHeadphones=headphones.map(({bbox})=>({bbox,time:now}));
     return [...prompts];
   };
 }

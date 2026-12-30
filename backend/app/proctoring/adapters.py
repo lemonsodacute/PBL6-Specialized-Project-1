@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.proctoring.contracts import EvidenceSummary, ModelConfig, NormalizedProctorEvent, SafeMetadata
 from app.models.entities import SeverityLevel
 from app.proctoring.diagnostics import diagnostic
-from app.proctoring.local_policy import box_iou, object_review_reason, overlaps_eyewear
+from app.proctoring.local_policy import REVIEWED_OBJECTS, box_iou, object_review_reason, overlaps_eyewear
 
 # The browser submits one frame at a time. A stalled gaze HTTP call must not
 # consume the generic 5s timeout and repeatedly break YOLO's 900ms continuity.
@@ -152,7 +152,7 @@ class TemporalPolicy:
                 # student-facing reminder (or lend it earlier observations).
                 key = (kind, f'clipped:{prediction.metadata.object_context}' if reason == 'clipped' else reason)
             box = None
-            if provider == 'local_yolo' and kind in ('object_phone', 'object_book', 'object_headphone') and prediction.evidence and prediction.evidence.bounding_boxes:
+            if provider == 'local_yolo' and kind in REVIEWED_OBJECTS and prediction.evidence and prediction.evidence.bounding_boxes:
                 box = prediction.evidence.bounding_boxes[0]
             present.add(key)
             stamp = prediction.occurred_at
@@ -317,6 +317,9 @@ class AdapterRuntime:
                     if provider == 'local_gaze' and hasattr(adapter, 'restore_baseline'):
                         adapter.restore_baseline(context.gaze_baseline)
                     if previous and (frame.occurred_at-previous).total_seconds()*1000<config.frame_interval_ms: continue
+                    if provider == 'local_yolo':
+                        gaze = self.sessions.get((context.attempt_id, 'local_gaze'))
+                        adapter.face_box = (getattr(gaze[0], 'preview_face', None) or {}).get('bbox') if gaze else None
                     timeout = min(settings.PROCTOR_MODEL_TIMEOUT, LOCAL_GAZE_FRAME_BUDGET_SECONDS) if provider == 'local_gaze' else settings.PROCTOR_MODEL_TIMEOUT
                     predictions=await asyncio.wait_for(adapter.process_frame(frame),timeout=timeout)
                     if len(predictions)>32: raise ValueError('Too many predictions')

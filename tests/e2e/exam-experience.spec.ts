@@ -215,7 +215,7 @@ test('camera preview draws separate object boxes and head direction and expires 
   });
   await enter(page);
   const camera = page.getByRole('region', { name: 'Thiết bị giám sát' });
-  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Sách', 'Nghi tai nghe']);
+  await expect(camera.locator('svg.camera-boxes text')).toHaveText(['Người', 'Sách', 'Tai nghe']);
   await expect(camera).toContainText('Đầu quay trái · Mắt ở giữa');
   await expect(camera).not.toContainText('Điện thoại');
   const faceRect = camera.locator('.face-frame');
@@ -1263,7 +1263,7 @@ test('held phone shows local warning then replaces it with one recorded warning 
   let saved=false;
   await page.route('**/proctoring/sessions/attempt-ux/frame',route=>respond(route,{data:{processed:true,warnings_changed:saved}}));
   await page.route('**/proctoring/sessions/attempt-ux/warnings',route=>respond(route,{data:saved?[{
-    id:'phone-torso',event_type:'object_phone',occurred_at:new Date().toISOString(),occurrence_count:1,awaiting_confirmation:true,
+    id:'phone-torso',event_type:'object_phone',occurred_at:new Date().toISOString(),occurrence_count:1,suspected:true,
   }]:[]}));
   await enter(page);
   const dialog=page.getByRole('dialog',{name:'Cảnh báo giám sát'});
@@ -1272,7 +1272,7 @@ test('held phone shows local warning then replaces it with one recorded warning 
   saved=true;
   await expect(dialog).toContainText('Đã ghi nhận hình ảnh nghi có điện thoại');
   await expect(dialog).not.toContainText('Chưa có xác nhận từ máy chủ');
-  await expect(dialog).toContainText('Chờ giám thị xác nhận');
+  await expect(dialog).toContainText('Đã tính vào số cảnh báo của bài thi');
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
   await expect(dialog).toHaveCount(0);
   expect(state.violations).toEqual([]);

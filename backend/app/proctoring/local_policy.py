@@ -39,12 +39,13 @@ OBJECT_MIN_CONFIDENCE = .50
 OBJECT_WARNING_CONFIDENCE = .75
 
 
-# Eyeglass hinges are frequent headphone proposals. Keep plausible detections
-# for a human decision, never infer an earbud from an eye-region overlay.
-HEADPHONE_MIN_CONFIDENCE = .50
+# Items that share one policy: one held by or worn by the student prompts them
+# and counts toward the lock at once. A teacher can dismiss a wrong detection.
+REVIEWED_OBJECTS = {'object_phone': 'điện thoại', 'object_book': 'sách', 'object_headphone': 'tai nghe'}
 
 
 def overlaps_eyewear(box, face):
+    # Eyeglass hinges are frequent headphone proposals.
     if not face:
         return False
     left, top, right, bottom = face
@@ -54,20 +55,19 @@ def overlaps_eyewear(box, face):
 
 
 def object_review_reason(provider, kind, prediction):
-    if provider == 'local_yolo' and kind == 'object_headphone':
-        return 'headphone_review'
-    if provider != 'local_yolo' or kind not in ('object_phone', 'object_book'):
+    """Why a detection needs a teacher first. None means that it counts now."""
+    if provider != 'local_yolo' or kind not in REVIEWED_OBJECTS:
         return None
     boxes = prediction.evidence.bounding_boxes if prediction.evidence else ()
+    # Clear, faint and edge views of one held object are a single incident, so
+    # that a wavering confidence never counts the same object several times.
+    if boxes and prediction.metadata.object_context == 'foreground':
+        return None
     if boxes and all(map(touches_frame, boxes)):
         return 'clipped'
     if not boxes:
         return 'unknown'
-    if prediction.metadata.object_context != 'foreground':
-        return prediction.metadata.object_context or 'unknown'
-    if (prediction.confidence or 0) < OBJECT_WARNING_CONFIDENCE:
-        return 'low_confidence'
-    return None
+    return prediction.metadata.object_context or 'unknown'
 
 
 def local_models():
@@ -75,15 +75,10 @@ def local_models():
     # Verification uses a single upload in flight. Network + remote DB latency
     # may exceed the capture interval; never infer continuity from a single pair.
     object_policies = {
-        'object_phone': _policy(duration=750, gap=1800, severity='medium',
-                                confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
-        'object_book': _policy(duration=750, gap=1800, severity='medium',
-                               confidence=OBJECT_MIN_CONFIDENCE, elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high'),
+        **{kind: _policy(duration=750, gap=1800, severity='medium', confidence=OBJECT_MIN_CONFIDENCE,
+                         elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high') for kind in REVIEWED_OBJECTS},
         'object_prohibited': _policy(duration=450, gap=900, severity='medium',
                                      confidence=.25, elevated_at=.70, elevated='high'),
-        # The headphone class has lower measured AP; require stronger evidence.
-        'object_headphone': _policy(duration=900, gap=900, severity='medium',
-                                    confidence=HEADPHONE_MIN_CONFIDENCE, elevated_at=.80, elevated='high'),
         # The worker labels this only after detecting at least TWO people.
         'person_in_background': _policy(duration=600, gap=1800, severity='medium',
                                         confidence=.25, elevated_at=.70, elevated='high'),

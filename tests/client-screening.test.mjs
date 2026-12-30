@@ -103,6 +103,15 @@ test('strong book/phone prompt on first inference, independent objects remain di
   assert.deepEqual(check([{...phone,bbox:book.bbox}],500),['handheld']);
   assert.deepEqual(check([{...phone,bbox:book.bbox}],1100),['phone']);
 });
+test('headphones prompt by the same rule as phones and books',()=>{
+  const item=score=>[{class_id:4,bbox:[.2,.2,.3,.4],score}];
+  assert.deepEqual(createReminders()(item(.70),0),['headphone']);
+  const check=createReminders();
+  assert.deepEqual(check(item(.55),0),[]);
+  assert.deepEqual(check(item(.55),300),['headphone']);
+  assert.deepEqual(check([],500),[]);
+  assert.deepEqual(check(item(.55),700),[]);
+});
 test('same-anchor, overlapping and low-score handhelds cannot produce competing prompts',()=>{
   const raw=new Float32Array(84000);
   for (const [i,v] of [300,320,100,130].entries()) raw[i*8400]=v;

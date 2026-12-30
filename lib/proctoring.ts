@@ -5,11 +5,14 @@ export type ProctorSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 export type ProctorStatus = 'NEW' | 'REVIEWED' | 'DISMISSED' | 'CONFIRMED';
 export const objectCorrections = {
   no_object: 'Không có vật thể AI báo', background_screen: 'Máy tính hoặc màn hình phía sau',
-  phone: 'Điện thoại', book: 'Sách', other: 'Vật thể khác',
+  phone: 'Điện thoại', book: 'Sách', headphone: 'Tai nghe', other: 'Vật thể khác',
 } as const;
 export type ObjectCorrection = keyof typeof objectCorrections;
+export const suspectedObjects: Record<string, string> = {
+  object_phone: 'Camera nghi có điện thoại', object_book: 'Camera nghi có sách', object_headphone: 'Camera nghi có tai nghe',
+};
 export function canCorrectObject(event: ProctorEvent) {
-  return !event.is_simulated && event.provider === 'local_yolo' && ['object_phone', 'object_book'].includes(event.event_type);
+  return !event.is_simulated && event.provider === 'local_yolo' && event.event_type in suspectedObjects;
 }
 export type ProctorStudent = { id: string; full_name: string; student_code: string | null };
 export type ProctorSnapshot = { id: string; timestamp: string; width: number; height: number;
@@ -53,9 +56,8 @@ export function eventLabel(event: ProctorEvent) {
   if (canCorrectObject(event)) {
     if (event.status === 'CONFIRMED') return eventLabels[event.event_type];
     if (event.metadata?.review_reason !== 'clipped')
-      return event.event_type === 'object_phone' ? 'Camera nghi có điện thoại' : 'Camera nghi có sách';
+      return suspectedObjects[event.event_type];
   }
-  if (event.metadata?.review_reason === 'headphone_review' && event.status === 'CONFIRMED') return 'Đã xác nhận tai nghe';
   if (event.metadata?.review_reason && event.message) return event.message;
   return eventLabels[event.event_type] ?? event.message ?? event.event_type;
 }

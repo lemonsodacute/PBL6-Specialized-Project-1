@@ -8,7 +8,7 @@ import { FaceFrame, faceHint, type FacePreview } from './FaceFrame';
 
 const classes = [
   ['Người', '#59d7ff'], ['Sách', '#ffb75b'], ['Điện thoại', '#ff90a5'],
-  ['Laptop', '#c8afff'], ['Nghi tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'], ['Chưa rõ vật dụng', '#ffdf59'],
+  ['Laptop', '#c8afff'], ['Tai nghe', '#8cf8a6'], ['Đồng hồ thông minh', '#ffdf59'], ['Chưa rõ vật dụng', '#ffdf59'],
 ] as const;
 const directions: Record<string, string> = {
   HEAD_LEFT: 'Đầu quay trái', HEAD_RIGHT: 'Đầu quay phải', HEAD_UP: 'Đầu ngẩng lên', HEAD_DOWN: 'Đầu cúi xuống',
@@ -56,15 +56,16 @@ export function CameraOverlay({ sink, collapsed }: { sink: PreviewSink; collapse
   const tone = hint ? 'lost' : centered ? 'center' : away ? 'away' : 'waiting';
   const direction = [head, eyes].map(key => key && Object.hasOwn(directions, key) ? directions[key] : '').filter(Boolean).join(' · ');
   const [reminders, setReminders] = useState<string[]>([]);
-  const handheld = reminders.includes('handheld') || reminders.includes('phone') || reminders.includes('book');
+  const item = ['handheld', 'phone', 'book', 'headphone'].some(key => reminders.includes(key));
   const prompt = [
     reminders.includes('people') && 'Có nhiều người trong khung hình. Chỉ giữ một người trước camera.',
     reminders.includes('handheld') && 'Camera nghi có sách hoặc điện thoại.',
     reminders.includes('phone') && 'Camera nghi có điện thoại.',
     reminders.includes('book') && 'Camera nghi có sách.',
+    reminders.includes('headphone') && 'Camera nghi có tai nghe.',
   ].filter(Boolean).join(' ');
   // This immediate prompt never takes focus or records an incident.
-  const reminder = prompt && handheld ? createPortal(
+  const reminder = prompt && item ? createPortal(
     <div className={styles.livePrompt} role="alert" data-testid="camera-live-prompt">
       <strong>{prompt}</strong> Hãy cất vật dụng không được phép sử dụng.
     </div>, document.fullscreenElement ?? document.body)

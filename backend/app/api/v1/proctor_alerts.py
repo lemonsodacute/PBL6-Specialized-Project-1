@@ -20,6 +20,7 @@ from app.proctoring.adapters import configured_models, runtime, AdapterContext, 
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.baseline_store import load_baseline, freeze_baseline
 from app.proctoring import entry_gaze, readiness, spot_check
+from app.proctoring.local_policy import REVIEWED_OBJECTS
 from app.proctoring.local_worker import GAZE_CALIBRATION_MIN_FRAMES
 from app.models.entities import IdentityVerification
 from app.services.exam_entry import ENTRY_TTL, entry_verification_is_current
@@ -405,8 +406,8 @@ def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User
                 'occurred_at': row.last_seen or row.occurred_at,
                 'occurrence_count': row.occurrence_count, **({'reported': True} if request_id else {}),
                 'type_occurrence_count': type_totals.get(row.event_type, row.occurrence_count),
-                **({'awaiting_confirmation': True} if row.provider == 'local_yolo'
-                   and row.event_type in ('object_phone', 'object_book') and row.status != 'CONFIRMED' else {}),
+                **({'suspected': True} if row.provider == 'local_yolo'
+                   and row.event_type in REVIEWED_OBJECTS and row.status != 'CONFIRMED' else {}),
                 # The Student may see the direction of their own warning, but
                 # not model confidences, evidence frames or teacher review notes.
                 **({'direction_label': row.message}

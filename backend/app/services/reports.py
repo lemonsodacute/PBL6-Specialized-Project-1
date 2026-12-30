@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.entities import (Answer, AttemptStatus, Class, ClassEnrollment, DetectionEvent, Exam,
     ExamAssignment, ExamAttempt, ExamQuestion, Question, QuestionType, User, UserRole, ViolationLog)
 from app.services.attempts import finalize_expired_attempt
-from app.services.proctor_lock import countable_alert
+from app.services.proctor_lock import active_student_alert
 
 TERMINAL = (AttemptStatus.submitted, AttemptStatus.auto_submitted, AttemptStatus.terminated)
 
@@ -18,7 +18,7 @@ def event_counts(db: Session, attempt_ids) -> dict:
     counts = {attempt_id: {'browser_violation_count': 0, 'detection_count': 0} for attempt_id in ids}
     if ids:
         for model, key in ((ViolationLog, 'browser_violation_count'), (DetectionEvent, 'detection_count')):
-            detector_filters = [DetectionEvent.is_simulated.is_(False), countable_alert()] if model is DetectionEvent else []
+            detector_filters = [DetectionEvent.is_simulated.is_(False), active_student_alert()] if model is DetectionEvent else []
             for attempt_id, count in db.execute(select(model.attempt_id, func.count()).where(model.attempt_id.in_(ids), *detector_filters).group_by(model.attempt_id)):
                 counts[attempt_id][key] = count
     return {attempt_id: {**count, 'violation_count': sum(count.values())} for attempt_id, count in counts.items()}
@@ -116,7 +116,7 @@ def attempt_report(attempt_id: UUID, db: Session, user: User, params=None, sever
         db.commit()
     if params is not None and params.page is not None:
         browser=select(ViolationLog.id,literal('browser').label('source'),cast(ViolationLog.type,String).label('type'),cast(ViolationLog.severity,String).label('severity'),ViolationLog.occurred_at,cast(literal(None),Numeric).label('confidence')).where(ViolationLog.attempt_id==attempt.id)
-        detector=select(DetectionEvent.id,literal('detector').label('source'),cast(DetectionEvent.event_type,String).label('type'),cast(DetectionEvent.severity,String).label('severity'),DetectionEvent.occurred_at,DetectionEvent.confidence_score.label('confidence')).where(DetectionEvent.attempt_id==attempt.id,DetectionEvent.is_simulated.is_(False),countable_alert())
+        detector=select(DetectionEvent.id,literal('detector').label('source'),cast(DetectionEvent.event_type,String).label('type'),cast(DetectionEvent.severity,String).label('severity'),DetectionEvent.occurred_at,DetectionEvent.confidence_score.label('confidence')).where(DetectionEvent.attempt_id==attempt.id,DetectionEvent.is_simulated.is_(False),active_student_alert())
         scope=union_all(browser,detector).subquery()
         query=select(scope)
         if severity:query=query.where(scope.c.severity==severity.value)
@@ -127,7 +127,7 @@ def attempt_report(attempt_id: UUID, db: Session, user: User, params=None, sever
         return {**saved_attempt(attempt,db.get(User,attempt.student_id),event_counts(db,[attempt.id])[attempt.id]),
                 'exam_id':exam.id,'exam_title':exam.title,'events':events,'meta':{'total':total,'page':params.page,'limit':params.limit}}
     browser = db.scalars(select(ViolationLog).where(ViolationLog.attempt_id == attempt.id).order_by(ViolationLog.occurred_at, ViolationLog.id)).all()
-    detector = db.scalars(select(DetectionEvent).where(DetectionEvent.attempt_id == attempt.id, DetectionEvent.is_simulated.is_(False), countable_alert()).order_by(DetectionEvent.occurred_at, DetectionEvent.id)).all()
+    detector = db.scalars(select(DetectionEvent).where(DetectionEvent.attempt_id == attempt.id, DetectionEvent.is_simulated.is_(False), active_student_alert()).order_by(DetectionEvent.occurred_at, DetectionEvent.id)).all()
     events = [{'id': row.id, 'source': 'browser', 'type': row.type, 'severity': row.severity,
                'occurred_at': row.occurred_at, 'confidence': None} for row in browser]
     events += [{'id': row.id, 'source': 'detector', 'type': row.event_type, 'severity': row.severity,

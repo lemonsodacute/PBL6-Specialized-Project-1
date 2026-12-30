@@ -68,7 +68,7 @@ The trusted Backend assigns severity through `app/proctoring/local_policy.py` an
 | `cell phone` | `object_phone` | MEDIUM from 50%, HIGH from 75%, same region observed ≥750 ms |
 | `book` | `object_book` | MEDIUM from 50%, HIGH from 75%, same region observed ≥750 ms |
 | `smartwatch` | `object_prohibited` | MEDIUM at 25–69%; HIGH from 70%, observed ≥450 ms |
-| `headphone` | `object_headphone` | MEDIUM at 25–79%; HIGH from 80%, observed ≥900 ms; **class has weak validation performance** |
+| `headphone` | `object_headphone` | MEDIUM from 50%, HIGH from 75%, same region observed ≥750 ms; **eyeglass hinges can be mistaken for headphones** |
 | two or more detected `person` boxes | `person_in_background` | MEDIUM when second confidence is 25–69%; HIGH from 70%, observed ≥600 ms |
 | `KHONG_THAY_MAT` | `face_not_detected` | LOW after ≥2 seconds continuous absence |
 | `LIEC_SANG_TRAI`, `LIEC_SANG_PHAI`, `LIEC_LEN_TREN`, `LIEC_XUONG_DUOI` | `gaze_away` | HIGH after ≥2 seconds continuous off-screen gaze |
@@ -76,7 +76,7 @@ The trusted Backend assigns severity through `app/proctoring/local_policy.py` an
 | `BINH_THUONG` | No event | No alert |
 | `laptop` | Not configured | No automatic prohibition without an exam-specific rule |
 
-Phone and book suggestions with ambiguous labels, uncertain position or low confidence go to the invigilator. A clear foreground detection can prompt the student. Only confirmed phone and book events count toward the lock threshold. Students can report a warning during the exam or from their alert history. In the event detail, invigilators can select the actual object and dismiss the warning.
+A phone, book or headphone held or worn by the student, seen from 50% confidence for at least 750 ms, warns the student and counts toward the lock threshold at once. Detections in the background, with competing labels, without a visible person, or over the eyes (headphones) go to the invigilator and count only once confirmed. Dismissing a warning removes it from the count. Students can report a warning during the exam or from their alert history. In the event detail, invigilators can select the actual object and dismiss the warning.
 
 For offline evaluation, run `python -m scripts.export_proctor_feedback` from `backend`. Its JSONL output pairs each current reviewer correction with the predicted class and available evidence IDs. Evidence keeps its existing expiry. Inspect the proposed boxes before using a sample for training.
 

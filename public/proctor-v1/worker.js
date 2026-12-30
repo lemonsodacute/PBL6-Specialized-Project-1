@@ -5,7 +5,7 @@ const base = new URL('runtime/', self.location.href).href;
 let detector, landmarker, gate, screen, context, pixels, shouldInspect;
 let objectPending = false, reminders;
 async function initialize(config) {
-  screen = await import('./screen.mjs?v=6');
+  screen = await import('./screen.mjs?v=7');
   shouldInspect = screen.createObjectSchedule();
   reminders = screen.createReminders();
   const loadObjects = async () => {

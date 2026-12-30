@@ -6,7 +6,7 @@ from sqlalchemy import case, cast, func, select, Numeric
 from app.models.entities import (AttemptStatus, DetectionEvent, Exam, ExamAttempt, User, UserRole, ViolationLog)
 from app.services.collections import search, ordered, page_query
 from app.services.attempts import finalize_expired_attempt
-from app.services.proctor_lock import countable_alert
+from app.services.proctor_lock import active_student_alert
 
 TERMINAL=(AttemptStatus.submitted,AttemptStatus.auto_submitted,AttemptStatus.terminated)
 
@@ -26,7 +26,7 @@ def attempt_projection(db, user, exam_id=None, q='', status=None, risk_min=None,
     if has_risk is not None:query=query.where(ExamAttempt.risk_score.is_not(None) if has_risk else ExamAttempt.risk_score.is_(None))
     ids=query.with_only_columns(ExamAttempt.id).subquery()
     browser=select(ViolationLog.attempt_id,func.count().label('count')).where(ViolationLog.attempt_id.in_(select(ids.c.id))).group_by(ViolationLog.attempt_id).subquery()
-    detector=select(DetectionEvent.attempt_id,func.count().label('count')).where(DetectionEvent.attempt_id.in_(select(ids.c.id)),DetectionEvent.is_simulated.is_(False),countable_alert()).group_by(DetectionEvent.attempt_id).subquery()
+    detector=select(DetectionEvent.attempt_id,func.count().label('count')).where(DetectionEvent.attempt_id.in_(select(ids.c.id)),DetectionEvent.is_simulated.is_(False),active_student_alert()).group_by(DetectionEvent.attempt_id).subquery()
     score=case((ExamAttempt.status.in_(TERMINAL),ExamAttempt.score),else_=None)
     percent=case((ExamAttempt.max_score>0,score/cast(ExamAttempt.max_score,Numeric)*100),else_=None)
     query=query.outerjoin(browser,browser.c.attempt_id==ExamAttempt.id).outerjoin(detector,detector.c.attempt_id==ExamAttempt.id)

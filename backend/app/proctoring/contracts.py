@@ -79,7 +79,7 @@ class NormalizedProctorEvent(BaseModel):
         return self
 
 
-ObjectCorrection = Literal['no_object', 'background_screen', 'book', 'phone', 'other']
+ObjectCorrection = Literal['no_object', 'background_screen', 'book', 'phone', 'headphone', 'other']
 
 
 class ReviewEvent(BaseModel):
