@@ -33,7 +33,7 @@ export function canRetryExam(exam: ExamLike, attempts: AttemptLike[], now = Date
     && !own.some(item=>item.status.toLowerCase()==='in_progress')
     && (exam.max_attempts ?? 1) > own.length
     && ['published','ongoing'].includes(exam.status ?? '')
-    && now >= Date.parse(exam.start_time) && now <= Date.parse(exam.end_time));
+    && now >= Date.parse(exam.start_time) && now < Date.parse(exam.end_time));
 }
 
 /** Attempt.status is authoritative; presence, score and submitted_at do not imply submission. */
@@ -51,7 +51,7 @@ export function getStudentExamState(exam: ExamLike, studentId?: string, now = Da
   }
   if (attempt && attemptStatus !== 'not_started') return {...base,status:'unavailable',label:'Chưa xác định được trạng thái bài làm',group:'unavailable',action:'none',actionLabel:'Chưa thể làm bài'};
   const start = Date.parse(exam.start_time), end = Date.parse(exam.end_time);
-  if (exam.status === 'closed' || now > end) return {...base,status:'ended',label:'Đã kết thúc',group:'ended',action:'none',actionLabel:'Bỏ lỡ'};
+  if (exam.status === 'closed' || now >= end) return {...base,status:'ended',label:'Đã kết thúc',group:'ended',action:'none',actionLabel:'Bỏ lỡ'};
   if (exam.status === 'draft' || !Number.isFinite(start) || !Number.isFinite(end)) return {...base,status:'unavailable',label:exam.status==='draft'?'Chưa xuất bản':'Đề thi chưa khả dụng',group:'unavailable',action:'none',actionLabel:'Chưa thể làm bài'};
   if (now < start) return {...base,status:'upcoming',label:'Sắp diễn ra',group:'upcoming',action:'none',actionLabel:'Chưa đến giờ bắt đầu'};
   // Review/retry policy applies only after a completed attempt, never to the first start.

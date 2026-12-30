@@ -17,7 +17,7 @@ import { identityError } from '@/lib/identity';
 import type { CardStatus } from '@/lib/student-card';
 import { formatCalendarDateTime } from '@/lib/calendar-date';
 
-type ExamSettings = { title: string; require_camera: boolean; require_mic?: boolean; start_time?: string; end_time?: string; duration_minutes?: number };
+type ExamSettings = { entry_blocked_reason?: string | null; server_time?: string; title: string; require_camera: boolean; require_mic?: boolean; start_time?: string; end_time?: string; duration_minutes?: number };
 const steps = ['Thiết bị', 'Xác minh khuôn mặt', 'Vào bài thi'];
 
 export default function VerifyExamPage() {
@@ -50,13 +50,36 @@ export default function VerifyExamPage() {
     try {
       const response = await api.exams.get(examId);
       const settings = ((response as { data?: ExamSettings }).data ?? response) as ExamSettings;
-      const status = settings.require_camera ? await api.studentCard.status() : null;
+      const status = settings.require_camera && !settings.entry_blocked_reason ? await api.studentCard.status() : null;
       setExam(settings);
       setIdentity(status);
     } catch (cause) { setError(identityError(cause)); }
     finally { setLoading(false); }
   }, [examId]);
   useEffect(() => { void load(); }, [load]);
+
+  // Calendar and bookmarked links can point directly here before the exam opens.
+  // Use the server's clock, even when the student's machine is set incorrectly.
+  useEffect(() => {
+    if (!exam?.entry_blocked_reason || !exam.start_time || !exam.server_time) return;
+    const delay = Date.parse(exam.start_time) - Date.parse(exam.server_time);
+    if (!(delay > 0) || delay > 2147483000) return;
+    const timer = window.setTimeout(() => void load(), delay + 250);
+    return () => window.clearTimeout(timer);
+  }, [exam, load]);
+
+  function handleWindowError(cause: unknown) {
+    if (!(cause instanceof ApiError) || cause.code !== 'EXAM_NOT_AVAILABLE') return false;
+    camera.stop();
+    media.stopStream();
+    setDevicesOpen(false);
+    setVerified(false);
+    setFrames([]);
+    setConsent(false);
+    setStep(0);
+    setExam(current => current && { ...current, entry_blocked_reason: cause.message, server_time: undefined });
+    return true;
+  }
 
   async function checkDevices() {
     if (!exam || working.current) return;
@@ -113,6 +136,7 @@ export default function VerifyExamPage() {
           : result.message + ' Nếu đang đeo kính, chọn “Tôi đeo kính” rồi chụp lại 3 ảnh.');
       }
     } catch (cause) {
+      if (handleWindowError(cause)) return;
       if (cause instanceof ApiError && ['REFERENCE_CHANGED', 'REFERENCE_REQUIRED', 'PROFILE_NOT_VERIFIED'].includes(cause.code ?? '')) {
         camera.stop(); setStep(0); setFrames([]); setConsent(false); void load();
       }
@@ -144,6 +168,7 @@ export default function VerifyExamPage() {
       media.transferToAttempt(attemptId);
       router.push(`/student/attempts/${attemptId}`);
     } catch (cause) {
+      if (handleWindowError(cause)) return;
       if (cause instanceof ApiError && ['IDENTITY_VERIFICATION_REQUIRED', 'REFERENCE_CHANGED', 'REFERENCE_REQUIRED', 'PROFILE_NOT_VERIFIED'].includes(cause.code ?? '')) {
         setVerified(false);
         setFrames([]);
@@ -160,6 +185,16 @@ export default function VerifyExamPage() {
 
   if (loading) return <div className="workspace-page verify-page"><LoadingSkeleton rows={4} /></div>;
   if (!exam) return <div className="workspace-page verify-page"><Card><p className="form-error" role="alert">{error}</p><Button variant="warning" onClick={() => void load()}>Thử lại</Button><p><Link href="/student/exams">Quay lại danh sách đề thi</Link></p></Card></div>;
+  if (exam.entry_blocked_reason) return <div className="workspace-page verify-page">
+    <PageHeader mode="context" context="Lịch thi" title={exam.title} />
+    <Card>
+      <h2 role="status">{exam.entry_blocked_reason}</h2>
+      <p>Mở đề lúc {formatCalendarDateTime(exam.start_time)}<br />Đóng đề lúc {formatCalendarDateTime(exam.end_time)}</p>
+      {error && <p role="alert">{error}</p>}
+      <Button onClick={() => void load()}>Kiểm tra lại giờ thi</Button>
+      <p><Link href="/student/exams">Quay lại danh sách đề thi</Link></p>
+    </Card>
+  </div>;
   const profileLink = '/student/profile';
   const identityReady = identity?.identity_profile_status === 'VERIFIED' && identity.has_reference;
 

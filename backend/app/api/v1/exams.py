@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import current_user, roles
 from app.api.responses import ok
+from app.services.exam_entry import entry_window_message
 from app.core.database import get_db
 from app.models.entities import (
     ClassEnrollment, Exam, ExamAssignment, ExamAttempt, ExamQuestion,
@@ -233,6 +234,13 @@ def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(
     if user.role == UserRole.student and exam.status == ExamStatus.draft:
         raise _not_found('Exam not found')
     data = _exam_summary(db, exam, user)
+    if user.role == UserRole.student:
+        now = datetime.now(timezone.utc)
+        data['server_time'] = now
+        data['entry_blocked_reason'] = entry_window_message(exam, now)
+        if exam.status == ExamStatus.closed and not data['entry_blocked_reason'] and not any(
+                a['status'] == AttemptStatus.in_progress for a in data['attempts']):
+            data['entry_blocked_reason'] = 'Đề thi không còn nhận lượt làm bài mới.'
     # Students receive questions only through their own attempt, never before starting.
     links = [] if user.role == UserRole.student else db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id).order_by(ExamQuestion.order_index)).all()
     questions = []

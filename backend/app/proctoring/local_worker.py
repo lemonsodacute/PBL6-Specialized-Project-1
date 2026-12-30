@@ -51,6 +51,21 @@ DIRECTION_STATES = {
 
 
 
+def beside_torso(box, person):
+    """A hand can extend past the person box, especially at the lower camera edge."""
+    x1, y1, x2, y2 = box
+    left, top, right, bottom = person
+    cy = (y1 + y2) / 2
+    if not top + (bottom - top) / 3 <= cy <= bottom:
+        return False
+    # Require actual overlap with the torso. A detached screen at the edge,
+    # a face-level proposal or a tiny background object stays review-only.
+    overlap = max(0, min(right, x2) - max(left, x1))
+    return (overlap >= .15 * (x2 - x1)
+            and y2 - y1 >= .15 * (bottom - top)
+            and x2 - x1 <= .65 * (right - left))
+
+
 def handheld_candidates(groups, label):
     people = [p.bbox for p in groups['person'] if p.confidence >= OBJECT_MIN_CONFIDENCE]
     rival = 'book' if label == 'cell phone' else 'cell phone'
@@ -73,7 +88,8 @@ def handheld_candidates(groups, label):
             cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
             matches = [(t,b) for l,t,r,b in people if l < cx < r and t < cy < b]
             if not matches:
-                context = 'background'
+                context = 'foreground' if (label == 'cell phone'
+                    and any(beside_torso(box.bbox, p) for p in people)) else 'background'
             elif all(cy < t + (b-t) / 3 for t,b in matches):
                 # A hand resting on the face can resemble a handset.
                 context = 'ambiguous'
@@ -81,7 +97,7 @@ def handheld_candidates(groups, label):
                 context = 'foreground'
         complete = not touches_frame(box.bbox)
         clear = complete and context == 'foreground' and box.confidence >= OBJECT_WARNING_CONFIDENCE
-        candidates.append(((clear, complete, box.confidence), box, context))
+        candidates.append(((clear, context == 'foreground', complete, box.confidence), box, context))
     return candidates
 
 
@@ -215,7 +231,7 @@ class LocalWorkerAdapter:
                 ranked = handheld_candidates(groups, label)
                 if not ranked:
                     continue
-                (clear, _, _), best, context = max(ranked, key=lambda item: item[0])
+                (clear, *_), best, context = max(ranked, key=lambda item: item[0])
                 boxes = [best]
                 metadata = SafeMetadata(object_context=context, label=label, model_version='yolo26n_lan4_6cls')
                 if clear:

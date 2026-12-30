@@ -143,7 +143,7 @@ function RealStudentAttemptPage() {
   }, [id, media.stopStream, router, stopRecording]);
 
   const onProctorLocked = useCallback(() => finishAttempt('terminated'), [finishAttempt]);
-  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked, cameraPreview, setScreeningMode, studentWarnings.refreshWarnings);
+  useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked, cameraPreview, setScreeningMode, studentWarnings.refreshWarnings, studentWarnings.remindLocally);
 
   useEffect(() => {
     if (fullscreenCleanup.current !== null) clearTimeout(fullscreenCleanup.current);

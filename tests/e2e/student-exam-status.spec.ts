@@ -19,6 +19,14 @@ test('latest attempt number wins over older submission and array order',()=>{
   const attempts:AttemptLike[]=[{id:'old',exam_id:'A',status:'submitted',attempt_number:1},{id:'new',exam_id:'A',status:'in_progress',attempt_number:2}];
   const state=getStudentExamState({...base,attempts},'student',now);expect(state.attempt?.id).toBe('new');expect(state.action).toBe('resume');expect(attempts[0].id).toBe('old');
 });
+test('entry and retry open at the start time and stop at the closing time',()=>{
+  const start=Date.parse(base.start_time), end=Date.parse(base.end_time);
+  const retry={...base,max_attempts:2,attempt:{id:'last',status:'submitted'}};
+  expect(getStudentExamState(base,'student',start).action).toBe('start');
+  expect(getStudentExamState(retry,'student',start).canRetry).toBe(true);
+  expect(getStudentExamState(base,'student',end).action).toBe('none');
+  expect(getStudentExamState(retry,'student',end).canRetry).toBe(false);
+});
 test('closed/upcoming/draft with no attempt never render a submitted fallback',()=>{
   const closed=getStudentExamState({...base,status:'closed'},'student',now);expect(closed.action).toBe('none');expect(closed.actionLabel).toBe('Bỏ lỡ');
   expect(getStudentExamState(base,'student',Date.parse('2026-10-11T00:00:00Z')).actionLabel).toBe('Chưa đến giờ bắt đầu');

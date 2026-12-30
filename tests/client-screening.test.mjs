@@ -119,6 +119,22 @@ test('same-anchor, overlapping and low-score handhelds cannot produce competing 
   assert.deepEqual(check([box(1,.65,.46)],700),[]);
   assert.deepEqual(check([box(1,.65,.46)],900),['handheld']);
 });
+test('held phone triggers one local dialog per continuous episode, background book stays quiet',()=>{
+  const check=createReminders();
+  function frame(now,x=.745,score=.77) {
+    const phone={class_id:2,bbox:[x,.61,x+.205,1],score};
+    const prompts=check([{class_id:0,score:.9,bbox:[.24,.06,.80,1]},
+      {class_id:1,score:.8,bbox:[0,0,.20,1]},phone],now);
+    assert.ok(!prompts.includes('book'));
+    return !!phone.phoneReminder;
+  }
+  assert.deepEqual([0,250,500,750,1000,1500,2000].map(t=>frame(t)),[false,false,false,true,false,false,false]);
+  check([],2200);
+  assert.deepEqual([3800,4050,4300,4550].map(t=>frame(t)),[false,false,false,true]);
+  for (const t of [6500,6750,7000,7250,7500]) assert.equal(frame(t,0),false);
+  for (const t of [9500,9750,10000,10250]) assert.equal(frame(t,.745,.54),false);
+});
+
 test('downward eye movement follows the eye corners even if lids move too; blinks reset it',()=>{
   const gate=createFaceGate();
   const neutral={values:[0,0,0,0,.08],cornerY:[-.07,-.07],down:.08};

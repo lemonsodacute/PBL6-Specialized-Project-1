@@ -764,6 +764,52 @@ class LiveProctorPipelineTests(TestCase):
             self.assertEqual(result['warning_count'], version)
             self.assertEqual(result['locked_by_policy'], status == 'CONFIRMED')
 
+    def test_phone_beside_torso_after_background_clip_warns_without_penalty(self):
+        from app.services.proctor_lock import warning_count
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = 1
+        self.db.commit()
+        self.person_box = (.24, .06, .80, 1.)
+        self.phone_box = (.84, .56, 1., .97)
+        self.start()
+        def warnings():
+            return self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+        for tick in range(0, 1500, 300):
+            self.frame(tick)
+        self.assertEqual(warnings(), [])
+        # Centre outside the person; the hand overlaps the right of the torso.
+        self.phone_box = (.745, .61, .954, 1.)
+        updates = [self.frame(tick).json()['data'].get('warnings_changed', False)
+                   for tick in range(1500, 3900, 300)]
+        self.assertEqual(updates.count(True), 1)
+        self.assertTrue(updates[3])
+        rows = warnings()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['event_type'], 'object_phone')
+        self.assertTrue(rows[0]['awaiting_confirmation'])
+        self.assertEqual(rows[0]['type_occurrence_count'], 1)
+        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 0)
+        self.phone_box = (.84, .56, 1., .97)
+        for tick in range(3900, 5400, 300):
+            self.frame(tick)
+        self.assertEqual(warnings(), rows)
+        self.assertEqual(len(list(self.db.scalars(select(DetectionEvent)))), 2)
+
+    def test_phone_overlapping_left_torso_beats_detached_object_and_rejects_glimpse(self):
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.person_box = (.28, .06, .78, 1.)
+        self.phone_box = (.084, .499, .333, 1.)
+        self.extra_objects = [Detection(class_id=2, class_name='cell phone',
+            confidence=.94, bbox=(.81, .42, .96, .73))]
+        self.start()
+        for tick in (0, 300, 600):
+            self.frame(tick)
+        self.assertEqual(self.client.get(self.base+'/warnings', headers=self.headers).json()['data'], [])
+        self.assertTrue(self.frame(900).json()['data']['warnings_changed'])
+        row = self.db.scalar(select(DetectionEvent))
+        self.assertEqual(row.metadata_json['object_context'], 'foreground')
+        self.assertEqual(row.metadata_json['review_reason'], 'clipped')
+
     def test_face_background_and_competing_labels_do_not_warn_student(self):
         self.install_worker(face=True, eye_features=True)
         self.phone_box = (.24,.16,.34,.32)

@@ -2,6 +2,9 @@
 import { apiOrigin } from '@/lib/api-origin';
 import { useEffect, type RefObject } from 'react';
 import type { FacePreview } from './FaceFrame';
+import { createFaceAbsenceReminder } from './faceAbsence';
+import { createHeadTurnReminder } from './headTurn';
+import type { LocalReminder } from './StudentWarnings';
 import type { PreviewSink } from './CameraOverlay';
 import { getSessionToken } from '@/lib/api';
 import { ClientScreening, supportedProfile, type ClientProfile } from './clientScreening';
@@ -26,7 +29,7 @@ export function calibrationProgress(value: unknown): GazeCalibrationProgress | n
 }
 
 /** No frame enters React state; no model/cadence means no camera sampling at all. */
-export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void, preview?: PreviewSink, onMode?: (mode: ScreeningMode) => void, onWarning?: () => void) {
+export function useProctorInput(attemptId: string | undefined, enabled: boolean, video: RefObject<HTMLVideoElement | null>, onCalibrationEnabled?: (enabled: boolean) => void, onCalibrationSample?: (sample: GazeCalibrationSample) => void, onCalibrationProgress?: (progress: GazeCalibrationProgress | null) => void, onLocked?: () => void, preview?: PreviewSink, onMode?: (mode: ScreeningMode) => void, onWarning?: () => void, onLocalWarning?: (type: LocalReminder) => void) {
   useEffect(() => {
     onMode?.(null);
     onCalibrationProgress?.(null);
@@ -35,7 +38,10 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     let screening: ClientScreening | undefined;
     let profileKey = '', calibrated = false;
     let lastProgress = '';
-    let localCooldown = 0;
+    let localCooldown = 0, retryUploadAt = 0;
+    let checkAbsence = createFaceAbsenceReminder();
+    let checkTurn = createHeadTurnReminder();
+    let lastVideoTime = -1;
     // Frames the server asked for at random, whatever local screening says.
     let spotFrames = 0;
     const publishProgress = (progress: GazeCalibrationProgress | null) => {
@@ -59,7 +65,12 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     const diagnose = (stage: string, detail: Record<string, unknown> = {}) => {
       if (diagnostics && !disposed) console.info('[proctor-input]', { stage, ...detail });
     };
-    const stopScreening = () => { screening?.close(); screening = undefined; };
+    const stopScreening = () => {
+      screening?.close(); screening = undefined;
+      checkAbsence = createFaceAbsenceReminder();
+      checkTurn = createHeadTurnReminder();
+      lastVideoTime = -1;
+    };
     const fallback = () => {
       stopScreening();
       warn('client_screening_unavailable');
@@ -106,6 +117,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       schedule(interval || (capabilityRequestFailed ? 5000 : 60000));
     };
     let uploading = false;
+    const retryDelay = () => failures ? Math.min(30000, 1000 * 2 ** failures) : 0;
     const upload = async (started: number, localPreview: boolean) => {
       uploading = true;
       try {
@@ -151,7 +163,11 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         warn('frame_unavailable_or_deferred');
         unavailable();
         failures = Math.min(failures + 1, 5);
-      } finally { uploading = false; }
+      } finally {
+        uploading = false;
+        // Back off frame uploads without interrupting local camera feedback.
+        retryUploadAt = performance.now() + retryDelay();
+      }
     };
     const tick = async () => {
       if (disposed || busy) return;
@@ -184,11 +200,24 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         // Until calibration completes every available upload slot is still used.
         if (screening?.loaded) {
           try {
-            const local = await screening.inspect(canvas, face => {
-              if (!disposed) preview?.current?.(face, canvas.width / canvas.height);
+            const capturedAt = performance.now(), videoTime = source.currentTime;
+            // The worker can return face data before object detection finishes.
+            // Count that camera frame once, even if both messages contain the face.
+            const observeFace = (face?: FacePreview, head?: string) => {
+              if (disposed || !screening?.profile.gaze || !face || videoTime === lastVideoTime) return;
+              lastVideoTime = videoTime;
+              if (checkAbsence(face.status, capturedAt)) onLocalWarning?.('face_not_detected');
+              const turn = checkTurn(face.status, head, capturedAt);
+              if (turn) onLocalWarning?.(turn);
+            };
+            const local = await screening.inspect(canvas, update => {
+              observeFace(update.face, update.head);
+              if (!disposed) preview?.current?.(update, canvas.width / canvas.height);
             });
             if (disposed || !screening) return;
+            observeFace(local.preview.face, local.preview.head);
             const collecting = screening.profile.gaze && !calibrated;
+            if (local.preview.phoneReminder) onLocalWarning?.('object_phone');
             onMode?.(collecting ? 'calibrating' : 'local');
             if (!collecting && !local.verify && !spotFrames) {
               // Reserve time for typing and scrolling on slower devices. A
@@ -209,12 +238,17 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         } else if (screening) onMode?.('calibrating');
         // One upload at a time. Keep giving the student feedback while the
         // previous frame is being verified, without buffering camera images.
-        if (uploading) return;
         const localPreview = Boolean(screening?.loaded);
+        if (uploading || (localPreview && performance.now() < retryUploadAt)) return;
         const task = upload(started, localPreview);
         if (!localPreview) await task;
-      } catch { warn('frame_unavailable_or_deferred'); unavailable(); failures = Math.min(failures + 1, 5); }
-      finally { busy = false; schedule(Math.max(localCooldown, interval - (performance.now() - started), failures ? Math.min(30000, 1000 * 2 ** failures) : 0)); }
+      } catch {
+        warn('frame_unavailable_or_deferred'); unavailable(); failures = Math.min(failures + 1, 5);
+        localCooldown = retryDelay();
+      } finally {
+        busy = false;
+        schedule(Math.max(localCooldown, interval - (performance.now() - started), screening?.loaded ? 0 : retryDelay()));
+      }
     };
     void capabilities();
     return () => {
@@ -222,5 +256,5 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
       const token = getSessionToken();
       if (token) void fetch(root + path + '/input', { method: 'DELETE', credentials: 'include', keepalive: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     };
-  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked, preview, onMode, onWarning]);
+  }, [attemptId, enabled, video, onCalibrationEnabled, onCalibrationSample, onCalibrationProgress, onLocked, preview, onMode, onWarning, onLocalWarning]);
 }

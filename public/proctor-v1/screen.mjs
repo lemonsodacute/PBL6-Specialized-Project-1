@@ -48,7 +48,8 @@ export function detectObjects(data, width, height, padX, padY, faceBox, reminder
   // The neutral display label is browser-only. Never send a guessed class.
   const boxes=visible.filter(b=>!b.hidden).map(({class_id,bbox,ambiguous})=>
     ({class_id:ambiguous ? 6 : class_id,bbox}));
-  return {candidate, ...(prompts ? {reminders:prompts} : {}), boxes};
+  return {candidate, ...(prompts ? {reminders:prompts} : {}),
+    ...(visible.some(b=>b.phoneReminder) ? {phoneReminder:true} : {}), boxes};
 }
 
 function iris(points, a, b, center, top, bottom, width, height) {
@@ -114,13 +115,16 @@ function directions([yaw,pitch,roll,h,v]) {
 // A strong single detection can prompt immediately. Require a spatial match
 // for weaker hits. An unstable label is a reason to ask, never to penalize.
 export function createReminders() {
-  let previous=[], peopleAt=-Infinity;
+  let previous=[], peopleAt=-Infinity, lastPhone=-Infinity, reminded=false;
   return (boxes, now) => {
     const prompts=new Set();
     if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2) {
       if (now>peopleAt && now-peopleAt<=2000) prompts.add('people');
       peopleAt=now;
     } else peopleAt=-Infinity;
+    // Only a phone near a visible torso can escalate locally. Keep sending
+    // all candidates, including background and ambiguous objects, for review.
+    const people=boxes.filter(b=>b.class_id===0 && b.score>=.50 && area(b.bbox)>=.08);
     const handheld=boxes.filter(b=>[1,2].includes(b.class_id)).sort((a,b)=>b.score-a.score);
     const current=[];
     for (const box of handheld) {
@@ -134,8 +138,31 @@ export function createReminders() {
       const conflict=box.ambiguous || handheld.some(b=>b.class_id!==id && b.score>=.30 &&
         b.score>=.55*score && overlaps(bbox,b.bbox)) || (prev && prev.id!==id && prev.score>=.4);
       const uncertainUntil=conflict ? now+800 : (prev?.uncertainUntil ?? 0);
-      current.push({bbox,id,score,time:now,uncertainUntil});
       box.ambiguous=now<uncertainUntil || score<.50;
+      const [x1,y1,x2,y2]=bbox, cx=(x1+x2)/2, cy=(y1+y2)/2;
+      const near=people.some(({bbox:[l,t,r,b]})=>{
+        if (cy<t+(b-t)/3 || cy>b) return false;
+        if (cx>l && cx<r) return true;
+        return id===2 && Math.min(r,x2)-Math.max(l,x1)>=.15*(x2-x1)
+          && y2-y1>=.15*(b-t) && x2-x1<=.65*(r-l);
+      });
+      const strong=id===2 && !box.ambiguous && score>=.60 && near;
+      const same=strong && prev?.strong && prev.id===id;
+      const since=same ? prev.since : now, samples=same ? prev.samples+1 : 1;
+      current.push({bbox,id,score,time:now,uncertainUntil,strong,since,samples});
+      if (strong) {
+        if (now-lastPhone>1600) reminded=false;
+        lastPhone=now;
+        if (!reminded && samples>=3 && now-since>=750) {
+          box.phoneReminder=true;
+          reminded=true;
+        }
+      }
+      // Do not label a disconnected object at the edge as a held book.
+      if (people.length && !near && (id===1 || x1<=.001 || x2>=.999)) {
+        box.hidden=true;
+        continue;
+      }
       if (score>=.66 || (score>=.40 && prev?.score>=.40)) {
         prompts.add(box.ambiguous ? 'handheld' : id===1 ? 'book' : 'phone');
       }

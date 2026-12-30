@@ -36,6 +36,14 @@ class ExamAccessRuleTests(TestCase):
         self.assertEqual(started.status_code, 200, started.text)
         self.assertEqual(len(started.json()['data']['questions']), 2)
 
+    def test_detail_explains_future_window_before_camera_setup(self):
+        self.exam.start_time = datetime.now(timezone.utc) + timedelta(days=1)
+        self.exam.end_time = self.exam.start_time + timedelta(minutes=30)
+        self.db.commit()
+        student = self.get(f'/exams/{self.exam.id}', self.f.waiting).json()['data']
+        self.assertIn('Chưa đến giờ thi', student['entry_blocked_reason'])
+        self.assertEqual(student['entry_blocked_reason'], self.start(self.f.waiting).json()['error']['message'])
+
     def test_draft_is_hidden_and_cannot_be_started(self):
         self.exam.status = ExamStatus.draft
         self.db.commit()

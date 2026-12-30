@@ -34,6 +34,19 @@ const guidance: Record<string, string> = {
 const labels: Record<string, string> = { ...eventLabels, tab_switch: 'Chuyển thẻ trình duyệt', right_click: 'Nhấp chuột phải' };
 
 type StudentWarning = { key: string; type: string; detail: string; count?: number; title?: string; eventId?: string; reported?: boolean };
+const localReminders = {
+  object_phone: { type: 'object_phone', title: 'Điện thoại xuất hiện liên tục trong khung hình' },
+  face_not_detected: { type: 'face_not_detected', title: 'Camera không thấy khuôn mặt trong 2 giây' },
+  HEAD_LEFT: { type: 'head_turned', title: 'Quay đầu sang trái' },
+  HEAD_RIGHT: { type: 'head_turned', title: 'Quay đầu sang phải' },
+};
+export type LocalReminder = keyof typeof localReminders;
+const reminderKeys = Object.keys(localReminders) as LocalReminder[];
+
+// Only a receipt for the same direction should replace a local reminder.
+function sameIncident(hint: { type: string; title?: string }, type: string, title?: string) {
+  return type === hint.type && (type !== 'head_turned' || !title || title === hint.title);
+}
 type AcknowledgedWarnings = { attemptId: string; keys: string[] };
 const storageKey = (attemptId: string) => `proctoowl:warning-ack:${attemptId}`;
 
@@ -55,11 +68,27 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   const pendingRefresh = useRef<(() => void) | null>(null);
   const refreshWarnings = useCallback(() => pendingRefresh.current?.(), []);
   const [stored, setStored] = useState<StoredWarning[]>([]);
+  // A local reminder has no event id and never sends a violation. Replace
+  // it with the reviewable server record as soon as that record is available.
+  const [localHints, setLocalHints] = useState<StudentWarning[]>([]);
+  const lastReceipt = useRef(new Map<LocalReminder, { key: string; time: number }>());
+  const remindLocally = useCallback((kind: LocalReminder) => {
+    const receipt = lastReceipt.current.get(kind);
+    if (receipt && performance.now() - receipt.time < 2500) return;
+    const key = 'local-' + kind;
+    setLocalHints(current => current.some(item => item.key === key) ? current : [...current, {
+      key, ...localReminders[kind],
+      detail: 'Đây là cảnh báo trên máy bạn. Chưa có xác nhận từ máy chủ.',
+    }]);
+    refreshWarnings();
+  }, [refreshWarnings]);
   const [browser, setBrowser] = useState<BrowserWarning[]>([]);
   const [acknowledged, setAcknowledged] = useState<AcknowledgedWarnings | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
     setStored([]); setBrowser([]); setUnavailable(false);
+    setLocalHints([]);
+    lastReceipt.current.clear();
     setAcknowledged(loadAcknowledgements(attemptId));
   }, [attemptId]);
   useEffect(() => {
@@ -71,7 +100,19 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
       try {
         const result = await apiFetch<{ data: StoredWarning[] }>(`/proctoring/sessions/${encodeURIComponent(attemptId)}/warnings`, { cache: 'no-store', timeoutMs: 8000 });
         if (!Array.isArray(result.data)) throw new Error('Invalid student warnings');
-        if (!disposed) { setStored(result.data); setUnavailable(false); }
+        if (!disposed) {
+          for (const kind of reminderKeys) {
+            const event = result.data.find(item => sameIncident(localReminders[kind], item.event_type, item.direction_label));
+            if (!event) continue;
+            const key = event.id + ':' + event.occurrence_count;
+            if (lastReceipt.current.get(kind)?.key !== key) {
+              lastReceipt.current.set(kind, { key, time: performance.now() });
+              setLocalHints(current => current.filter(item => item.key !== 'local-' + kind));
+            }
+          }
+          setStored(result.data);
+          setUnavailable(false);
+        }
       } catch { if (!disposed) setUnavailable(true); }
       finally {
         busy = false;
@@ -104,7 +145,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
   const allWarnings: StudentWarning[] = [
     ...browser.map(item => ({ key: item.id, type: item.event_type, detail: item.delivery === 'sent' ? 'Đã ghi nhận để giáo viên xem xét.' : item.delivery === 'failed' ? 'Chưa gửi được cảnh báo tới máy chủ. Vui lòng kiểm tra kết nối mạng.' : 'Đang gửi cảnh báo tới máy chủ…' })),
     ...stored.map(item => ({ key: `${item.id}:${item.occurrence_count}`, eventId: item.id, reported: item.reported, type: item.event_type, count: item.type_occurrence_count ?? item.occurrence_count,
-      title: item.awaiting_confirmation ? (item.event_type === 'object_phone' ? 'Camera nghi có điện thoại' : 'Camera nghi có sách') :
+      title: item.awaiting_confirmation ? (item.event_type === 'object_phone' ? 'Đã ghi nhận hình ảnh nghi có điện thoại' : 'Đã ghi nhận hình ảnh nghi có sách') :
         ['gaze_away', 'head_turned', 'gaze_repeated'].includes(item.event_type) ? item.direction_label : undefined,
       detail: item.awaiting_confirmation ? 'Chờ giám thị xác nhận. Cảnh báo này chưa tính vào ngưỡng khóa bài.' : 'Đã ghi nhận để giáo viên xem xét.' })),
   ];
@@ -123,9 +164,13 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
     const group = `${item.type}:${item.title ?? ''}`;
     if (!grouped.has(group)) grouped.set(group, item);
   }
+  for (const hint of localHints) {
+    if (enabled && !pending.some(item => sameIncident(hint, item.type, item.title))) grouped.set(hint.key, hint);
+  }
   const warnings = [...grouped.values()];
 
   const acknowledge = useCallback(() => {
+    setLocalHints([]);
     if (!pending.length) return;
     setAcknowledged(current => {
       if (!current || current.attemptId !== attemptId) return current;
@@ -133,7 +178,7 @@ export function useStudentWarnings(attemptId: string, enabled: boolean) {
     });
   }, [attemptId, pending]);
 
-  return { attemptId, warnings, refreshWarnings, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
+  return { attemptId, warnings, refreshWarnings, remindLocally, unavailable: enabled && unavailable, recordBrowser, delivery, acknowledge };
 }
 
 export function StudentWarnings({ state, visible = true }: { state: ReturnType<typeof useStudentWarnings>; visible?: boolean }) {

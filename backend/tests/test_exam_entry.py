@@ -109,6 +109,25 @@ class ExamEntryTests(TestCase):
         entry_gaze._windows[UUID(proof)] = window
         self.addCleanup(entry_gaze._windows.pop, UUID(proof), None)
 
+    def test_out_of_window_blocks_both_face_checks_before_inference_and_start(self):
+        for shift, message in [(1, 'Chưa đến giờ thi'), (-2, 'Đề thi đã đóng')]:
+            self.exam.start_time = self.now + timedelta(hours=shift)
+            self.exam.end_time = self.exam.start_time + timedelta(hours=1)
+            self.db.commit()
+            for response in (self.verify(final=False), self.verify(), self.start()):
+                self.assertEqual(response.status_code, 403, response.text)
+                error = response.json()['error']
+                self.assertEqual(error['code'], 'EXAM_NOT_AVAILABLE')
+                self.assertIn(message, error['message'])
+                self.assertIn('giờ Việt Nam', error['message'])
+        self.face.extract_embedding.assert_not_called()
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(IdentityVerification)), 0)
+        self.assertEqual(self.count_attempts(), 0)
+
+    def test_entry_window_includes_open_but_excludes_close(self):
+        self.assertIsNone(exam_entry.entry_window_message(self.exam, self.exam.start_time))
+        self.assertIn('đã đóng', exam_entry.entry_window_message(self.exam, self.exam.end_time))
+
     def test_camera_calibration_cannot_be_disabled_by_form_or_legacy_proof(self):
         for choice in (None, 'false'):
             data = {'consent': 'true'}

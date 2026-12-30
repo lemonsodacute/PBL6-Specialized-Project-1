@@ -151,6 +151,11 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         # Keep review-only detections out of normal aggregates and decisions.
         reason = DetectionEvent.metadata_json['review_reason'].as_string()
         query = query.where(reason == review_reason if review_reason else reason.is_(None))
+        if review_reason == 'clipped':
+            # Group only like contexts. Otherwise the first background box
+            # hides handheld warnings for the entire 15 s cooldown, or vice versa.
+            query = query.where(DetectionEvent.metadata_json['object_context'].as_string()
+                                == event.metadata.object_context)
     row = db.scalar(query)
     created = row is None
     new_incident = created

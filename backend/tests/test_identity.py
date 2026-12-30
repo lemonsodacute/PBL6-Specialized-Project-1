@@ -177,7 +177,8 @@ class IdentityTests(TestCase):
         errors.append((RuntimeError('Programming error'), 'INTERNAL_ERROR'))
         with patch.dict(app.dependency_overrides, {routes.get_db: lambda: db, get_current_user: lambda: self.user}), \
                 patch.object(routes, 'get_face_engine', return_value=engine), \
-                patch.object(routes, '_require_exam'), patch.object(routes, 'lock_user', return_value=self.user), \
+                patch.object(routes, '_require_exam', return_value=SimpleNamespace(
+                    start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1))), patch.object(routes, 'lock_user', return_value=self.user), \
                 patch.object(routes, 'require_reference', return_value=self.reference), patch.object(routes, 'get_face_embedding'), \
                 TestClient(app, raise_server_exceptions=False) as client:
             for error, code in errors:
@@ -220,7 +221,8 @@ class IdentityTests(TestCase):
     def test_verification_never_succeeds_when_model_is_unavailable(self):
         db = MagicMock()
         db.scalar.side_effect = [uuid4(), self.identity]
-        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published)
+        db.get.return_value = SimpleNamespace(id=uuid4(), deleted_at=None, status=ExamStatus.published,
+            start_time=self.now - timedelta(hours=1), end_time=self.now + timedelta(hours=1))
         with patch.object(routes, 'get_face_engine', side_effect=face_error('MODEL_ERROR', 'Unavailable', 503)), \
                 patch.object(routes, 'lock_user', return_value=self.user), patch.object(routes, 'require_reference', return_value=self.reference), \
                 patch.object(routes, 'get_face_embedding'), self.assertRaises(HTTPException) as raised:

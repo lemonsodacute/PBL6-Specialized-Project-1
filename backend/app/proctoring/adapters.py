@@ -148,7 +148,9 @@ class TemporalPolicy:
             # confidence upgrade to a fully visible phone (or vice versa).
             reason = object_review_reason(provider, kind, prediction)
             if reason:
-                key = (kind, reason)
+                # A cropped background object must not suppress a later
+                # student-facing reminder (or lend it earlier observations).
+                key = (kind, f'clipped:{prediction.metadata.object_context}' if reason == 'clipped' else reason)
             box = None
             if provider == 'local_yolo' and kind in ('object_phone', 'object_book', 'object_headphone') and prediction.evidence and prediction.evidence.bounding_boxes:
                 box = prediction.evidence.bounding_boxes[0]

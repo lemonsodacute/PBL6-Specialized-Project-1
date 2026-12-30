@@ -23,6 +23,24 @@ def _utc(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def entry_window_message(exam, now: datetime) -> str | None:
+    """Use the API clock both before acquiring a face sample and at start."""
+    start, end = _utc(exam.start_time), _utc(exam.end_time)
+    local = timezone(timedelta(hours=7))
+    if now < start:
+        return ('Chưa đến giờ thi. Bạn có thể xác minh và vào thi từ '
+                f'{start.astimezone(local):%H:%M ngày %d/%m/%Y} (giờ Việt Nam).')
+    if now >= end:
+        return f'Đề thi đã đóng lúc {end.astimezone(local):%H:%M ngày %d/%m/%Y} (giờ Việt Nam).'
+    return None
+
+
+def require_entry_window(exam, now: datetime) -> None:
+    message = entry_window_message(exam, now)
+    if message:
+        raise HTTPException(403, detail={'code': 'EXAM_NOT_AVAILABLE', 'message': message, 'details': None})
+
+
 def entry_verification_is_current(verification, reference, user, exam_id, now):
     if verification is None or reference is None or verification.status != 'verified':
         return False

@@ -17,7 +17,7 @@ from app.models.entities import ClassEnrollment, Exam, ExamAssignment, ExamStatu
 from app.services.face_recognition import consistent_probe, MAX_IMAGE_BYTES, face_error, get_face_engine, match_threshold
 from app.services.student_card_identity import active_reference, require_reference, reference_status
 from app.services.student_identity_profile import lock_user
-from app.services.exam_entry import ENTRY_PURPOSE, ENTRY_MISMATCH, ENTRY_FACE_ERRORS
+from app.services.exam_entry import ENTRY_PURPOSE, ENTRY_MISMATCH, ENTRY_FACE_ERRORS, require_entry_window
 from app.proctoring.adapters import configured_models
 from app.services.student_card_previews import utc
 from app.services.face_embeddings import FaceEmbeddingError, get_face_embedding, delete_face_embedding
@@ -208,7 +208,8 @@ async def verify_entry(exam_id: UUID, image: UploadFile = File(...), consent: bo
 async def _verify(exam_id, image, consent, db, user, *, final_entry=False, extra=None):
     if not consent:
         raise face_error('CONSENT_REQUIRED', 'Vui lòng đồng ý xác minh khuôn mặt cho bài thi này.')
-    _require_exam(db, exam_id, user)
+    exam = _require_exam(db, exam_id, user)
+    require_entry_window(exam, datetime.now(timezone.utc))
     user_id = user.id
     current = lock_user(db, user_id)
     reference = require_reference(db, current)
@@ -258,9 +259,10 @@ async def _verify(exam_id, image, consent, db, user, *, final_entry=False, extra
               'message': 'Xác minh danh tính thành công. Bạn có thể bắt đầu bài thi.' if verified else ENTRY_MISMATCH if final_entry else 'Khuôn mặt chưa khớp. Hãy kiểm tra ánh sáng và thử lại.'}
     try:
         # Consistent lock order with attempts.start: exam, then student.
-        db.scalar(select(Exam).where(Exam.id == exam_id).with_for_update())
+        db.scalar(select(Exam).where(Exam.id == exam_id).with_for_update().execution_options(populate_existing=True))
         current = lock_user(db, user_id)
         exam = _require_exam(db, exam_id, current)
+        require_entry_window(exam, datetime.now(timezone.utc))
         reference = require_reference(db, current)
         if reference.id != version or current.identity_profile_version != profile_version:
             raise face_error('REFERENCE_CHANGED', 'Ảnh định danh đã thay đổi. Vui lòng xác minh lại.', 409)

@@ -26,7 +26,7 @@ from app.services.learning import released
 from app.services.question_types import SUPPORTED_QUESTION_TYPES, require_supported_exam, unsupported_question_type
 from app.services.audit import record_audit
 from app.services.notifications import notify_teachers_of_exam
-from app.services.exam_entry import consume_entry_verification
+from app.services.exam_entry import consume_entry_verification, require_entry_window
 from app.proctoring import spot_check
 from app.proctoring.adapters import configured_models
 from app.proctoring.baseline_store import freeze_baseline
@@ -291,10 +291,8 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
         raise _error('FORBIDDEN', 'You are not assigned to this exam', 403)
     require_supported_exam(db, exam.id)
     now = datetime.now(timezone.utc)
-    start_time = exam.start_time if exam.start_time.tzinfo else exam.start_time.replace(tzinfo=timezone.utc)
+    require_entry_window(exam, now)
     end_time = exam.end_time if exam.end_time.tzinfo else exam.end_time.replace(tzinfo=timezone.utc)
-    if now < start_time or now > end_time:
-        raise _error('EXAM_NOT_AVAILABLE', 'The exam is outside its allowed time window', 403)
     if exam.require_camera and payload.entry_verification_id is None:
         consume_entry_verification(db, user, exam.id, None)  # Reject historical success alone.
     in_progress = db.scalar(select(ExamAttempt).where(
@@ -312,7 +310,8 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
             return start(payload, db, user)
         else:
             if exam.require_camera:
-                _, baseline = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
+                now, baseline = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
+                require_entry_window(exam, now)
                 freeze_baseline(db, in_progress.id, baseline)
             if exam.require_camera and not db.scalar(select(ProctoringSession.id).where(ProctoringSession.attempt_id == in_progress.id)):
                 db.add(ProctoringSession(attempt_id=in_progress.id, camera_enabled=True, mic_enabled=True, started_at=now))
@@ -320,7 +319,7 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
             return ok(_serialize_attempt(db, in_progress, user))
     # Resuming is handled above; only a published exam accepts a new attempt.
     if exam.status not in (ExamStatus.published, ExamStatus.ongoing):
-        raise _error('EXAM_NOT_AVAILABLE', 'This exam is not open for new attempts', 403)
+        raise _error('EXAM_NOT_AVAILABLE', 'Đề thi không còn nhận lượt làm bài mới.', 403)
     attempt_count = db.scalar(select(func.count()).select_from(ExamAttempt).where(
         ExamAttempt.exam_id == exam.id, ExamAttempt.student_id == user.id,
     )) or 0
@@ -329,8 +328,7 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
     baseline = None
     if exam.require_camera:
         now, baseline = consume_entry_verification(db, user, exam.id, payload.entry_verification_id)
-        if now > end_time:
-            raise _error('EXAM_NOT_AVAILABLE', 'The exam is outside its allowed time window', 403)
+        require_entry_window(exam, now)
     links = db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam.id).order_by(ExamQuestion.order_index)).all()
     question_ids = [str(link.question_id) for link in links]
     if exam.shuffle_questions:

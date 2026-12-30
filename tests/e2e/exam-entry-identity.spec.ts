@@ -92,6 +92,25 @@ async function setup(page: Page, requireMic = false, gazeEnabled = true) {
   });
   return state;
 }
+test('future exam link explains the opening time without requesting the webcam', async ({page}) => {
+  const state = await setup(page);
+  let open = false;
+  await page.route(`**/api/v1/exams/${examId}`, route => respond(route, {data: {
+    id: examId, title: 'Quản trị mạng', require_camera: true,
+    server_time: open ? '2026-12-31T03:01:00Z' : '2026-12-30T10:00:00Z',
+    start_time: '2026-12-31T03:00:00Z', end_time: '2026-12-31T03:30:00Z',
+    entry_blocked_reason: open ? null : 'Chưa đến giờ thi. Bạn có thể xác minh và vào thi từ 10:00 ngày 31/12/2026 (giờ Việt Nam).',
+  }}));
+  await page.goto(verifyPath);
+  await expect(page.getByText(/Chưa đến giờ thi.*10:00 ngày 31/)).toBeVisible();
+  await expect(page.getByRole('button', {name:'Kiểm tra thiết bị'})).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as {entryMediaRequests: unknown[]}).entryMediaRequests)).toEqual([]);
+  expect(state.frames).toEqual([]);
+  open = true;
+  await page.getByRole('button', {name:'Kiểm tra lại giờ thi'}).click();
+  await expect(page.getByRole('button', {name:'Kiểm tra thiết bị'})).toBeEnabled();
+});
+
 async function reachFinalDevices(page: Page) {
   await page.goto(verifyPath);
   await page.getByRole('button', { name: 'Kiểm tra thiết bị', exact: true }).click();
@@ -145,6 +164,18 @@ test('neutral calibration precedes exam start and a failed reading allows retry'
   ready = true;
   await expect(page).toHaveURL(`/student/attempts/${attemptId}`, { timeout: 30000 });
   expect(state.starts).toEqual([{ exam_id: examId, entry_verification_id: proofId }]);
+});
+
+test('exam closing during final verification releases the camera and explains the closing time', async ({page}) => {
+  const state = await setup(page);
+  const dialog = await reachFinalDevices(page);
+  await page.route(`**/api/v1/identity/exams/${examId}/verify-entry`, route => respond(route,
+    {error:{code:'EXAM_NOT_AVAILABLE',message:'Đề thi đã đóng lúc 10:30 ngày 31/12/2026 (giờ Việt Nam).'}}, 403));
+  await dialog.getByRole('button', {name:'Vào phòng thi', exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/Đề thi đã đóng lúc 10:30/)).toBeVisible();
+  expect(state.starts).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as {entryTracks: MediaStreamTrack[]}).entryTracks.every(t => t.readyState==='ended'))).toBeTruthy();
 });
 
 test('valid current frame starts once, disables repeat clicks, and transfers live camera', async ({ page }) => {

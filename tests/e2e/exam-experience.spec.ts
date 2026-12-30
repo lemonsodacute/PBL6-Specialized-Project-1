@@ -1152,6 +1152,132 @@ test('client screening switches back to quiet after checking a recorded head tur
   expect(uploads).toBe(after);
 });
 
+test('sustained left and right head turns warn locally and merge only the matching server direction', async ({page}) => {
+  const state = await setup(page);
+  await page.route('**/proctor-v1/worker.js*', route => route.fulfill({
+    contentType:'text/javascript',
+    body:`let start;
+      onmessage=({data})=>{
+        data.bitmap?.close();
+        if (data.config) return postMessage({ready:true});
+        start ??= performance.now();
+        const elapsed = performance.now() - start;
+        const head = elapsed < 3600 ? 'HEAD_LEFT' : 'HEAD_RIGHT';
+        const face = {status: elapsed % 1100 < 260 ? 'eyes' : 'detected', bbox:[.35,.15,.65,.65]};
+        const preview = {face,head,eyes:'GAZE_LEFT'};
+        postMessage({earlyFace:preview});
+        postMessage({candidate:true,preview});
+      }`,
+  }));
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route,{data:{
+    enabled:true, frame_interval_ms:200, client_screening:{version:1,objects:true,gaze:true},
+    gaze_calibration:{status:'READY',valid_frames:15,required_frames:15},
+  }}));
+  let saved = false;
+  await page.route('**/proctoring/sessions/attempt-ux/frame', route => respond(route,{data:{processed:true,warnings_changed:saved}}));
+  await page.route('**/proctoring/sessions/attempt-ux/warnings', route => respond(route,{data:saved?[{
+    id:'left', event_type:'head_turned', direction_label:'Quay đầu sang trái',
+    occurred_at:new Date().toISOString(), occurrence_count:1,
+  }]:[]}));
+  await enter(page);
+  const dialog = page.getByRole('dialog',{name:'Cảnh báo giám sát'});
+  await expect(dialog).toContainText('Quay đầu sang trái');
+  await expect(dialog).toContainText('Chưa có xác nhận từ máy chủ');
+  await expect(dialog).not.toContainText('Số lần ghi nhận');
+  await expect(dialog).toContainText('Quay đầu sang phải');
+  saved = true;
+  await expect(dialog).toContainText('Số lần ghi nhận: 1');
+  await expect(dialog.getByText('Quay đầu sang trái',{exact:true})).toHaveCount(1);
+  await expect(dialog.getByText('Quay đầu sang phải',{exact:true})).toHaveCount(1);
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(1);
+  await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
+  await page.waitForTimeout(2300);
+  await expect(dialog).toHaveCount(0);
+  expect(state.violations).toEqual([]);
+});
+
+test('face absence shows a local warning in 2-3s while server verification is pending', async ({page}) => {
+  test.setTimeout(65000);
+  const state = await setup(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('qa-plain', '1');
+    const observer = new MutationObserver(() => {
+      if (!performance.getEntriesByName('first-missing').length &&
+          document.querySelector('.camera-direction')?.textContent?.includes('Không thấy mặt')) {
+        performance.mark('first-missing');
+      }
+      if (document.querySelector('[role="dialog"]')?.textContent?.includes('Camera không thấy khuôn mặt')) {
+        performance.mark('local-reminder');
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, {subtree:true, childList:true, characterData:true});
+  });
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities', route => respond(route, {data:{
+    enabled:true, frame_interval_ms:200, client_screening:{version:1,objects:true,gaze:true},
+    gaze_calibration:{status:'READY',valid_frames:15,required_frames:15},
+  }}));
+  let saved = false, uploads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/proctoring/sessions/attempt-ux/frame', async route => {
+    uploads++;
+    await held;
+    await respond(route, {data:{processed:true,warnings_changed:true}});
+  });
+  await page.route('**/proctoring/sessions/attempt-ux/warnings', route => respond(route,{data:saved?[{
+    id:'absent',event_type:'face_not_detected',occurred_at:new Date().toISOString(),occurrence_count:1,
+  }]:[]}));
+  const dialog = page.getByRole('dialog', {name:'Cảnh báo giám sát'});
+  try {
+    await enter(page);
+    await expect(dialog).toContainText('Camera không thấy khuôn mặt trong 2 giây', {timeout:30000});
+    await expect(dialog).not.toContainText('Số lần ghi nhận');
+    const elapsed = await page.evaluate(() => Math.round(
+      performance.measure('absence-delay','first-missing','local-reminder').duration));
+    console.log('Face loss to local warning (ms)', elapsed);
+    // DOM paint of the first preview can trail its camera capture slightly.
+    expect(elapsed).toBeGreaterThanOrEqual(1800);
+    expect(elapsed).toBeLessThanOrEqual(3000);
+    expect(uploads).toBe(1);
+    saved = true;
+  } finally { release(); }
+  await expect(dialog).toContainText('Không phát hiện khuôn mặt');
+  await expect(dialog).not.toContainText('Chưa có xác nhận từ máy chủ');
+  await expect(dialog).toContainText('Số lần ghi nhận: 1');
+  await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
+  await page.waitForTimeout(2400);
+  await expect(dialog).toHaveCount(0);
+  expect(state.violations).toEqual([]);
+});
+
+test('held phone shows local warning then replaces it with one recorded warning without penalty', async ({page})=>{
+  const state=await setup(page);
+  await page.route('**/proctor-v1/worker.js*',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:"let i=0;onmessage=({data})=>{data.bitmap?.close();postMessage(data.config?{ready:true}:{candidate:true,preview:{boxes:[],reminders:['phone'],phoneReminder:++i===4}})}",
+  }));
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities',route=>respond(route,{data:{
+    enabled:true,frame_interval_ms:250,client_screening:{version:1,objects:true,gaze:false},
+  }}));
+  let saved=false;
+  await page.route('**/proctoring/sessions/attempt-ux/frame',route=>respond(route,{data:{processed:true,warnings_changed:saved}}));
+  await page.route('**/proctoring/sessions/attempt-ux/warnings',route=>respond(route,{data:saved?[{
+    id:'phone-torso',event_type:'object_phone',occurred_at:new Date().toISOString(),occurrence_count:1,awaiting_confirmation:true,
+  }]:[]}));
+  await enter(page);
+  const dialog=page.getByRole('dialog',{name:'Cảnh báo giám sát'});
+  await expect(dialog).toContainText('Chưa có xác nhận từ máy chủ');
+  await expect(dialog).not.toContainText('Số lần ghi nhận');
+  saved=true;
+  await expect(dialog).toContainText('Đã ghi nhận hình ảnh nghi có điện thoại');
+  await expect(dialog).not.toContainText('Chưa có xác nhận từ máy chủ');
+  await expect(dialog).toContainText('Chờ giám thị xác nhận');
+  await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.violations).toEqual([]);
+});
+
 test('local object advice stays visible during slow server calibration without a penalty', async ({page})=>{
   const state=await setup(page);
   await page.route('**/proctor-v1/worker.js*',route=>route.fulfill({
