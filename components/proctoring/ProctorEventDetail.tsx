@@ -8,7 +8,7 @@ import { Button, LoadingSkeleton, Modal, Select, Textarea } from '@/components/u
 import { eventDate, eventLabel, proctorApi, severityLabels, statusLabels, type AttemptLock, type ProctorDetail, type ProctorEvent, type ProctorStatus, type StudentTimeline } from '@/lib/proctoring';
 import styles from './ProctorConsole.module.css';
 import { ProctorEvidence } from './ProctorEvidence';
-import { canCorrectObject, objectCorrections, type ObjectCorrection } from '@/lib/proctoring';
+import { canCorrectObject, objectCorrections, suspectedObjects, type ObjectCorrection } from '@/lib/proctoring';
 import { ObjectCorrectionSelect } from './ObjectCorrectionSelect';
 const attemptLabels: Record<string,string> = {in_progress:'Đang làm bài',submitted:'Đã nộp',auto_submitted:'Nộp tự động',terminated:'Đã kết thúc',not_started:'Chưa bắt đầu'};
 
@@ -30,25 +30,25 @@ function ReopenPanel({ lock, busy, onReopen }: { lock: AttemptLock; busy: boolea
 }
 
 function ReviewNotice({ event }: { event: ProctorEvent }) {
-  if (event.metadata?.review_reason === 'headphone_review' && !['CONFIRMED', 'DISMISSED'].includes(event.status))
-    return <p className={styles.muted}>Gọng kính có thể bị nhận nhầm. Hãy kiểm tra vùng tai trên ảnh. Cảnh báo chỉ được tính khi giám thị xác nhận.</p>;
-  if (event.provider !== 'local_yolo' || !['object_phone', 'object_book'].includes(event.event_type)
+  if (event.provider !== 'local_yolo' || !(event.event_type in suspectedObjects)
       || ['CONFIRMED', 'DISMISSED'].includes(event.status)) return null;
-  if (event.metadata?.review_reason === 'clipped') {
-    return <p className={styles.muted}>Vật thể bị cắt ở mép ảnh. Chỉ tính vào ngưỡng khóa khi giám thị xác nhận.</p>;
-  }
-  if (event.metadata?.review_reason) {
+  const reason = event.metadata?.review_reason;
+  // Older events in front of the student kept a reason, but they count as well.
+  const counted = !reason || (event.metadata?.object_context === 'foreground' && ['low_confidence', 'clipped'].includes(String(reason)));
+  if (!counted) {
     const reasons: Record<string, string> = {
+      clipped: 'Vật thể bị cắt ở mép ảnh và không nằm ở vị trí sinh viên.',
       background: 'Vùng nhận diện nằm ngoài vị trí sinh viên.',
       ambiguous: 'Hình dạng hoặc vị trí vật thể dễ gây nhầm lẫn.',
       unknown: 'Chưa xác định được vật thể có ở vị trí sinh viên hay không.',
-      low_confidence: 'Độ tin cậy của nhãn vật thể còn thấp.',
+      // Stored on headphone alerts recorded before they shared this policy.
+      headphone_review: 'Gọng kính có thể bị nhận nhầm thành tai nghe.',
     };
-    return <p className={styles.muted}>{reasons[String(event.metadata.review_reason)]} Chỉ tính lỗi sau khi giám thị xác nhận.</p>;
+    return <p className={styles.muted}>{reasons[String(reason)]} Chỉ tính vào ngưỡng khóa bài khi giám thị xác nhận.</p>;
   }
   const cropped = event.evidence?.snapshots?.some(sample => sample.bounding_boxes.some(
     ([x1, y1, x2, y2]) => Math.min(x1, y1, 1 - x2, 1 - y2) <= 0.5 / 640));
-  return <p className={styles.muted}>{cropped && 'Khung nhận diện chạm mép ảnh. '}Cảnh báo vật thể chỉ tính vào ngưỡng khóa bài khi giám thị xác nhận.</p>;
+  return <p className={styles.muted}>{cropped && 'Khung nhận diện chạm mép ảnh. '}Cảnh báo này đã tính vào ngưỡng khóa bài. Nếu AI nhận nhầm, hãy bỏ qua để không tính nữa.</p>;
 }
 
 export function ProctorEventDetail({ id, examId, revision, onClose, onBackToTimeline, onReviewed, onStudent }: { id: string; examId?: string; revision: number; onClose: () => void; onBackToTimeline?: () => void; onReviewed: () => void; onStudent: (attempt: string) => void }) {

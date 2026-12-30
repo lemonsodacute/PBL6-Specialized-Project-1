@@ -13,7 +13,7 @@ from app.models.entities import (AttemptStatus, AuditLog, DetectionEvent, Exam, 
 from app.proctoring.contracts import EVENT_LABELS, EventPolicy, ModelConfig, NormalizedProctorEvent, ReviewEvent
 from app.services.audit import record_audit
 from app.services import proctor_notifications
-from app.proctoring.local_policy import object_review_reason
+from app.proctoring.local_policy import REVIEWED_OBJECTS, object_review_reason
 
 
 def fail(status, code, message):
@@ -147,7 +147,7 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         # inside cooldown. No schema migration or changes to object aggregation.
         query = query.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
     review_reason = object_review_reason(event.provider, event.event_type, event)
-    if event.provider == 'local_yolo' and event.event_type in ('object_phone', 'object_book', 'object_headphone'):
+    if event.provider == 'local_yolo' and event.event_type in REVIEWED_OBJECTS:
         # Keep review-only detections out of normal aggregates and decisions.
         reason = DetectionEvent.metadata_json['review_reason'].as_string()
         query = query.where(reason == review_reason if review_reason else reason.is_(None))
@@ -171,11 +171,9 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
             occurred_at=event.occurred_at, received_at=now, first_seen=first, last_seen=last,
             duration_ms=int((last-first).total_seconds()*1000), occurrence_count=1, is_simulated=simulated,
             status='NEW', review_version=0)
-        if event.provider == 'local_yolo' and event.event_type in ('object_phone', 'object_book'):
-            item = 'điện thoại' if event.event_type == 'object_phone' else 'sách'
+        if event.provider == 'local_yolo' and event.event_type in REVIEWED_OBJECTS:
+            item = REVIEWED_OBJECTS[event.event_type]
             row.message = f'Nghi có {item} ở mép ảnh' if review_reason == 'clipped' else f'Camera nghi có {item}'
-        if review_reason == 'headphone_review':
-            row.message = 'Nghi có tai nghe · Cần kiểm tra'
         db.add(row); db.flush()
         audit=record_audit(db, action='proctor_event_generated', user_id=actor_id, entity_type='proctor_event', entity_id=row.id,
             metadata={'exam_id':str(exam.id), 'attempt_id':str(attempt.id), 'source':row.source, 'event_type':row.event_type, 'is_simulated':simulated})
@@ -285,7 +283,7 @@ def review(db, event_id, user, payload: ReviewEvent, *, resolve_request=True):
     metadata = dict(row.metadata_json or {})
     previous_correction = metadata.get('corrected_object')
     if payload.correction and (status != 'DISMISSED' or row.is_simulated
-            or row.provider != 'local_yolo' or row.event_type not in ('object_phone', 'object_book')
+            or row.provider != 'local_yolo' or row.event_type not in REVIEWED_OBJECTS
             or row.event_type == 'object_' + payload.correction):
         fail(422, 'INVALID_CORRECTION', 'Nhãn sửa phải mô tả vật thể bị nhận nhầm trong cảnh báo.')
     if status == row.status and (not payload.correction or payload.correction == previous_correction):

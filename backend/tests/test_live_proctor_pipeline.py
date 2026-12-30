@@ -192,8 +192,8 @@ class LiveProctorPipelineTests(TestCase):
         self.assertNotIn('values_json',str(body))
         self.assertNotIn('gaze_baseline',str(body))
 
-    def test_foreground_phone_and_book_need_teacher_confirmation_before_threshold_lock(self):
-        self.fixture.exam.violation_auto_lock_threshold = 1; self.db.commit()
+    def test_held_phone_and_book_lock_at_the_threshold_without_confirmation(self):
+        self.fixture.exam.violation_auto_lock_threshold = 2; self.db.commit()
         self.install_worker(phone=True, face=True, eye_features=True); self.book=True
         self.start()
         locked = False
@@ -202,7 +202,7 @@ class LiveProctorPipelineTests(TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             if response.json()['data'].get('attempt_status') == 'terminated':
                 locked = True; break
-        self.assertFalse(locked)
+        self.assertTrue(locked)
         rows = list(self.db.scalars(select(DetectionEvent)))
         self.assertEqual({row.event_type for row in rows}, {'object_phone', 'object_book'})
         for row in rows:
@@ -211,8 +211,9 @@ class LiveProctorPipelineTests(TestCase):
             image = self.client.get(f'/api/v1/proctoring/events/{row.id}/evidence', headers=self.fixture.headers(self.fixture.teacher))
             self.assertEqual(image.status_code, 200)
         result = self.client.patch(f'/api/v1/proctoring/events/{rows[0].id}/review', headers=self.fixture.headers(self.fixture.teacher),
-            json={'status': 'CONFIRMED', 'expected_version': 0})
-        self.assertTrue(result.json()['data']['attempt_lock']['locked_by_policy'])
+            json={'status': 'DISMISSED', 'expected_version': 0})
+        lock = result.json()['data']['attempt_lock']
+        self.assertEqual((lock['locked_by_policy'], lock['warning_count'], lock['can_reopen']), (True, 1, True))
         self.assertEqual(self.frame(2600).status_code, 409)
 
     def test_failed_event_commit_removes_new_evidence_files(self):
@@ -412,8 +413,8 @@ class LiveProctorPipelineTests(TestCase):
         for item in warnings:
             fields = {'id', 'event_type', 'occurred_at', 'occurrence_count', 'type_occurrence_count'}
             if item['event_type'] == 'object_phone':
-                fields.add('awaiting_confirmation')
-                self.assertTrue(item['awaiting_confirmation'])
+                fields.add('suspected')
+                self.assertTrue(item['suspected'])
             self.assertEqual(set(item), fields)
 
     def test_calibrated_eye_left_and_up_trigger_student_and_teacher_alerts(self):
@@ -742,9 +743,9 @@ class LiveProctorPipelineTests(TestCase):
         self.assertTrue(last_frame.json()['data']['warnings_changed'])
         warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
         self.assertEqual({r['event_type'] for r in warnings}, {'object_phone','object_book','person_in_background'})
-        self.assertEqual(sum(bool(r.get('awaiting_confirmation')) for r in warnings), 2)
+        self.assertEqual(sum(bool(r.get('suspected')) for r in warnings), 2)
 
-    def test_clipped_book_and_phone_do_not_lock_until_confirmed(self):
+    def test_held_book_locks_at_once_but_background_phone_needs_confirmation(self):
         self.install_worker(phone=True, face=True, eye_features=True)
         self.fixture.exam.violation_auto_lock_threshold = 1
         self.db.commit()
@@ -752,23 +753,22 @@ class LiveProctorPipelineTests(TestCase):
         self.extra_objects = [Detection(class_id=1, class_name='book', confidence=.8, bbox=(.3, .7, .58, .999727))]
         self.start()
         for tick in range(0, 1500, 300): self.frame(tick)
-        reminders = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
-        self.assertEqual([w['event_type'] for w in reminders], ['object_book'])
-        self.assertTrue(reminders[0]['awaiting_confirmation'])
         teacher = self.fixture.headers(self.fixture.teacher)
-        rows = list(self.db.scalars(select(DetectionEvent)))
-        self.assertEqual({r.event_type for r in rows}, {'object_phone', 'object_book'})
-        for version, status in enumerate(['REVIEWED', 'CONFIRMED']):
-            result = self.client.patch(f'/api/v1/proctoring/events/{rows[0].id}/review', headers=teacher,
+        rows = {r.event_type: r for r in self.db.scalars(select(DetectionEvent))}
+        self.assertEqual(set(rows), {'object_phone', 'object_book'})
+        def review(kind, version, status):
+            return self.client.patch(f'/api/v1/proctoring/events/{rows[kind].id}/review', headers=teacher,
                 json={'status':status, 'expected_version':version}).json()['data']['attempt_lock']
-            self.assertEqual(result['warning_count'], version)
-            self.assertEqual(result['locked_by_policy'], status == 'CONFIRMED')
+        locked = review('object_phone', 0, 'REVIEWED')
+        self.assertEqual((locked['warning_count'], locked['locked_by_policy'], locked['can_reopen']), (1, True, False))
+        self.assertEqual(review('object_phone', 1, 'CONFIRMED')['warning_count'], 2)
+        self.assertEqual(review('object_phone', 2, 'DISMISSED')['warning_count'], 1)
+        released = review('object_book', 0, 'DISMISSED')
+        self.assertEqual((released['warning_count'], released['can_reopen']), (0, True))
 
-    def test_phone_beside_torso_after_background_clip_warns_without_penalty(self):
+    def test_phone_beside_torso_after_background_clip_warns_and_counts_once(self):
         from app.services.proctor_lock import warning_count
         self.install_worker(phone=True, face=True, eye_features=True)
-        self.fixture.exam.violation_auto_lock_threshold = 1
-        self.db.commit()
         self.person_box = (.24, .06, .80, 1.)
         self.phone_box = (.84, .56, 1., .97)
         self.start()
@@ -786,9 +786,9 @@ class LiveProctorPipelineTests(TestCase):
         rows = warnings()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['event_type'], 'object_phone')
-        self.assertTrue(rows[0]['awaiting_confirmation'])
+        self.assertTrue(rows[0]['suspected'])
         self.assertEqual(rows[0]['type_occurrence_count'], 1)
-        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 0)
+        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 1)
         self.phone_box = (.84, .56, 1., .97)
         for tick in range(3900, 5400, 300):
             self.frame(tick)
@@ -808,7 +808,7 @@ class LiveProctorPipelineTests(TestCase):
         self.assertTrue(self.frame(900).json()['data']['warnings_changed'])
         row = self.db.scalar(select(DetectionEvent))
         self.assertEqual(row.metadata_json['object_context'], 'foreground')
-        self.assertEqual(row.metadata_json['review_reason'], 'clipped')
+        self.assertNotIn('review_reason', row.metadata_json)
 
     def test_face_background_and_competing_labels_do_not_warn_student(self):
         self.install_worker(face=True, eye_features=True)
@@ -867,35 +867,51 @@ class LiveProctorPipelineTests(TestCase):
         self.start()
         for tick in range(0, 1500, 300): self.frame(tick)
         row = self.db.scalars(select(DetectionEvent)).one()
-        self.assertEqual(row.metadata_json['review_reason'], 'low_confidence')
+        self.assertNotIn('review_reason', row.metadata_json)
         self.assertEqual(row.severity.value, 'medium')
         self.assertAlmostEqual(float(row.confidence_score), .58)
         self.assertEqual(row.evidence_json['snapshots'][0]['bounding_boxes'], [[.3, .3, .5, .8]])
 
-    def test_headphone_needs_human_confirmation_and_weak_glasses_are_ignored(self):
+    def test_headphone_follows_the_phone_and_book_policy(self):
         self.install_worker(phone=False, face=True, eye_features=True)
         self.start()
         def headset(confidence):
-            return Detection(class_id=4, class_name='headphone', confidence=confidence, bbox=(.25,.40,.28,.45))
+            # Beside the head, inside the top third of the person where a phone is ambiguous.
+            return Detection(class_id=4, class_name='headphone', confidence=confidence, bbox=(.25,.28,.29,.36))
+        rows = select(DetectionEvent).where(DetectionEvent.event_type == 'object_headphone')
         self.extra_objects = [headset(.328)]
-        for tick in range(0, 3200, 200): self.frame(tick)
-        query = select(DetectionEvent).where(DetectionEvent.event_type == 'object_headphone')
-        self.assertIsNone(self.db.scalar(query))
+        for tick in range(0, 1600, 200): self.frame(tick)
+        self.assertIsNone(self.db.scalar(rows))
+        self.extra_objects = [headset(.60)]
+        for tick in range(1600, 3200, 200): self.frame(tick)
+        row, = self.db.scalars(rows).all()
+        self.assertNotIn('review_reason', row.metadata_json)
+        self.assertEqual((row.severity.value, row.message), ('medium', 'Camera nghi có tai nghe'))
         self.extra_objects = [headset(.90)]
-        for tick in range(3200, 6400, 200): self.frame(tick)
-        row, = self.db.scalars(query).all()
-        self.assertEqual(row.metadata_json['review_reason'], 'headphone_review')
-        def warnings():
-            return [w['event_type'] for w in self.client.get(self.base+'/warnings',headers=self.headers).json()['data']]
+        for tick in range(3200, 4800, 200): self.frame(tick)
+        self.db.expire_all()
+        row, = self.db.scalars(rows).all()  # A stronger view stays the same incident.
+        self.assertEqual((row.severity.value, row.occurrence_count), ('high', 1))
         from app.services.proctor_lock import warning_count
-        self.assertNotIn('object_headphone', warnings())
-        self.assertEqual(warning_count(self.db, row.attempt_id), 0)
-        response = self.client.patch(f'/api/v1/proctoring/events/{row.id}/review',
-            headers=self.fixture.headers(self.fixture.teacher),
-            json={'status':'CONFIRMED','expected_version':row.review_version})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertIn('object_headphone', warnings())
+        warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+        self.assertEqual([(w['event_type'], w['suspected']) for w in warnings], [('object_headphone', True)])
         self.assertEqual(warning_count(self.db, row.attempt_id), 1)
+        teacher = self.fixture.headers(self.fixture.teacher)
+        response = self.client.patch(f'/api/v1/proctoring/events/{row.id}/review', headers=teacher,
+            json={'status': 'DISMISSED', 'correction': 'no_object', 'expected_version': row.review_version})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(warning_count(self.db, row.attempt_id), 0)
+
+    def test_headphone_over_the_eyes_waits_for_review_without_prompting_the_student(self):
+        from app.proctoring.local_worker import object_candidates
+        person = Detection(class_id=0, class_name='person', confidence=.9, bbox=(.1, .1, .9, 1.))
+        def context(box):
+            item = Detection(class_id=4, class_name='headphone', confidence=.9, bbox=box)
+            (_, _, result), = object_candidates({'person': [person], 'headphone': [item], 'laptop': []},
+                                                'headphone', (.3, .2, .7, .8))
+            return result
+        self.assertEqual(context((.34, .38, .38, .42)), 'ambiguous')
+        self.assertEqual(context((.27, .42, .31, .50)), 'foreground')
 
     def test_edge_screen_needs_review_while_head_turns_reach_both_apis(self):
         self.install_worker(phone=True, face=True, eye_features=True)

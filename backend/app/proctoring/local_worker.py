@@ -9,8 +9,8 @@ from app.proctoring.adapters import RawPrediction
 from app.proctoring.contracts import EvidenceSummary, SafeMetadata
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.gaze_window import GazeWindow
-from app.proctoring.local_policy import (HEADPHONE_MIN_CONFIDENCE, OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
-    box_area, box_iou, touches_frame)
+from app.proctoring.local_policy import (OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
+    box_area, box_iou, overlaps_eyewear, touches_frame)
 from app.proctoring.evidence_buffer import GazeEvidenceBuffer
 from proctor_worker.protocol import KEY_FILE, URL, Result
 
@@ -66,20 +66,25 @@ def beside_torso(box, person):
             and x2 - x1 <= .65 * (right - left))
 
 
-def handheld_candidates(groups, label):
+REVIEWED_LABELS = ('cell phone', 'book', 'headphone')
+
+
+def object_candidates(groups, label, face=None):
     people = [p.bbox for p in groups['person'] if p.confidence >= OBJECT_MIN_CONFIDENCE]
-    rival = 'book' if label == 'cell phone' else 'cell phone'
+    # Only phones and books are commonly mistaken for each other.
+    rival = {'cell phone': 'book', 'book': 'cell phone'}.get(label)
     candidates = []
     for box in groups[label]:
         if box.confidence < OBJECT_MIN_CONFIDENCE or not box_area(box.bbox):
             continue
-        conflicts = [b for b in groups[rival] if (b.confidence >= OBJECT_MIN_CONFIDENCE
+        conflicts = [b for b in groups.get(rival, ()) if (b.confidence >= OBJECT_MIN_CONFIDENCE
                         or b.confidence >= max(.30, .55 * box.confidence))
                      and box_iou(b.bbox, box.bbox) >= .45]
         # One region with competing labels produces at most one review suggestion.
         if any((b.confidence, b.class_id) > (box.confidence, box.class_id) for b in conflicts):
             continue
-        if conflicts or any(box_iou(b.bbox, box.bbox) >= .35 for b in groups['laptop']):
+        if (conflicts or any(box_iou(b.bbox, box.bbox) >= .35 for b in groups['laptop'])
+                or (label == 'headphone' and overlaps_eyewear(box.bbox, face))):
             context = 'ambiguous'
         elif not people:
             context = 'unknown'
@@ -90,8 +95,9 @@ def handheld_candidates(groups, label):
             if not matches:
                 context = 'foreground' if (label == 'cell phone'
                     and any(beside_torso(box.bbox, p) for p in people)) else 'background'
-            elif all(cy < t + (b-t) / 3 for t,b in matches):
+            elif label != 'headphone' and all(cy < t + (b-t) / 3 for t,b in matches):
                 # A hand resting on the face can resemble a handset.
+                # Headphones are worn there, so this does not apply to them.
                 context = 'ambiguous'
             else:
                 context = 'foreground'
@@ -108,6 +114,7 @@ class LocalWorkerAdapter:
         self.previous = None
         self.latest_calibration_sample = None
         self.preview_face = None
+        self.face_box = None  # Latest face from the gaze module, set by the runtime.
         # Stored on the per-attempt adapter, never in the shared inference
         # worker, to prevent baseline mixing between different students.
         self.gaze_baseline = None
@@ -222,13 +229,12 @@ class LocalWorkerAdapter:
         for box in observation.detections:
             groups[box.class_name].append(box)
         candidates = []
-        preview = [b for b in observation.detections if b.class_name not in ('cell phone', 'book')
-                   and (b.class_name != 'headphone' or b.confidence >= HEADPHONE_MIN_CONFIDENCE)]
+        preview = [b for b in observation.detections if b.class_name not in REVIEWED_LABELS]
         for label in ('cell phone', 'book', 'smartwatch', 'headphone', 'person'):
             boxes = sorted(groups[label], key=lambda box: box.confidence, reverse=True)
             metadata = SafeMetadata()
-            if label in ('cell phone', 'book'):
-                ranked = handheld_candidates(groups, label)
+            if label in REVIEWED_LABELS:
+                ranked = object_candidates(groups, label, self.face_box)
                 if not ranked:
                     continue
                 (clear, *_), best, context = max(ranked, key=lambda item: item[0])

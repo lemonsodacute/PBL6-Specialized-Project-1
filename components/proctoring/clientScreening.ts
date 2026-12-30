@@ -14,7 +14,7 @@ export function supportedProfile(input?: ClientProfile): input is ClientProfile 
 
 // One pending request at most. A hung worker must never silently disable monitoring.
 export class ClientScreening {
-  private worker = new Worker('/proctor-v1/worker.js?v=6', { name: 'exam-screening' });
+  private worker = new Worker('/proctor-v1/worker.js?v=7', { name: 'exam-screening' });
   private rejectPending?: () => void;
   private closed = false;
   loaded = false;

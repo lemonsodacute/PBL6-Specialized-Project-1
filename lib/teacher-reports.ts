@@ -57,7 +57,7 @@ export const eventLabels: Record<string, string> = {
   fullscreen_exit: 'Thoát toàn màn hình', right_click: 'Nhấp chuột phải', devtools_open: 'Mở công cụ trình duyệt',
   network_offline: 'Mất kết nối', network_online: 'Kết nối lại', multi_monitor: 'Nhiều màn hình', other: 'Sự kiện khác',
   face_not_detected: 'Không thấy khuôn mặt', multiple_faces: 'Nhiều khuôn mặt', face_mismatch: 'Khuôn mặt không khớp',
-  gaze_away: 'Nhìn ra ngoài', object_phone: 'Phát hiện điện thoại', object_book: 'Phát hiện sách',
+  gaze_away: 'Nhìn ra ngoài', object_phone: 'Phát hiện điện thoại', object_book: 'Phát hiện sách', object_headphone: 'Phát hiện tai nghe',
   object_paper: 'Phát hiện giấy', person_in_background: 'Có người phía sau',
   audio_voice_detected: 'Phát hiện giọng nói', audio_noise_abnormal: 'Âm thanh bất thường',
 };
