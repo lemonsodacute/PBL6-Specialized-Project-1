@@ -224,6 +224,7 @@
   color: #253c44;
   font-size: 12px;
 }
+.page :global(.auth-role .auth-role-locked) { opacity: .55; cursor: not-allowed; }
 .page :global(.field-helper), .page :global(.password-strength) { color: #60747b; font: 500 12px/1.45 var(--font-body); }
 .page :global(.auth-message), .page :global(.field-error) { font-family: var(--font-body); font-size: 12px; }
 

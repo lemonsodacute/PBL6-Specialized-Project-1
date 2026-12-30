@@ -116,8 +116,7 @@ test('tag colors come from role, category and status and survive reordering/filt
   await page.getByRole('combobox', { name: 'Vai trò', exact: true }).selectOption('teacher');
   await expect(page.locator('main [data-collection="knowledge"] tbody tr')).toHaveCount(1);
   await expect(teacher.locator('.admin-record-avatar')).toHaveCSS('background-color', unknownColor);
-  await page.locator('.admin-knowledge-legend > summary').click();
-  await expect(page.getByRole('group', { name: 'Chú giải màu tag' })).toContainText('Quản trị viên');
+  await expect(page.getByRole('group', { name: 'Chú giải' })).toContainText('Quản trị viên');
   expect(tagTone('Admin', 'role')).toBe('red');
   expect(tagTone('Thẻ sinh viên', 'category')).toBe('orange');
   expect(tagTone('Thiết bị', 'category')).toBe(tagTone('THIET BI', 'category'));

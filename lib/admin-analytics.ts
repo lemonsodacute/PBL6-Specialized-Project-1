@@ -10,6 +10,6 @@ export function scoreDistribution(data: ReportsOverview) {
     counts[Math.min(4,Math.floor(percentage / 20))]++;
     observed++;
   }
-  const labels = ['0–<20%','20–<40%','40–<60%','60–<80%','80–100%'];
+  const labels = ['0 – <2','2 – <4','4 – <6','6 – <8','8 – 10'];
   return { observed, items: counts.map((value,index) => ({ label: labels[index], value })) };
 }

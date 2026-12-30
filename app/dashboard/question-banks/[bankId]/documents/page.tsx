@@ -500,7 +500,7 @@ export default function DocumentQuestionsPage() {
               <div className="document-guidance-field">
                 <label>Yêu cầu bổ sung cho AI (tùy chọn)
                   <Textarea rows={2} maxLength={500} value={config.custom_instructions ?? ''} disabled={busy || expired}
-                    placeholder="Ví dụ: Tập trung vào chương 2, ưu tiên tình huống vận dụng thực tế, tránh câu hỏi thuộc lòng..."
+                    placeholder="Ví dụ: Tập trung vào chương 2, ưu tiên tình huống vận dụng thực tế, tránh câu hỏi thuộc lòng"
                     onChange={event => setConfig(current => ({ ...current, custom_instructions: event.target.value || null }))} />
                 </label>
                 <div className="document-guidance-presets" aria-label="Gợi ý yêu cầu cho AI">
@@ -694,7 +694,7 @@ export default function DocumentQuestionsPage() {
         </label>
         <label>Hướng dẫn thêm cho AI (tùy chọn)
           <Textarea rows={3} maxLength={400} value={improveInstruction} disabled={busy}
-            placeholder="Ví dụ: Chuyển thành tình huống thực tế, làm rõ đáp án đúng, nâng cấp phương án nhiễu..."
+            placeholder="Ví dụ: Chuyển thành tình huống thực tế, làm rõ đáp án đúng, nâng cấp phương án nhiễu"
             onChange={event => setImproveInstruction(event.target.value)} />
         </label>
         <div className="document-stage-actions">

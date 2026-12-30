@@ -42,7 +42,7 @@ export function RemoteFilterSelect({source,label:heading,value,onChange,classId,
   return <div className={styles.field}><span>{heading}</span><div className={styles.lookupControl}>
     <Select aria-label={heading} value={value} disabled={disabled||loading||empty||error} aria-busy={loading||undefined} onChange={event=>onChange(event.target.value)}><option value="">{placeholder}</option>{value&&!options.some(item=>item.id===value)&&<option value={value} disabled>Lựa chọn không còn khả dụng</option>}{options.map(item=><option value={item.id} key={item.id}>{label(item)}</option>)}</Select>
     <IconButton label={`Tìm ${heading.toLowerCase()}`} disabled={disabled} aria-expanded={searchOpen} onClick={()=>setSearchOpen(value=>!value)}><Search size={18} aria-hidden="true" /></IconButton></div>
-    {(searchOpen||query)&&<Input autoFocus disabled={disabled} type="search" aria-label={`Tìm ${heading.toLowerCase()}`} placeholder={`Tìm ${heading.toLowerCase()}...`} value={query} onChange={event=>setQuery(event.target.value)}/>}
+    {(searchOpen||query)&&<Input autoFocus disabled={disabled} type="search" aria-label={`Tìm ${heading.toLowerCase()}`} placeholder={`Tìm ${heading.toLowerCase()}`} value={query} onChange={event=>setQuery(event.target.value)}/>}
     {empty&&<span role="status">{query.trim()?'Không tìm thấy sinh viên phù hợp.':'Không còn sinh viên để thêm.'}</span>}
     {!loading&&error&&<span role="alert">Không tải được lựa chọn. <Button disabled={disabled} variant="ghost" size="sm" onClick={()=>setRetry(value=>value+1)}>Thử lại</Button></span>}
   </div>;

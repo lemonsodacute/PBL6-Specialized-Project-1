@@ -24,7 +24,7 @@ export function ClassCollectionList({ state, rows, total, loading, error, onRetr
   return <div className={`workspace-page ${student ? styles.studentPage : styles.page}`}>
     {student && accessDenied && <Card role="alert">Bạn không có quyền xem lớp học này.</Card>}
     <h1 className={styles.srOnlyTitle}>{student ? 'Lớp học phần' : 'Lớp học'}</h1>
-    <Card className={`${styles.toolbarCard} ${styles.classToolbar}`}><CollectionToolbar state={state} searchLabel={student ? 'Tìm học phần' : 'Tìm lớp học'} placeholder="Nhập tên lớp hoặc mô tả..." sorts={commonSorts} /></Card>
+    <Card className={`${styles.toolbarCard} ${styles.classToolbar}`}><CollectionToolbar state={state} searchLabel={student ? 'Tìm học phần' : 'Tìm lớp học'} placeholder="Nhập tên lớp hoặc mô tả" sorts={commonSorts} /></Card>
     <div className={styles.listHeading}><h2>{student ? 'Danh sách học phần' : 'Danh sách lớp học'}</h2>{!loading && !error && <p>{rows.length} / {total ?? rows.length} {student ? 'học phần' : 'lớp'}{students != null && ` · ${students.toLocaleString('vi-VN')} lượt sinh viên${partial ? ' trên trang' : ''}`}</p>}</div>
     {error && <Card role="alert"><p>{error}</p><Button onClick={() => void onRetry()}>Thử lại</Button></Card>}
     {loading ? <LoadingSkeleton rows={4} /> : !error && (rows.length ? <div className={styles.list}>{rows.map((item, index) => {

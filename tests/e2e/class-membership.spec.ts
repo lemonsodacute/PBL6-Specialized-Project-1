@@ -83,7 +83,7 @@ for(const role of ['teacher','admin'])test(`${role}: duplicate race clears selec
   await expect(select).toHaveValue('');await expect(select).toBeEnabled();
   await expect(select.locator('option[value="student-24"]')).toHaveCount(0);
   await expect(page.getByText('PRIVATE_SQL_ERROR')).toHaveCount(0);
-  await page.getByRole('searchbox',{name:'Tìm theo tên, MSSV hoặc email...',exact:true}).fill('SV024');
+  await page.getByRole('searchbox',{name:'Tìm theo tên, MSSV hoặc email',exact:true}).fill('SV024');
   await expect(page.getByRole('row').filter({hasText:'SV024'})).toBeVisible();
   expect(state.posts).toEqual(['student-24']);
 });
@@ -124,7 +124,7 @@ test('failed add preserves selection and the existing roster for a safe retry',a
 
 test('admin bulk membership refreshes candidates and reports duplicate input',async({page})=>{
   const state=await setup(page,'admin');await open(page,'admin');const select=candidates(page);await expect(select).toBeEnabled();
-  await page.getByRole('textbox',{name:'Dán email hoặc họ tên, mỗi dòng một tài khoản...'}).fill('student24@example.test\nstudent24@example.test\nstudent25@example.test');
+  await page.getByRole('textbox',{name:'Dán email hoặc họ tên, mỗi dòng một tài khoản'}).fill('student24@example.test\nstudent24@example.test\nstudent25@example.test');
   await page.getByRole('button',{name:'Thêm hàng loạt',exact:true}).click();
   await expect(page.getByText('Đã xử lý 2/3 dòng.',{exact:true})).toBeVisible();await expect(page.getByText('Không còn sinh viên để thêm.',{exact:true}).last()).toBeVisible();
   expect(state.posts).toEqual(['student-24','student-25']);await expect(select).toBeDisabled();await expect(addButton(page,'admin')).toBeDisabled();

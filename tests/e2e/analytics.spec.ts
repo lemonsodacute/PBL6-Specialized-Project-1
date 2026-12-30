@@ -129,7 +129,7 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark'] as c
       } else {
         const trend = page.getByRole('region', { name: 'Nhịp độ nộp bài', exact: true });
         await expect(trend.getByRole('group', { name: 'Bài đã nộp', exact: true })).toBeVisible();
-        await expect(trend).toContainText('8 bài làm trên trang 1 / 120 kết quả phù hợp');
+        if (path === '/admin') await expect(trend).not.toContainText('bài làm trên trang');
         const point = trend.getByRole('img', { name: '16/10: 2 Bài đã nộp', exact: true });
         await point.focus();
         await expect(trend.getByRole('status')).toContainText('Bài đã nộp: 2');
@@ -140,7 +140,7 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark'] as c
           await expect(page.getByLabel('Chỉ số tổng quan')).toContainText('Tổng người dùng');
         } else {
           await expect(page.getByRole('region', { name: 'Phân bố điểm', exact: true })).toContainText('8 bài có điểm phần trăm hợp lệ');
-          await expect(page.getByRole('img', { name: '60–<80%: 8 bài', exact: true })).toBeVisible();
+          await expect(page.getByRole('img', { name: '6 – <8: 8 bài', exact: true })).toBeVisible();
         }
       }
       await page.evaluate(() => document.fonts.ready);

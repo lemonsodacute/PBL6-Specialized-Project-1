@@ -158,21 +158,20 @@ test('compact cards: menus preserve restrictions, publish, close and delete acti
     { id: rows[1].id, method: 'PATCH', body: { status: 'closed' } }, { id: rows[1].id, method: 'DELETE', body: null }]);
 });
 
-test('compact cards: search, filters, page size and all 23 records remain available', async ({ page }) => {
+test('compact cards: search, filters, paging and all 23 records remain available', async ({ page }) => {
   const state = await setup(page);
   await page.getByRole('button', { name: 'Trang sau', exact: true }).click();
   await expect(page.getByRole('article')).toHaveCount(3);
   await expect(card(page, 22)).toBeVisible();
   expect(state.requests.at(-1)?.page).toBe('2');
-  await page.getByRole('combobox', { name: 'Số kết quả mỗi trang', exact: true }).selectOption('50');
-  await expect(page.getByRole('article')).toHaveCount(23);
-  expect(state.requests.at(-1)?.limit).toBe('50');
-  await page.getByRole('searchbox', { name: 'Tìm đề thi...', exact: true }).fill(rows[1].title);
+  await expect(page.getByRole('combobox', { name: 'Số kết quả mỗi trang', exact: true })).toHaveCount(0);
+  expect(state.requests.at(-1)?.limit).toBe('20');
+  await page.getByRole('searchbox', { name: 'Tìm đề thi', exact: true }).fill(rows[1].title);
   await expect(page.getByRole('article')).toHaveCount(1);
   await expect(card(page, 1)).toBeVisible();
   expect(state.requests.at(-1)?.q).toBe(rows[1].title);
   await page.getByRole('button', { name: 'Xóa từ khóa tìm kiếm', exact: true }).click();
-  await expect(page.getByRole('article')).toHaveCount(23);
+  await expect(page.getByRole('article')).toHaveCount(20);
   await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('draft');
   await expect(page.getByRole('article')).toHaveCount(1);
   await expect(card(page, 1)).toBeVisible();

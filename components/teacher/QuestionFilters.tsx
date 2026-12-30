@@ -8,7 +8,7 @@ export function QuestionFilters({ questions, value, onChange, disabled = false, 
   const topics = Array.from(new Set(questions.map(q => q.topic).filter((topic): topic is string => !!topic))).sort();
   const update = (key: keyof Filters, next: string) => onChange({ ...value, [key]: next });
   return <details className="question-filters" open><summary>Bộ lọc câu hỏi</summary><div className="form-grid">
-    <label className="wide">Tìm theo nội dung<Input type="search" placeholder="Tìm câu hỏi..." value={value.query} disabled={disabled} onChange={e => update('query', e.target.value)} /></label>
+    <label className="wide">Tìm theo nội dung<Input type="search" placeholder="Tìm câu hỏi" value={value.query} disabled={disabled} onChange={e => update('query', e.target.value)} /></label>
     <label>Loại câu hỏi<Select value={value.type} disabled={disabled} onChange={e => update('type', e.target.value)}><option value="">Tất cả loại câu</option>{Object.entries(typeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></label>
     <label>Độ khó<Select value={value.difficulty} disabled={disabled} onChange={e => update('difficulty', e.target.value)}><option value="">Tất cả độ khó</option>{Object.entries(difficultyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></label>
     <label>Chủ đề / chương<Select value={value.topic} disabled={disabled} onChange={e => update('topic', e.target.value)}><option value="">Tất cả chủ đề</option>{topics.map(topic => <option key={topic}>{topic}</option>)}</Select></label>

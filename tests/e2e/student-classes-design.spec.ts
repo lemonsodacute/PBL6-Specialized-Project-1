@@ -87,6 +87,8 @@ test('student pagination uses server totals and labels partial statistics accura
   });
   await page.goto('/student/classes');
   await expect(page.locator('[data-student-class]')).toHaveCount(20);
+  await expect(page.getByRole('status').filter({ hasText: 'Hiển thị 1–20 trên 25 kết quả' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Số kết quả mỗi trang' })).toHaveCount(0);
   await expect(page.getByText('20 / 25 học phần · 100 lượt sinh viên trên trang', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Trang sau', exact: true }).click();
   await expect(page.locator('[data-student-class]')).toHaveCount(5);

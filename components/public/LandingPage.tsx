@@ -52,12 +52,11 @@ export function LandingPage() {
               <a href={register} className={`${styles.button} ${styles.primaryButton}`}>Bắt đầu ngay<ArrowRight size={18} aria-hidden="true" /></a>
               <a href="/login" className={`${styles.button} ${styles.secondaryButton}`}>Đăng nhập</a>
             </div>
-            <p className={styles.heroTrust}><ShieldCheck size={18} aria-hidden="true" /><span>AI gợi ý. Giảng viên đưa ra quyết định cuối cùng.</span></p>
           </div>
         </PublicHero>
 
         <section id="tinh-nang" aria-labelledby="features-title" className={`${styles.container} ${styles.section}`}>
-          <div className={styles.sectionHeading}><p className={styles.eyebrow}>TỪ CHUẨN BỊ ĐẾN HOÀN THÀNH</p><h2 id="features-title">Một nền tảng cho toàn bộ quá trình thi</h2><p>Mỗi công việc một không gian rõ ràng. Bạn chỉ cần tập trung vào việc học và giảng dạy.</p></div>
+          <div className={styles.sectionHeading}><h2 id="features-title">Một nền tảng cho toàn bộ quá trình thi</h2></div>
           <div className={styles.featureGrid}>{features.map(({ icon: Icon, title, description, borderRole }) => <article className={styles.feature} key={title} {...borderProps(borderRole)}>
             <Icon size={24} strokeWidth={1.7} aria-hidden="true" /><h3>{title}</h3><p>{description}</p>
           </article>)}</div>
@@ -65,7 +64,7 @@ export function LandingPage() {
 
         <section className={styles.rolesSection} aria-labelledby="roles-title">
           <div className={`${styles.container} ${styles.section}`}>
-            <div className={styles.sectionHeading}><p className={styles.eyebrow}>KHÔNG GIAN LÀM VIỆC PHÙ HỢP</p><h2 id="roles-title">Dành cho mọi vai trò</h2><p>Cùng một hệ thống, với công cụ phù hợp cho từng người.</p></div>
+            <div className={styles.sectionHeading}><h2 id="roles-title">Dành cho mọi vai trò</h2></div>
             <div className={styles.rolesGrid}>{roles.map(({ icon: Icon, title, description, items }) => <article className={styles.role} key={title}>
               <Icon size={28} strokeWidth={1.6} aria-hidden="true" /><h3>{title}</h3><p>{description}</p><ul>{items.map(item => <li key={item}><Check size={16} aria-hidden="true" />{item}</li>)}</ul>
             </article>)}</div>
@@ -73,12 +72,12 @@ export function LandingPage() {
         </section>
 
         <section id="cach-hoat-dong" aria-labelledby="how-title" className={`${styles.container} ${styles.section}`}>
-          <div className={styles.sectionHeading}><p className={styles.eyebrow}>BẮT ĐẦU TỪ NHỮNG BƯỚC ĐƠN GIẢN</p><h2 id="how-title">Cách hoạt động</h2></div>
+          <div className={styles.sectionHeading}><h2 id="how-title">Cách hoạt động</h2></div>
           <ol className={styles.steps}>{steps.map((step, index) => <li key={step.title}><span className={styles.stepNumber}>0{index + 1}</span><h3>{step.title}</h3><p>{step.description}</p></li>)}</ol>
         </section>
 
         <section className={`${styles.container} ${styles.aiSection}`} aria-labelledby="ai-title">
-          <div className={styles.aiIntro}><span className={styles.iconTile}><Layers3 size={25} strokeWidth={1.6} aria-hidden="true" /></span><h2 id="ai-title">AI hỗ trợ đúng lúc</h2><p>Hỗ trợ chuẩn bị nội dung và sử dụng hệ thống, để giảng viên và người học tập trung vào công việc chính.</p><p className={styles.aiNote}>AI là công cụ hỗ trợ. Việc xem xét và quyết định cuối cùng thuộc giảng viên hoặc quản trị viên.</p></div>
+          <div className={styles.aiIntro}><div className={styles.aiTitle}><span className={styles.iconTile}><Layers3 size={25} strokeWidth={1.6} aria-hidden="true" /></span><h2 id="ai-title">AI hỗ trợ mọi lúc</h2></div><p>Hỗ trợ chuẩn bị nội dung và sử dụng hệ thống, để giảng viên và người học tập trung vào công việc chính.</p></div>
           <div className={styles.aiFeatures}>
             <article><FileText size={21} aria-hidden="true" /><div><h3>Tạo câu hỏi từ tài liệu</h3><p>Chuẩn bị câu hỏi từ nội dung tài liệu, sau đó rà soát và chỉnh sửa trước khi sử dụng.</p></div></article>
             <article><MessageCircle size={21} aria-hidden="true" /><div><h3>Hỗ trợ trong quá trình sử dụng</h3><p>AI Support giúp tìm hướng dẫn về các chức năng trong hệ thống sau khi đăng nhập.</p></div></article>
@@ -87,7 +86,7 @@ export function LandingPage() {
         </section>
 
         <section aria-labelledby="trust-title" className={`${styles.container} ${styles.section} ${styles.trustSection}`}>
-          <div className={styles.sectionHeading}><p className={styles.eyebrow}>VẬN HÀNH CÓ KIỂM SOÁT</p><h2 id="trust-title">An toàn và rõ ràng</h2></div>
+          <div className={styles.sectionHeading}><h2 id="trust-title">An toàn và rõ ràng</h2></div>
           <div className={styles.trustGrid}>
             <article><ShieldCheck size={22} aria-hidden="true" /><h3>Phân quyền theo vai trò</h3><p>Mỗi vai trò có không gian làm việc và quyền truy cập phù hợp.</p></article>
             <article><ScanFace size={22} aria-hidden="true" /><h3>Xác minh trước kỳ thi</h3><p>Kiểm tra hồ sơ, danh tính và thiết bị theo yêu cầu của bài thi.</p></article>
@@ -96,7 +95,7 @@ export function LandingPage() {
         </section>
 
         <section id="ho-tro" aria-labelledby="support-title" className={`${styles.container} ${styles.section} ${styles.supportSection}`}>
-          <div className={styles.supportIntro}><p className={styles.eyebrow}>GIẢI ĐÁP TRƯỚC KHI BẮT ĐẦU</p><h2 id="support-title">Cần hỗ trợ?</h2><p>Một vài thông tin để bạn chuẩn bị. Hướng dẫn theo vai trò và AI Support có sẵn trong hệ thống sau khi đăng nhập.</p><div className={styles.supportActions}><a href="#huong-dan" className={`${styles.button} ${styles.secondaryButton}`}>Trợ giúp</a><a href="/login" className={`${styles.button} ${styles.primaryButton}`}>Đăng nhập</a></div></div>
+          <div className={styles.supportIntro}><h2 id="support-title">Cần hỗ trợ?</h2><p>Một vài thông tin để bạn chuẩn bị. Hướng dẫn theo vai trò và AI Support có sẵn trong hệ thống sau khi đăng nhập.</p><div className={styles.supportActions}><a href="#huong-dan" className={`${styles.button} ${styles.secondaryButton}`}>Trợ giúp</a><a href="/login" className={`${styles.button} ${styles.primaryButton}`}>Đăng nhập</a></div></div>
           <div id="huong-dan" tabIndex={-1} className={styles.faq}>
             <details><summary>Tôi cần chuẩn bị gì trước kỳ thi?</summary><p>Kiểm tra lịch thi và yêu cầu của đề. Nếu bài thi yêu cầu giám sát, hãy hoàn tất xác minh danh tính và kiểm tra camera, microphone trước khi bắt đầu.</p></details>
             <details><summary>Làm thế nào để có tài khoản giảng viên?</summary><p>Sinh viên có thể dùng chức năng đăng ký. Tài khoản giảng viên do quản trị viên cấp; hãy liên hệ đơn vị quản lý lớp học của bạn.</p></details>

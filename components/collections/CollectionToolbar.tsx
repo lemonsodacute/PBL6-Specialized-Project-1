@@ -47,13 +47,15 @@ export function CollectionToolbar({state,placeholder,filters=[],sorts,search=tru
   </fieldset>;
   return actions&&!inline?<div ref={root} className={styles.toolbarWithActions}>{fields}{actionGroup}</div>:fields;
 }
-export function CollectionPagination({state,total,count,loading=false}:{state:CollectionState;total:number|null;count:number;loading?:boolean}) {
+export function CollectionPagination({state,total,count,loading=false,label='Phân trang'}:{state:{values:{page:string;limit:string};set:CollectionState['set']};label?:string;total:number|null;count:number;loading?:boolean}) {
   const page=Number(state.values.page),limit=Number(state.values.limit);const pages=Math.max(1,Math.ceil((total??count)/limit));
   useEffect(()=>{if(!loading&&total!==null&&page>pages)state.set('page',String(pages));},[loading,total,page,pages,state.set]);
   const numbers=Array.from(new Set([1,pages,page-1,page,page+1].filter(value=>value>=1&&value<=pages))).sort((a,b)=>a-b);
-  return <div className={styles.pagination}><span role="status">{total===null?`Đã tải ${count} kết quả`:`Hiển thị ${count?((page-1)*limit+1):0}–${count?((page-1)*limit+count):0} trên ${total} kết quả`}</span>
-    <label className={styles.pageSize}>Mỗi trang<Select aria-label="Số kết quả mỗi trang" value={state.values.limit} onChange={event=>state.set('limit',event.target.value)} disabled={loading}>{[20,50,100].map(size=><option key={size} value={size}>{size}</option>)}</Select></label>
-    {total!==null&&<nav className={styles.pages} aria-label="Phân trang"><Button variant="outline" disabled={loading||page<=1} aria-label="Trang trước" onClick={()=>state.set('page',String(page-1))}>‹</Button>{numbers.map((number,index)=><span key={number}>{index>0&&number-numbers[index-1]>1&&<span> … </span>}<Button variant={number===page?'primary':'outline'} disabled={loading} aria-label={`Trang ${number}`} aria-current={number===page?'page':undefined} onClick={()=>state.set('page',String(number))}>{number}</Button></span>)}<Button variant="outline" disabled={loading||page>=pages} aria-label="Trang sau" onClick={()=>state.set('page',String(page+1))}>›</Button></nav>}
+  // The result range is announced to screen readers only; drop styles.range to show it again.
+  const range=<span className={styles.range} role="status">{total===null?`Đã tải ${count} kết quả`:`Hiển thị ${count?((page-1)*limit+1):0}–${count?((page-1)*limit+count):0} trên ${total} kết quả`}</span>;
+  if(total===null||pages<=1)return range;
+  return <div className={styles.pagination}>{range}
+    <nav className={styles.pages} aria-label={label}><Button variant="outline" disabled={loading||page<=1} aria-label="Trang trước" onClick={()=>state.set('page',String(page-1))}>‹</Button>{numbers.map((number,index)=><span key={number}>{index>0&&number-numbers[index-1]>1&&<span> … </span>}<Button variant={number===page?'primary':'outline'} disabled={loading} aria-label={`Trang ${number}`} aria-current={number===page?'page':undefined} onClick={()=>state.set('page',String(number))}>{number}</Button></span>)}<Button variant="outline" disabled={loading||page>=pages} aria-label="Trang sau" onClick={()=>state.set('page',String(page+1))}>›</Button></nav>
   </div>;
 }
 export function EmptySearchState({state,mascot=false}:{state:CollectionState;mascot?:boolean}) {return <EmptyState mascot={mascot} title="Không tìm thấy kết quả phù hợp.">{state.active&&<Button variant="outline" onClick={state.clear}>Xóa bộ lọc</Button>}</EmptyState>;}

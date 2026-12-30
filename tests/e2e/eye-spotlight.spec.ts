@@ -141,7 +141,7 @@ test('light reaches both viewport edges outside the centered content without a c
   const hero = page.locator('#trang-chu');
   const lights = hero.locator('[data-eye-spotlights]');
   await expect(hero).toHaveAttribute('data-eye-tracking', 'enabled');
-  await expect(hero.locator('[class*="heroTrust"]')).toHaveCSS('transform', 'none');
+  await expect(hero.locator('[class*="heroActions"]')).toHaveCSS('transform', 'none');
   const ancestors = await lights.evaluate(node => {
     const result = [];
     for (let el: Element | null = node; el; el = el.parentElement) {
@@ -234,7 +234,7 @@ for (const colorScheme of ['light', 'dark'] as const) test(`spotlight visibly il
   const hero = page.locator('#trang-chu');
   const lights = hero.locator('[data-eye-spotlights]');
   await expect(hero).toHaveAttribute('data-eye-tracking', 'enabled');
-  await expect(hero.locator('[class*="heroTrust"]')).toHaveCSS('transform', 'none');
+  await expect(hero.locator('[class*="heroActions"]')).toHaveCSS('transform', 'none');
   for (const [name, locator] of [
     ['headline', hero.locator('#hero-title')],
     ['cta', hero.locator('[class*="heroActions"] a').first()],
@@ -275,7 +275,7 @@ test('beam shortens near the eyes, grows across the hero and caches pointer geom
   await page.goto('/');
   const hero = page.locator('#trang-chu');
   await expect(hero).toHaveAttribute('data-eye-tracking', 'enabled');
-  await expect(hero.locator('[class*="heroTrust"]')).toHaveCSS('transform', 'none');
+  await expect(hero.locator('[class*="heroActions"]')).toHaveCSS('transform', 'none');
   const eye = await hero.locator('[data-eye-origin="left"]').evaluate(node => {
     const circle = node as SVGCircleElement;
     const matrix = node.closest('svg')!.getScreenCTM()!;

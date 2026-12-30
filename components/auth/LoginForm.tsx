@@ -21,7 +21,7 @@ type Mode = 'login' | 'register' | 'forgot' | 'reset';
 type FieldName = 'fullName' | 'email' | 'password' | 'confirmPassword' | 'token';
 const titles: Record<Mode, string> = { login: 'Đăng nhập', register: 'Đăng ký', forgot: 'Quên mật khẩu', reset: 'Đặt lại mật khẩu' };
 const subtitles: Record<Mode, string> = {
-  login: 'Tiếp tục với tài khoản ProctoOwl của bạn.',
+  login: '',
   register: 'Tạo tài khoản để bắt đầu sử dụng ProctoOwl.',
   forgot: 'Nhập email của tài khoản cần khôi phục.',
   reset: 'Nhập mã đặt lại và chọn mật khẩu mới cho tài khoản.',
@@ -144,14 +144,14 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
       data-auth-layout={mode === 'register' ? 'register' : 'login'}
       aria-label="Đăng nhập và đăng ký">
       <div className={styles.formPane}>
-      <div className="login-heading"><h1>{titles[mode]}</h1><p>{subtitles[mode]}</p></div>
+      <div className="login-heading"><h1>{titles[mode]}</h1>{subtitles[mode] && <p>{subtitles[mode]}</p>}</div>
       <form ref={form} onSubmit={handleSubmit} className="login-form" noValidate aria-busy={pending}>
         {mode === 'register' && <div className="auth-field"><label htmlFor="auth-fullName">Họ và tên</label><Input {...fieldProps('fullName')} required autoComplete="name" />{fieldError('fullName')}</div>}
         {mode === 'reset' && <div className="auth-field"><label htmlFor="auth-token">Mã đặt lại</label><Input {...fieldProps('token')} required autoComplete="one-time-code" />{fieldError('token')}</div>}
-        {mode !== 'reset' && <div className="auth-field"><label htmlFor="auth-email">Email</label><Input {...fieldProps('email')} required type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} placeholder="ban@example.com" />{fieldError('email')}</div>}
-        {mode === 'register' && <fieldset className="auth-role"><legend>Vai trò</legend><label><input type="radio" name="role" value="student" checked readOnly disabled={controlsDisabled} />Sinh viên</label><HelperText>Tài khoản giảng viên do quản trị viên cấp.</HelperText></fieldset>}
+        {mode !== 'reset' && <div className="auth-field"><label htmlFor="auth-email">Email</label><Input {...fieldProps('email')} required type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} />{fieldError('email')}</div>}
+        {mode === 'register' && <fieldset className="auth-role"><legend>Vai trò</legend><label><input type="radio" name="role" value="student" checked readOnly disabled={controlsDisabled} />Sinh viên</label><label className="auth-role-locked"><input type="radio" name="role" value="teacher" checked={false} readOnly disabled aria-describedby="role-help" />Giảng viên</label><HelperText id="role-help">Hiện tại tài khoản giảng viên do quản trị viên cấp.</HelperText></fieldset>}
         {mode !== 'forgot' && <div className="auth-field"><label htmlFor="auth-password">{mode === 'reset' ? 'Mật khẩu mới' : 'Mật khẩu'}</label><PasswordInput key={`${mode}-password`} {...fieldProps('password')} required autoComplete={newPassword ? 'new-password' : 'current-password'} />
-          {newPassword && <HelperText id="password-help">Từ 8 đến 128 ký tự. Nên dùng mật khẩu dài và riêng cho tài khoản này.</HelperText>}{fieldError('password')}
+          {newPassword && <HelperText id="password-help">Ít nhất 8 ký tự. Nên dùng mật khẩu dài và riêng cho tài khoản này.</HelperText>}{fieldError('password')}
           {newPassword && <PasswordStrength value={values.password} />}
         </div>}
         {newPassword && <div className="auth-field"><label htmlFor="auth-confirmPassword">Xác nhận mật khẩu</label><PasswordInput {...fieldProps('confirmPassword')} required autoComplete="new-password" toggleLabel="mật khẩu xác nhận" />{fieldError('confirmPassword')}</div>}
@@ -159,11 +159,11 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
         {notice && <p role="status" className="auth-message success" {...borderProps('success')}>{notice}</p>}
         <Button type="submit" size="lg" loading={pending} disabled={controlsDisabled} className={`login-submit ${homeStyles.button} ${homeStyles.primaryButton}`}>{pending ? mode === 'register' ? 'Đang đăng ký…' : mode === 'login' ? 'Đang đăng nhập…' : 'Đang xử lý…' : mode === 'forgot' ? 'Yêu cầu đặt lại mật khẩu' : titles[mode]}</Button>
       </form>
-      <div className="login-links">
+      {mode !== 'register' && <div className="login-links">
         {mode === 'login' ? <><button type="button" disabled={controlsDisabled} onClick={() => changeMode('forgot')}>Quên mật khẩu?</button><button type="button" disabled={controlsDisabled} onClick={() => changeMode('register')}>Tạo tài khoản</button></>
           : <button type="button" disabled={controlsDisabled} onClick={() => changeMode('login')}>Quay lại đăng nhập</button>}
         {mode === 'forgot' && <button type="button" disabled={controlsDisabled} onClick={() => changeMode('reset')}>Tôi đã có mã đặt lại</button>}
-      </div>
+      </div>}
       </div>
       <div className={styles.overlayTrack} aria-label="Chuyển đổi giữa đăng nhập và đăng ký">
         <div className={styles.overlayPanel}>

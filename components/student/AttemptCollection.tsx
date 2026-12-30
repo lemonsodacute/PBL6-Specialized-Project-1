@@ -47,14 +47,13 @@ export function AttemptCollection({history=false}:{history?:boolean}){
   return <div className={`workspace-page student-attempt-collection ${history?'':styles.page}`}>
     {!history&&<>
       <StudentPageHeader title="Điểm số / Kết quả"/>
-      <p className={styles.subtitle}>Các bài đã hoàn thành và điểm chính thức. Bài chưa chấm xong sẽ hiển thị đang chờ chấm.</p>
       <section className={styles.stats} aria-label="Thống kê kết quả trên trang hiện tại">
         <div className={styles.stat}><span>Bài thi hiển thị</span><strong>{rows.length}</strong></div>
         <div className={styles.stat}><span>Đã có điểm</span><strong>{graded}</strong></div>
         <div className={styles.stat}><span>Chờ chấm</span><strong>{awaiting}</strong></div>
       </section>
     </>}
-    <Card className={history?'':styles.filterCard}><CollectionToolbar state={state} placeholder="Tìm đề thi..." filters={[
+    <Card className={history?'':styles.filterCard}><CollectionToolbar state={state} placeholder="Tìm đề thi" filters={[
       {key:'status',label:'Trạng thái',options:[...(history?[{value:'not_started',label:'Chưa bắt đầu'},{value:'in_progress',label:'Đang làm'}]:[]),{value:'submitted',label:'Đã nộp'},{value:'auto_submitted',label:'Tự động nộp'},{value:'terminated',label:'Bị kết thúc'}]},
       {key:'from_time',label:history?'Bắt đầu từ ngày':'Nộp từ ngày',type:'date',options:[]},
       {key:'to_time',label:history?'Bắt đầu đến ngày':'Nộp đến ngày',type:'date',options:[]},

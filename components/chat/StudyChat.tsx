@@ -146,7 +146,7 @@ export function StudyChat({ sessionId, visible }: { sessionId: string; visible: 
       {doc && <small className={ui.row}><span>{doc.filename}</span><button type="button" onClick={() => last.current?.scrollTo({ top: 0 })}>Phạm vi</button></small>}
       <div className={styles.composeRow}>
         {doc && <textarea ref={box} rows={2} maxLength={2000} aria-label="Câu hỏi theo tài liệu" disabled={busy || expired}
-          placeholder="Hỏi về nội dung tệp…" value={text} onChange={e => setText(e.target.value)}
+          placeholder="Hỏi về nội dung tệp" value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(); } }} />}
         {busy ? <Button type="button" variant="outline" onClick={() => request.current?.abort()}><Square size={14} /> Dừng</Button>
           : <Button type="submit" disabled={!text.trim() || bad || expired}>Hỏi</Button>}

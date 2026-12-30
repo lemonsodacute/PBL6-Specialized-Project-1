@@ -62,7 +62,7 @@ for(const width of [375,1440]){
     await expect(page.getByRole('textbox',{name:'Tên lớp'})).toHaveValue('Kiểm thử phần mềm');
     await expect(page.getByRole('button',{name:'Quay lại',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Quay lại',exact:true}).click();
-    await expect(page.getByRole('searchbox',{name:'Tìm lớp học...'})).toBeVisible();
+    await expect(page.getByRole('searchbox',{name:'Tìm lớp học'})).toBeVisible();
     const action=page.getByRole('link',{name:'+ Tạo lớp học',exact:true});
     await expect(action.locator('xpath=ancestor::*[contains(@class,"ui-card")]')).toHaveCount(1);
     await action.click();await compact(page,'Tạo lớp học mới',width);

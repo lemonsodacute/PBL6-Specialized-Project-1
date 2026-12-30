@@ -60,11 +60,12 @@ export function AdminInbox() {
   };
   if (user?.role !== 'admin') return null;
   return <div className={styles.inboxPage}>
-    <div className={styles.pageHeading}><h1 className="workspace-page-title">Tin nhắn hỗ trợ</h1><p>Hộp thư hỗ trợ sinh viên và giảng viên.{count > 0 ? ` ${count} tin nhắn chưa đọc.` : ''}</p></div>
+    <h1 className="workspace-page-title">Tin nhắn hỗ trợ</h1>
+    {count > 0 && <div className={styles.pageHeading}><p>{count} tin nhắn chưa đọc.</p></div>}
     <div className={`${styles.inbox} ${selected ? styles.hasSelection : ''}`} {...borderProps('users')}>
       <aside className={styles.list} aria-label="Cuộc trò chuyện" {...borderProps('users')}>
         <div className={styles.listTools}><div className={styles.listHeading}><h2>Cuộc trò chuyện</h2><span className={styles.inboxCount} aria-label={`${items.length} cuộc trò chuyện đã tải`}>{loading ? '…' : items.length}</span></div>
-          <div className={styles.search}><Search size={21} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="Tìm cuộc trò chuyện" placeholder="Tìm tên, email, MSSV..." value={query} onChange={event => setQuery(event.target.value)} /></div>
+          <div className={styles.search}><Search size={21} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="Tìm cuộc trò chuyện" placeholder="Tìm tên, email, MSSV" value={query} onChange={event => setQuery(event.target.value)} /></div>
           <div className={styles.statusTabs} role="group" aria-label="Trạng thái cuộc trò chuyện">{filters.filter(([value]) => value === 'all' || value === 'closed').map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
           <div className={styles.filters} role="group" aria-label="Lọc cuộc trò chuyện">{filters.filter(([value]) => value !== 'all' && value !== 'closed').map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
         </div>

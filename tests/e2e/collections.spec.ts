@@ -89,6 +89,6 @@ test('student can find an older result beyond the first hundred without an exam 
     const params=new URL(route.request().url()).searchParams;calls.push(params);const q=fold(params.get('q')||'');const filtered=rows.filter(row=>!q||fold(row.exam_title).includes(q));const n=Number(params.get('page')||1),limit=Number(params.get('limit')||20);
     return route.fulfill({headers,json:{data:filtered.slice((n-1)*limit,n*limit),meta:{total:filtered.length,page:n,limit}}});
   });await page.goto('/student/grades');await expect(page.getByText('Hiển thị 1–20 trên 125 kết quả')).toBeVisible({timeout:30_000});
-  await page.getByRole('searchbox',{name:'Tìm đề thi...'}).fill('khai pha');const row=page.getByRole('row').filter({hasText:'Khai phá dữ liệu cũ'});await expect(row).toContainText('0 / 10');await expect(row.getByRole('link')).toHaveAttribute('href','/student/attempts/attempt-124/result');
+  await page.getByRole('searchbox',{name:'Tìm đề thi'}).fill('khai pha');const row=page.getByRole('row').filter({hasText:'Khai phá dữ liệu cũ'});await expect(row).toContainText('0 / 10');await expect(row.getByRole('link')).toHaveAttribute('href','/student/attempts/attempt-124/result');
   expect(calls.at(-1)!.get('completed_only')).toBe('true');expect(calls.at(-1)!.get('limit')).toBe('20');
 });

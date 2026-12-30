@@ -46,7 +46,7 @@ test('reduced motion cancels active entrances and restores all unvisited section
 });
 
 test('mobile artwork, feature cards and final CTA reveal when reached, only once', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 520 });
+  await page.setViewportSize({ width: 390, height: 440 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/');
   await expect(page.locator('#trang-chu')).toHaveAttribute('data-eye-tracking', 'static');
@@ -100,7 +100,7 @@ for (const width of [390, 768, 1440]) test(`settled hero layout and content matc
   await page.goto('/');
   await expect(page.locator('#trang-chu')).toHaveAttribute('data-eye-tracking', width > 600 ? 'enabled' : 'static');
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.locator('[class*="heroTrust"]')).toHaveCSS('transform', 'none');
+  await expect(page.locator('[class*="heroActions"]')).toHaveCSS('transform', 'none');
   await expect(page.locator('[class*="monitorPreview"]')).toHaveCSS('opacity', '1');
   const layout = () => page.locator('#trang-chu, #hero-title, [class*="heroDescription"], [class*="heroActions"], [data-owl], [class*="monitorPreview"]').evaluateAll(nodes => nodes.map(node => {
     const box = node.getBoundingClientRect();

@@ -11,7 +11,7 @@ import {readCollection,useCollectionState,useServerCollection} from '@/lib/colle
 import {CollectionToolbar,EmptySearchState} from '@/components/collections/CollectionToolbar';
 import {actionableExamGroups,groupStudentActionableExams} from '@/lib/studentExamStatus';
 import {StudentPageHeader} from '@/components/student/StudentPageHeader';
-import {CalendarCheck,CalendarDays} from 'lucide-react';
+import {CalendarCheck,CalendarDays,ClipboardCheck} from 'lucide-react';
 import {ProctoOwlMascot} from '@/components/brand/ProctoOwlMascot';
 import styles from '@/components/student/StudentExams.module.css';
 
@@ -36,8 +36,8 @@ export default function StudentExamsPage(){
   const showIdleNotice = !loading && !error && !collection.active && count > 0
     && grouped.current.length === 0 && grouped.open.length === 0;
   return <div className={`workspace-page student-exams-page ${styles.page}`}>
-    <div className={styles.hero}><div><p className={styles.eyebrow}>Bài kiểm tra</p><StudentPageHeader title="Làm kiểm tra"/><p className={styles.description}>Xem lịch thi, chuẩn bị thiết bị theo yêu cầu của đề và bắt đầu khi đến giờ.</p></div><div className={styles.heroAside}><span className={styles.today}><CalendarDays size={18} aria-hidden="true"/>{new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(now)}</span><ProctoOwlMascot variant="compact" size="sm" className={styles.owl}/></div></div>
-    {(collection.active||exams.length>10)&&<Card><CollectionToolbar state={collection} placeholder="Tìm đề thi..." filters={[{key:'period',label:'Trạng thái',options:[{value:'in_progress',label:'Đang làm'},{value:'open',label:'Đang diễn ra'},{value:'upcoming',label:'Sắp diễn ra'},{value:'completed',label:'Đã làm'}]}]}/></Card>}
+    <div className={styles.hero}><div><p className={styles.eyebrow}><ClipboardCheck size={46} aria-hidden="true"/>Bài kiểm tra</p><StudentPageHeader title="Làm kiểm tra"/></div><div className={styles.heroAside}><span className={styles.today}><CalendarDays size={18} aria-hidden="true"/>{new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(now)}</span><ProctoOwlMascot variant="compact" size="sm" className={styles.owl}/></div></div>
+    {(collection.active||exams.length>10)&&<Card><CollectionToolbar state={collection} placeholder="Tìm đề thi" filters={[{key:'period',label:'Trạng thái',options:[{value:'in_progress',label:'Đang làm'},{value:'open',label:'Đang diễn ra'},{value:'upcoming',label:'Sắp diễn ra'},{value:'completed',label:'Đã làm'}]}]}/></Card>}
     {loading&&<LoadingSkeleton rows={5}/>}{error&&<Card><p role="alert">{error}</p><Button variant="warning" onClick={()=>void reload()}>Thử lại</Button></Card>}
     {showIdleNotice && <Card role="status" className={styles.examNotice}>
       <CalendarCheck size={20} aria-hidden="true" />

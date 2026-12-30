@@ -109,7 +109,7 @@ export default function UserManagementPage() {
     
     <AdminCollection kind="users" title="Danh sách tài khoản" description="Quản lý thông tin, vai trò và trạng thái tài khoản." count={!loading && !loadError ? `${total ?? items.length} tài khoản` : undefined} toolbar={
       
-      <CollectionToolbar inlineActions actions={<Button onClick={openCreate}>+ Thêm người dùng</Button>} state={collection} placeholder="Tìm người dùng..." sorts={commonSorts} filters={[
+      <CollectionToolbar inlineActions actions={<Button onClick={openCreate}>+ Thêm người dùng</Button>} state={collection} placeholder="Tìm người dùng" sorts={commonSorts} filters={[
         {key:'role',label:'Vai trò',options:Object.entries(roleLabels).map(([value,label])=>({value,label}))},
         {key:'is_active',label:'Trạng thái tài khoản',options:[{value:'true',label:'Đang hoạt động'},{value:'false',label:'Đã khóa'}]},
         {key:'identity_profile_status',label:'Hồ sơ sinh viên',options:[{value:'VERIFIED',label:'Đã xác nhận'},{value:'PENDING',label:'Chờ xác nhận'}]},

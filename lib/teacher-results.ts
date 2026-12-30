@@ -33,6 +33,10 @@ export function isSubmitted(status: ResultStatus) { return ['submitted', 'auto_s
 export function scoreText(value: Score) {
   return value === null || value === undefined || !Number.isFinite(Number(value)) ? '—' : new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(Number(value));
 }
+/** Shows a stored percentage on the 10-point scale; the stored value is unchanged. */
+export function scoreOutOfTen(percentage: Score) {
+  return percentage === null || percentage === undefined || !Number.isFinite(Number(percentage)) ? '—' : `${scoreText(Number(percentage) / 10)} / 10`;
+}
 export function resultDate(value: string | null) {
   return value && Number.isFinite(new Date(value).getTime()) ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
 }

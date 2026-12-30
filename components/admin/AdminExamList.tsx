@@ -14,7 +14,7 @@ export function AdminExamList({ state, items, total, loading, error, toolbar, at
   state: CollectionState; items: ManagedExam[]; total: number | null; loading: boolean; error: string; toolbar: ReactNode;
   attempts: Record<string, ExamAttemptState> | null; actorId?: string; onAction: (exam: ManagedExam, action: ExamAction) => void;
 }) {
-  return <AdminCollection title="Danh sách đề thi" description="Quản lý đề thi, lớp được giao và các yêu cầu lưu trữ." kind="exams" toolbar={toolbar}
+  return <AdminCollection title="Danh sách đề thi" kind="exams" toolbar={toolbar}
     count={!loading && !error ? `${total ?? items.length} đề thi` : undefined}
     pagination={!error && <CollectionPagination state={state} total={total} count={items.length} loading={loading} />}>
     {loading ? <LoadingSkeleton rows={5} /> : !error && (items.length ? <Table label="Danh sách đề thi"><thead><tr><th>Đề thi</th><th>Lớp được giao</th><th>Thời gian</th><th>Số câu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{items.map(item => <tr key={item.id}>

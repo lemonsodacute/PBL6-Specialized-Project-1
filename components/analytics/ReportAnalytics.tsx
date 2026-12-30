@@ -37,20 +37,19 @@ function demoReport(data: ReportsOverview): ReportsOverview {
 
 export function ReportAnalytics({ data, detailed = false, demo = false }: { data: ReportsOverview; detailed?: boolean; demo?: boolean }) {
   const points = submissionTrend(data);
-  const scope = demo ? '44 bài hoàn tất · DEMO, số liệu mô phỏng' : `${data.results.length} bài làm${data.meta?.page != null ? ` trên trang ${data.meta.page}` : ' đang hiển thị'}${data.meta?.total != null ? ` / ${data.meta.total} kết quả phù hợp` : ''}`;
   return <div className="an-report-charts">
     <div className="an-grid an-grid-main">
-      <ChartCard title="Nhịp độ nộp bài" description={demo ? '14 ngày · DEMO, không phải bài thi thật' : 'Lượt nộp theo ngày · giờ Việt Nam'} action={<span className="an-range">{demo ? 'DEMO · 14 ngày' : data.submission_trend ? 'Toàn bộ phạm vi lọc' : 'Dữ liệu đang hiển thị'}</span>} footer={<><span>{scope}. {demo ? 'Chỉ dành cho trình diễn, không lưu database.' : 'Chỉ tính bài hoàn tất có thời gian nộp.'}</span><span>{demo ? 'Không đưa số liệu demo vào CSV hoặc báo cáo thật.' : data.submission_trend ? 'Biểu đồ tổng hợp toàn bộ phạm vi lọc, không bị giới hạn bởi trang kết quả.' : 'Biểu đồ của trang kết quả hiện tại.'}</span></>}>
+      <ChartCard title="Nhịp độ nộp bài" description={demo ? '14 ngày · DEMO, không phải bài thi thật' : 'Lượt nộp theo ngày · giờ Việt Nam'} action={<span className="an-range">{demo ? 'DEMO · 14 ngày' : data.submission_trend ? 'Toàn bộ phạm vi lọc' : 'Dữ liệu đang hiển thị'}</span>} footer={demo && <><span>44 bài hoàn tất · DEMO, số liệu mô phỏng. Chỉ dành cho trình diễn, không lưu database.</span><span>Không đưa số liệu demo vào CSV hoặc báo cáo thật.</span></>}>
         <AreaChart points={points} label="Bài đã nộp" />
       </ChartCard>
-      <ChartCard borderRole="warning" title="Nguồn cảnh báo" description="Trong toàn bộ phạm vi báo cáo đã chọn" footer="Cảnh báo cần được xem xét trước khi kết luận vi phạm.">
+      <ChartCard className="an-card-donut" borderRole="warning" title="Nguồn cảnh báo">
         <DonutChart label="Phân bố nguồn cảnh báo" totalLabel="Cảnh báo" items={[{ label: 'Trình duyệt', value: data.summary.browser_violation_count, tone: 'brand' }, { label: 'Phát hiện AI', value: data.summary.detection_count, tone: 'blue' }]} />
       </ChartCard>
     </div>
     {demo && <ChartCard title="Loại cảnh báo AI (DEMO)" description="36 cảnh báo mô phỏng theo sáu nhóm · không phải kết quả phát hiện thật">
       <BarChart label="Cảnh báo AI mô phỏng" items={demoDetectionClasses} />
     </ChartCard>}
-    {detailed && <ChartCard title="Trạng thái bài làm" description={`Phân bố ${scope}`} footer="Số lượt trên trang hiện tại; không phải phân bố của toàn bộ hệ thống."><BarChart label="Phân bố trạng thái bài làm" items={attemptDistribution(data)} /></ChartCard>}
+    {detailed && <ChartCard title="Trạng thái bài làm"><BarChart label="Phân bố trạng thái bài làm" items={attemptDistribution(data)} /></ChartCard>}
   </div>;
 }
 
@@ -73,7 +72,7 @@ export function OverviewAnalytics({ refreshKey }: { refreshKey: number }) {
   }, [refreshKey, version]);
   const shown = data && canShowDemo && demoEnabled ? demoReport(data) : data;
   return <section className="an-overview" aria-label="Phân tích bài thi">
-    <div className="an-section-heading"><div><span className="an-eyebrow">PHÂN TÍCH BÀI THI</span><h2>Hoạt động & chất lượng giám sát</h2><p>Tổng hợp bài làm và cảnh báo trong phạm vi quản lý.</p></div><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+    <div className="an-section-heading"><div><h2>Hoạt động & chất lượng giám sát</h2><p>Tổng hợp bài làm và cảnh báo trong phạm vi quản lý.</p></div><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         {canShowDemo && data && <button type="button" className="ui-button ui-button-outline"
           onClick={() => setDemoEnabled(value => !value)} aria-pressed={demoEnabled}>
           {demoEnabled ? 'Tắt dữ liệu demo' : 'Xem dữ liệu demo'}

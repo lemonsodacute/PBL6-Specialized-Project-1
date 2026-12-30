@@ -19,7 +19,7 @@ export default function AuditLogList() {
     to_time: params.to_time ? new Date(String(params.to_time) + 'T23:59:59.999+07:00').toISOString() : undefined,
   }), 'Không tải được nhật ký hệ thống. Vui lòng thử lại.');
   return <div className={`workspace-page admin-management-page ${styles.page}`}>
-    <AdminCollection title="Nhật ký hệ thống" description="Theo dõi người thực hiện, hành động và các thay đổi trong hệ thống." kind="audit" count={!result.loading && !result.error && result.total != null ? `${result.total.toLocaleString('vi-VN')} hoạt động` : undefined} toolbar={<CollectionToolbar state={state} placeholder="Tìm người thực hiện hoặc hành động..." sorts={[{ value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' }]} filters={[
+    <AdminCollection title="Nhật ký hệ thống" kind="audit" count={!result.loading && !result.error && result.total != null ? `${result.total.toLocaleString('vi-VN')} hoạt động` : undefined} toolbar={<CollectionToolbar state={state} placeholder="Tìm người thực hiện hoặc hành động" sorts={[{ value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' }]} filters={[
       { key: 'action', label: 'Hành động', options: auditActionOptions },
       { key: 'role', label: 'Vai trò người thực hiện', options: [{ value: 'admin', label: 'Quản trị viên' }, { value: 'teacher', label: 'Giảng viên' }, { value: 'student', label: 'Sinh viên' }] },
       { key: 'from_time', label: 'Từ ngày', type: 'date', options: [] }, { key: 'to_time', label: 'Đến ngày', type: 'date', options: [] },

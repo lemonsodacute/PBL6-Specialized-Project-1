@@ -178,16 +178,16 @@ export default function MonitorCollection() {
               <thead><tr>
                 <th scope="col">Đề thi và lớp</th><th scope="col">Thời gian thi</th>
                 <th scope="col">Lượt làm</th><th scope="col">Đã nộp</th><th scope="col" title="Số lượt làm bài có cảnh báo">Có cảnh báo</th>
-                <th scope="col">Thao tác</th>
+                <th scope="col" aria-label="Thao tác" />
               </tr></thead>
               <tbody>{exams.map(exam => <ExamItem key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</tbody>
             </table>
           </div> : <div className={styles.grid}>{exams.map(exam => <ExamItem key={exam.id} exam={exam} phase={phase} refreshKey={refreshKey} />)}</div>}
         </section> : null;
       }) : <Card><EmptySearchState state={state} /></Card>}
-      <footer className={styles.footer}>
-        <span role="status">{result.total === null ? `Đã tải ${result.rows.length} kết quả` : `Hiển thị ${result.rows.length ? (page - 1) * limit + 1 : 0}–${result.rows.length ? (page - 1) * limit + result.rows.length : 0} trên ${total} kết quả`}</span>
-        {(total > 20 || limit > 20) && <label className={styles.pageSize}><Select aria-label="Số kết quả mỗi trang" value={state.values.limit} onChange={event => state.set('limit', event.target.value)}>{[20, 50, 100].map(size => <option key={size} value={size}>{size} / trang</option>)}</Select></label>}
+      <footer className={pages > 1 ? styles.footer : undefined}>
+        {/* Announced to screen readers only; drop styles.range to show it again. */}
+        <span className={styles.range} role="status">{result.total === null ? `Đã tải ${result.rows.length} kết quả` : `Hiển thị ${result.rows.length ? (page - 1) * limit + 1 : 0}–${result.rows.length ? (page - 1) * limit + result.rows.length : 0} trên ${total} kết quả`}</span>
         {pages > 1 && <nav className={styles.pagination} aria-label="Phân trang"><Button variant="outline" aria-label="Trang trước" disabled={page <= 1} onClick={() => state.set('page', String(page - 1))}>‹</Button>{pageNumbers.map((number, index) => <span key={number}>{index > 0 && number - pageNumbers[index - 1] > 1 && <span className={styles.ellipsis}>…</span>}<Button variant={number === page ? 'primary' : 'outline'} aria-label={`Trang ${number}`} aria-current={number === page ? 'page' : undefined} onClick={() => state.set('page', String(number))}>{number}</Button></span>)}<Button variant="outline" aria-label="Trang sau" disabled={page >= pages} onClick={() => state.set('page', String(page + 1))}>›</Button></nav>}
       </footer>
     </div>}

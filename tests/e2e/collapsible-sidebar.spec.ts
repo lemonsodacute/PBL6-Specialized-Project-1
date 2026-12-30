@@ -45,6 +45,8 @@ for(const role of ['student','teacher','admin'] as const)test(`${role}: collapse
   const home=sidebar(page).locator('nav a').first();const homeName=await home.innerText();const homeHref=await home.getAttribute('href');
   await page.screenshot({path:`artifacts/collapsible-sidebar/${role}-expanded.png`});
   await toggle.click();await collapsed(page);await width(page,80);
+  const centers=await sidebar(page).evaluate(rail=>['[aria-controls="workspace-sidebar"]','.brand','nav a'].map(selector=>{const box=rail.querySelector(selector)!.getBoundingClientRect();return box.left+box.width/2;}));
+  for(const center of centers)expect(Math.abs(center-centers[0])).toBeLessThanOrEqual(1);
   const expand=sidebar(page).getByRole('button',{name:'Hiện thanh điều hướng',exact:true});
   await expect(expand).toBeVisible();
   const expandBox=(await expand.boundingBox())!,rail=(await sidebar(page).boundingBox())!;

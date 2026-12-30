@@ -44,7 +44,7 @@ export default function KnowledgePage() {
     <AISupportTabs selected="knowledge" />
     <section className={styles.section} role="tabpanel" id={supportPanelId('knowledge')} aria-labelledby={supportTabId('knowledge')} tabIndex={0}>
     <AdminCollection title="Kho tri thức" description="Quản lý bài hướng dẫn hỗ trợ theo vai trò, danh mục và trạng thái sử dụng." kind="knowledge" count={!loading && !error ? `${library?.articles.length ?? 0} bài hướng dẫn` : undefined} toolbar={<>
-      <div className="admin-knowledge-filters"><label>Tìm tiêu đề / nội dung<Input type="search" placeholder="Nhập từ khóa…" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <div className="admin-knowledge-filters"><label>Tìm tiêu đề / nội dung<Input type="search" placeholder="Nhập từ khóa" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <label>Vai trò<Select value={role} onChange={e => { setRole(e.target.value); setCategory(''); }}><option value="">Tất cả</option><option value="student">Sinh viên</option><option value="teacher">Giảng viên</option></Select></label>
       <label>Danh mục<Select value={category} onChange={e => setCategory(e.target.value)}><option value="">Tất cả</option>{(role ? library?.categories[role] ?? [] : categories).map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></label>
       <label>Trạng thái<Select value={active} onChange={e => setActive(e.target.value)}><option value="">Tất cả</option><option value="true">Đang sử dụng</option><option value="false">Đã tạm ngưng</option></Select></label>
@@ -62,14 +62,11 @@ export default function KnowledgePage() {
         </tr>;
       })}</tbody></Table> : <div className="admin-list-empty"><Search size={22} aria-hidden="true" /><p>Không có bài hướng dẫn phù hợp.</p><p>Thử bỏ bớt từ khóa hoặc thay đổi vai trò, danh mục và trạng thái.</p></div>}
     </AdminCollection>
-    <details className="admin-knowledge-legend"><summary>Chú giải màu</summary>
-    <div className={styles.legend} role="group" aria-label="Chú giải màu tag"><strong>Chú giải màu</strong>
+    <div className={styles.legend} role="group" aria-label="Chú giải"><strong>Chú giải</strong>
       <div className={styles.legendGroup}><span>Vai trò:</span>{[['student', 'Sinh viên'], ['teacher', 'Giảng viên'], ['admin', 'Quản trị viên']].map(([value, label]) => <span className={styles.chip} style={tagStyle(value, 'role')} key={value}>{label}</span>)}</div>
       <div className={styles.legendGroup}><span>Danh mục:</span><span className={styles.chip} style={tagStyle('Thẻ sinh viên', 'category')}>Thẻ sinh viên</span></div>
       <div className={styles.legendGroup}><span>Trạng thái:</span><span className={styles.chip} style={tagStyle('active', 'status')}>Đang sử dụng</span><span className={styles.chip} style={tagStyle('inactive', 'status')}>Đã tạm ngưng</span></div>
-      <p>Viền và icon theo màu danh mục. Tag khác nhận màu cố định theo tên.</p>
     </div>
-    </details>
     </section>
     <Modal open={!!editing} title={editing?.id ? 'Sửa bài hướng dẫn' : 'Tạo bài hướng dẫn'} size="large" className={`${pageStyles.theme} ${styles.editor}`} onClose={() => { if (!busy) setEditing(null); }}>
       {editing && <form className={styles.editorForm} onSubmit={e => { e.preventDefault(); void save(); }}>

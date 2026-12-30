@@ -87,7 +87,7 @@ export default function ExamsPage() {
         : friendlyError(cause, 'Không thể thực hiện thao tác. Vui lòng thử lại.'));
     } finally { working.current = false; setActionSaving(false); }
   }
-  const toolbar = <CollectionToolbar mascot inlineActions={user?.role==='admin'} primaryFilterCount={user?.role==='admin'?2:undefined} actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại danh sách</Button><Button onClick={() => { setEditingId(undefined); setInitialSelection(undefined); setOpen(true); }}>+ Tạo đề thi</Button></>} state={collection} placeholder="Tìm đề thi..." sorts={[...commonSorts,{value:'start_time',label:'Thời gian bắt đầu'}]} filters={[
+  const toolbar = <CollectionToolbar mascot inlineActions={user?.role==='admin'} primaryFilterCount={user?.role==='admin'?2:undefined} actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại danh sách</Button><Button onClick={() => { setEditingId(undefined); setInitialSelection(undefined); setOpen(true); }}>+ Tạo đề thi</Button></>} state={collection} placeholder="Tìm đề thi" sorts={[...commonSorts,{value:'start_time',label:'Thời gian bắt đầu'}]} filters={[
       {key:'status',label:'Trạng thái',options:Object.entries(statusLabels).map(([value,label])=>({value,label}))},
       {key:'class_id',label:'Lớp được giao',source:'classes',options:[]},
       ...(user?.role==='admin'?[{key:'teacher_id',label:'Giảng viên',source:'teachers' as const,options:[]}]:[]),

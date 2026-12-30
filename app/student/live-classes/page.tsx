@@ -21,7 +21,7 @@ export default function StudentLiveClasses() {
     {error && <p className="classroom-alert" role="alert">{error}</p>}
     <Card className={styles.toolbarCard}>
       <CollectionToolbar actions={<Button className={styles.refresh} variant="outline" onClick={() => void load()}>Làm mới</Button>}
-        state={collection} placeholder="Tìm lớp hoặc buổi học..."
+        state={collection} placeholder="Tìm lớp hoặc buổi học"
         filters={[{key:'status',label:'Trạng thái',options:[{value:'scheduled',label:'Sắp diễn ra'},{value:'ongoing',label:'Đang diễn ra'},{value:'ended',label:'Đã kết thúc'},{value:'cancelled',label:'Đã hủy'}]}]}
         sorts={[{value:'active',label:'Đang học trước'},{value:'newest',label:'Lịch gần nhất'},{value:'oldest',label:'Lịch cũ nhất'}]} />
     </Card>

@@ -81,7 +81,7 @@ test('public content is server rendered with metadata, valid destinations and no
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', 'Nền tảng hỗ trợ quản lý bài thi, lớp học, xác minh danh tính và giám sát thi trực tuyến.');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByText('Giao diện minh họa', { exact: true })).toBeVisible();
+  await expect(page.getByText('Giám sát kỳ thi', { exact: true })).toBeVisible();
   const links = await page.locator('a').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')));
   for (const href of links) {
     expect(href).toBeTruthy();
@@ -92,6 +92,29 @@ test('public content is server rendered with metadata, valid destinations and no
   await context.close();
 });
 
+for (const width of [1440, 390]) test(`menu highlight follows the section in view at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await publicVisit(page);
+  const current = page.locator('#public-navigation a[aria-current]');
+  const expectCurrent = (label: string) => expect(current).toHaveText([label]);
+  const scrollToHeading = (id: string) => page.locator(id).evaluate(node => scrollTo({ top: node.getBoundingClientRect().top + scrollY - 150, behavior: 'instant' }));
+  await expectCurrent('Trang chủ');
+  for (const [id, label] of [
+    ['#features-title', 'Tính năng'], ['#roles-title', 'Tính năng'], ['#how-title', 'Cách hoạt động'],
+    ['#ai-title', 'Cách hoạt động'], ['#trust-title', 'Cách hoạt động'], ['#support-title', 'Hỗ trợ'],
+    ['#how-title', 'Cách hoạt động'], ['#features-title', 'Tính năng'],
+  ]) { await scrollToHeading(id); await expectCurrent(label); }
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  await expectCurrent('Hỗ trợ');
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await expectCurrent('Trang chủ');
+  for (const label of ['Cách hoạt động', 'Hỗ trợ', 'Tính năng', 'Trang chủ']) {
+    if (width === 390) await page.getByRole('button', { name: 'Mở menu' }).click();
+    await page.locator('#public-navigation').getByRole('link', { name: label, exact: true }).click();
+    await expectCurrent(label);
+  }
+});
+
 test('auth CTAs reach the existing login and registration forms', async ({ page }) => {
   await publicVisit(page);
   await page.getByRole('link', { name: 'Bắt đầu ngay', exact: true }).click();
@@ -99,7 +122,7 @@ test('auth CTAs reach the existing login and registration forms', async ({ page 
   await expect(page.getByRole('heading', { level: 1, name: 'Đăng ký', exact: true })).toBeVisible();
   await expect(page.getByLabel('Họ và tên', { exact: true })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Sinh viên', exact: true })).toBeChecked();
-  await page.getByRole('button', { name: 'Quay lại đăng nhập', exact: true }).click();
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
   await page.goto('/');
   await page.getByRole('banner').getByRole('link', { name: 'Đăng nhập', exact: true }).click();

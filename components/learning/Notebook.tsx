@@ -22,7 +22,7 @@ function NotebookCard({ question }: { question: NotebookQuestion }) {
     <h2>{question.content}</h2><QuestionImages images={question.images} attemptId={question.attempt_id} /><p><strong>Bạn đã chọn:</strong> {answerLabel(question, question.student_answer)}</p>
     <details><summary>Xem đáp án và giải thích</summary><div className={styles.section}><p><strong>Đáp án:</strong> {answerLabel(question, question.correct_answer)}</p><p className={styles.answer}>{question.explanation || 'Giảng viên chưa bổ sung lời giải.'}</p></div></details>
     <form className={styles.form} onSubmit={async event => { event.preventDefault(); setBusy(true); setError(''); setMessage(''); try { await learningApi.note(question, note, mastered); setMessage('Đã lưu ghi chú.'); } catch (cause) { setError(friendlyError(cause, 'Không lưu được ghi chú.')); } finally { setBusy(false); } }}>
-      <label>Ghi chú của bạn<textarea className={styles.textarea} maxLength={2000} value={note} onChange={event => setNote(event.target.value)} placeholder="Điểm cần nhớ để tránh mắc lại lỗi này…" /></label>
+      <label>Ghi chú của bạn<textarea className={styles.textarea} maxLength={2000} value={note} onChange={event => setNote(event.target.value)} placeholder="Điểm cần nhớ để tránh mắc lại lỗi này" /></label>
       <label className={styles.check}><input type="checkbox" checked={mastered} onChange={event => setMastered(event.target.checked)} />Đã nắm vững — bỏ qua khi tạo lượt luyện tập mới</label>
       <div className={styles.actions}><Button type="submit" variant="outline" loading={busy}>Lưu ghi chú</Button>{message && <span role="status" className={styles.success}>{message}</span>}</div>{error && <p role="alert" className={styles.error}>{error}</p>}
     </form>
@@ -41,7 +41,7 @@ export default function Notebook() {
     finally { setBusy(false); }
   }, []);
   return <div className={`workspace-page ${styles.page}`}>
-    <StudentPageHeader title="Sổ tay câu sai" /><p className={styles.intro}>Ôn lại câu trắc nghiệm làm sai hoặc bỏ trống từ những bài đã nộp và được phép công bố đáp án. Kết quả luyện tập được lưu riêng, không thay đổi điểm thi.</p>
+    <StudentPageHeader title="Sổ tay câu sai" />
     {error && <Card><p role="alert" className={styles.error}>{error}</p><Button variant="outline" onClick={() => setVersion(value => value+1)}>Tải lại</Button></Card>}
     {practice ? <>
       <div className={styles.toolbar}><h2>{practice.submitted_at ? `Kết quả: ${practice.correct_count} / ${practice.total} câu đúng` : `Luyện tập ${practice.total} câu`}</h2><Button variant="outline" disabled={busy} onClick={() => { setPractice(null); setVersion(value => value+1); }}>Về sổ tay</Button></div>

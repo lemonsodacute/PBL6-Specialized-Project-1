@@ -49,7 +49,7 @@ async function setup(page: Page) {
 
 test('reports filter uses real IDs, mixed-scale average and filtered CSV', async ({ page }) => {
   const state = await setup(page); await page.goto('/dashboard/reports');
-  await expect(page.getByText('82,84%', { exact: true })).toBeVisible();
+  await expect(page.getByText('8,28 / 10', { exact: true })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'TEST-A' })).toContainText('12,5 / 15');
   await expect(page.getByRole('row').filter({ hasText: 'TEST-B' })).toContainText('14 / 17');
   await page.getByLabel('Đề thi', { exact: true }).selectOption(examA);
@@ -71,11 +71,11 @@ test('reports filter uses real IDs, mixed-scale average and filtered CSV', async
 test('empty report has no demo rows, zero counts and no fake risk score', async ({ page }) => {
   const state = await setup(page); state.empty = true; await page.goto('/dashboard/reports');
   await expect(page.getByText('Chưa có kết quả bài thi.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('table', { name: 'Báo cáo bài thi' })).toHaveCount(0);
   await expect(page.getByText('Chưa ghi nhận vi phạm trong phạm vi đang chọn.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Xuất CSV' })).toBeDisabled();
   await expect(page.getByLabel('Thống kê báo cáo')).toContainText('0');
-  await expect(page.getByText(/Chưa có dữ liệu đánh giá rủi ro/)).toBeVisible();
+  await expect(page.getByText('0 bài có đánh giá rủi ro', { exact: true })).toBeVisible();
 });
 
 for (const status of [401, 403, 500]) test(`API ${status} hides data and allows retry`, async ({ page }) => {

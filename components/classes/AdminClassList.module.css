@@ -1,8 +1,6 @@
 .page { display:grid; gap:24px; --class-accent:var(--primary); }
-.page .header { display:flex; align-items:center; justify-content:space-between; gap:24px; margin:0; }
-.eyebrow { display:flex; align-items:center; gap:7px; color:var(--class-accent); font-size:11px; font-weight:700; letter-spacing:.1em; }
+.page .header { display:flex; align-items:center; justify-content:space-between; gap:24px; margin:0 0 -10px; }
 .page .header:global(.page-context) h1 { margin:8px 0; color:var(--text-primary); font-size:28px; line-height:1.3; font-weight:700; letter-spacing:-.7px; }
-.header p { margin:0; color:var(--text-secondary); font-size:14px; line-height:1.6; }
 .header .create { display:inline-flex; flex-shrink:0; align-items:center; gap:8px; min-height:44px; border-radius:12px; padding:0 18px; box-shadow:0 5px 12px color-mix(in srgb,var(--primary) 15%,transparent); }
 .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin:0; }
 .metric { display:flex; align-items:center; gap:16px; padding:20px; border:1px solid var(--border); border-radius:16px; background:var(--surface); }
@@ -14,7 +12,6 @@
 .page .collection { margin:0; padding:0; border-radius:18px; box-shadow:0 4px 20px rgb(12 58 63 / 3%); }
 .collectionHeading { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:24px 24px 0; }
 .collection .collectionHeading h2 { margin:0; font-size:17px; font-weight:700; line-height:1.5; }
-.collectionHeading p { margin:4px 0 0; color:var(--text-secondary); font-size:12px; }
 .total { flex-shrink:0; padding:6px 11px; border:1px solid var(--border); border-radius:8px; background:var(--surface-muted); color:var(--text-secondary); font-size:12px; font-weight:600; }
 .toolbar { padding:20px 24px 24px; }
 .toolbar fieldset[role='search'] { margin:0; padding:0; border:0; border-radius:0; background:transparent; gap:12px; }
@@ -23,6 +20,7 @@
 .toolbar :global(.ui-field) { border-radius:10px; background:var(--surface); font-size:13px; }
 .toolbar :global(.ui-button) { border-radius:10px; }
 .page .results > :global(.table-wrap) { max-height:none; overflow:visible; scrollbar-gutter:auto; border-radius:0; }
+.page .collection:not(:has(.footer nav)) .results > :global(.table-wrap) { overflow:clip; border-radius:0 0 17px 17px; }
 .page .results :global(.ui-table) { table-layout:fixed; min-width:0; }
 .page .results :global(.ui-table thead) { position:static; }
 .page .results :global(.ui-table) :is(th,td) { min-width:0; padding:18px 12px; text-align:left; border-color:var(--border); }
@@ -74,9 +72,8 @@
 }
 @media (max-width:767px) {
   .page { gap:18px; }
-  .page .header { align-items:flex-start; flex-wrap:wrap; gap:16px; }
+  .page .header { flex-wrap:wrap; gap:16px; }
   .page .header:global(.page-context) h1 { font-size:24px; }
-  .header p { font-size:13px; }
   .header .create { min-height:44px; }
   .metrics { gap:8px; }
   .metric { display:block; padding:12px 10px; border-radius:12px; }
@@ -84,8 +81,7 @@
   .metricIcon svg { width:17px; height:17px; }
   .metric dt { font-size:10px; min-height:30px; }
   .metric dd { font-size:23px; }
-  .collectionHeading { padding:18px 16px 0; align-items:flex-start; }
-  .collectionHeading p { line-height:1.6; }
+  .collectionHeading { padding:18px 16px 0; }
   .collection .collectionHeading h2 { font-size:16px; }
   .total { font-size:10px; padding:5px 8px; }
   .toolbar { padding:18px 16px; }

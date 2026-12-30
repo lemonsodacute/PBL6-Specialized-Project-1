@@ -63,7 +63,7 @@ export function TeacherResults({ examId }: { examId: string }) {
     
     {loading && <LoadingSkeleton rows={5} />}
     {error && <Card role="alert"><p>{error}</p><Button onClick={() => void load()}>Thử lại</Button></Card>}
-    <Card><CollectionToolbar actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại kết quả</Button><Button disabled={!report || loading || collection.pending} loading={exporting} onClick={() => void download()}>Xuất CSV</Button></>} state={collection} placeholder="Tìm theo tên hoặc MSSV..." filters={[
+    <Card><CollectionToolbar actions={<><Button variant="outline" loading={loading} onClick={() => void load()}>Tải lại kết quả</Button><Button disabled={!report || loading || collection.pending} loading={exporting} onClick={() => void download()}>Xuất CSV</Button></>} state={collection} placeholder="Tìm theo tên hoặc MSSV" filters={[
       {key:'status',label:'Trạng thái bài làm',options:Object.entries(resultStatusLabels).map(([value,label])=>({value,label}))},
       {key:'grading',label:'Chấm điểm',options:[{value:'pending',label:'Chờ chấm'},{value:'graded',label:'Đã chấm'}]},
     ]} sorts={[{value:'name',label:'Tên A–Z'},{value:'submitted',label:'Nộp gần nhất'},{value:'score_desc',label:'Điểm cao nhất'},{value:'score_asc',label:'Điểm thấp nhất'}]}/></Card>

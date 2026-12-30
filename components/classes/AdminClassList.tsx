@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowUpRight, BookOpen, CalendarDays, FileText, GraduationCap, Plus, Users } from 'lucide-react';
+import { ArrowUpRight, BookOpen, CalendarDays, FileText, Plus, Users } from 'lucide-react';
 import { ActionMenu, Button, Card, LoadingSkeleton, Table } from '@/components/ui';
 import { CollectionPagination, CollectionToolbar, EmptySearchState, commonSorts } from '@/components/collections/CollectionToolbar';
 import type { ClassCollectionListProps } from './ClassCollectionList';
@@ -21,7 +21,7 @@ export function AdminClassList({ state, rows, total, loading, error, onRetry, on
 
   return <div className={`workspace-page ${styles.page}`}>
     <header className={`page-context ${styles.header}`}>
-      <div><span className={styles.eyebrow}><GraduationCap size={16} aria-hidden="true" /> QUẢN LÝ ĐÀO TẠO</span><h1>Quản lý lớp học</h1><p>Tổ chức lớp học, phân công giảng viên và theo dõi hoạt động học tập.</p></div>
+      <div><h1>Quản lý lớp học</h1></div>
       <Link className={`ui-button ui-button-primary ${styles.create}`} href="/admin/classes/new"><Plus size={18} aria-hidden="true" />Tạo lớp học</Link>
     </header>
 
@@ -30,8 +30,8 @@ export function AdminClassList({ state, rows, total, loading, error, onRetry, on
     </div>)}</dl>
 
     <Card className={styles.collection}>
-      <div className={styles.collectionHeading}><div><h2>Danh sách lớp học</h2><p>Tìm và quản lý các lớp trong hệ thống.</p></div>{available && <span className={styles.total}>{total == null ? `${rows.length} lớp đã tải` : `${format(total)} lớp học`}</span>}</div>
-      <div className={styles.toolbar}><CollectionToolbar state={state} searchLabel="Tìm lớp học" placeholder="Tìm tên lớp hoặc mô tả..." sorts={commonSorts} filters={[{ key: 'teacher_id', label: 'Giảng viên', source: 'teachers', options: [] }]} /></div>
+      <div className={styles.collectionHeading}><div><h2>Danh sách lớp học</h2></div>{available && <span className={styles.total}>{total == null ? `${rows.length} lớp đã tải` : `${format(total)} lớp học`}</span>}</div>
+      <div className={styles.toolbar}><CollectionToolbar state={state} searchLabel="Tìm lớp học" placeholder="Tìm tên lớp hoặc mô tả" sorts={commonSorts} filters={[{ key: 'teacher_id', label: 'Giảng viên', source: 'teachers', options: [] }]} /></div>
       {error && <div className={styles.error} role="alert"><p>{error}</p><Button variant="outline" onClick={() => void onRetry()}>Thử lại</Button></div>}
       {loading ? <div className={styles.loading}><LoadingSkeleton rows={4} /></div> : !error && <>
         {rows.length ? <div className={styles.results}><Table label="Danh sách lớp học"><thead><tr><th scope="col">Lớp học</th><th scope="col">Giảng viên</th><th scope="col">Sinh viên</th><th scope="col">Đề thi</th><th scope="col">Ngày tạo</th><th scope="col">Thao tác</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}>

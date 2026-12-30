@@ -139,8 +139,10 @@
 @media(min-width:1024px){
   .shell .collapseToggle{display:inline-flex}
   .shell[data-sidebar-collapsed='true']{--workspace-sidebar-width:80px}
-  .shell[data-sidebar-collapsed='true'] .sidebarHeader{grid-template-columns:minmax(0, 1fr);justify-items:center}
-  .shell[data-sidebar-collapsed='true'] .collapseToggle{margin:0 auto}
+  .shell[data-sidebar-collapsed='true'] .sidebarHeader{--collapsed-header-gap:14px;grid-template-columns:minmax(0, 1fr);justify-items:center;gap:var(--collapsed-header-gap);margin-bottom:calc(var(--collapsed-header-gap) - 10px)}
+  /* The avatar row brings 6px of its own padding instead of the nav's 10px margin. */
+  .shell[data-role='student'][data-sidebar-collapsed='true'] .sidebarHeader{margin-bottom:calc(var(--collapsed-header-gap) - 6px)}
+  .shell[data-sidebar-collapsed='true'] .collapseToggle{display:flex;margin:0 auto}
   .shell:global(.app-shell)[data-sidebar-collapsed='true'] .sidebarHeader :global(.brand){width:44px;height:44px;padding:0;gap:0;font-size:0;border-radius:10px;background-image:url('/proctoowl-mark.svg');background-size:32px 32px;box-shadow:none;border:1px solid rgb(255 255 255 / 22%)}
   .shell[data-sidebar-collapsed='true'] :global(.sidebar .role-label){display:none}
   .shell:global(.app-shell)[data-sidebar-collapsed='true'] :global(.sidebar .student-profile){justify-content:center;padding:6px 0;border:0;border-bottom:1px solid var(--sidebar-selected);background:transparent;border-radius:0;gap:0;cursor:default}
@@ -157,6 +159,7 @@
 @media (min-width: 1024px) and (max-height: 842px) and (pointer: fine) {
   .shell[data-role='admin'] { --shell-nav-gap: 2px; --shell-nav-subitem-height: 32px; }
   .shell[data-role='admin'] .sidebarHeader { margin-bottom: 4px; }
+  .shell[data-role='admin'][data-sidebar-collapsed='true'] .sidebarHeader { margin-bottom: 10px; }
   .shell[data-role='admin'] :global(.sidebar .role-label) { display: none; }
   .shell[data-role='admin']:global(.app-shell) :global(.sidebar nav) { margin-block: 4px; }
   .shell[data-role='admin']:has(:global(.student-nav-children:not([hidden]))) {

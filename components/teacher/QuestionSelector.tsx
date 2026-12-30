@@ -83,7 +83,7 @@ export function QuestionSelector({ bankId, questions, selected, onChange, disabl
           picked.forEach(q => { rules.current[q.id] = { question_type: rule.question_type, difficulty: rule.difficulty_counts ? q.difficulty ?? undefined : rule.difficulty, topic: rule.topic_counts ? q.topic ?? undefined : rule.topic }; });
           add(picked); openPreview();
         }} /> : <>
-          {serverSource?<CollectionToolbar state={serverSource.state} disabled={busy} searchLabel="Tìm theo nội dung" placeholder="Tìm câu hỏi..." filters={[
+          {serverSource?<CollectionToolbar state={serverSource.state} disabled={busy} searchLabel="Tìm theo nội dung" placeholder="Tìm câu hỏi" filters={[
             {key:'type',label:'Loại câu hỏi',options:Object.entries(typeLabels).map(([value,label])=>({value,label}))},
             {key:'difficulty',label:'Độ khó',options:Object.entries(difficultyLabels).map(([value,label])=>({value,label}))},
             {key:'topic',label:'Chủ đề / chương',options:serverSource.topics.map(topic=>({value:topic,label:topic}))},

@@ -25,7 +25,7 @@ test('QA admin creates, edits, locks and reopens a student account', async ({ pa
   await dialog.getByRole('button', { name: 'Lưu', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 
-  const findUser = () => page.getByPlaceholder('Tìm người dùng...').fill(email);
+  const findUser = () => page.getByPlaceholder('Tìm người dùng').fill(email);
   const row = page.getByRole('row').filter({ hasText: email });
   await findUser();
   await expect(row).toContainText('QA Student');

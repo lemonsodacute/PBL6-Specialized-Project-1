@@ -1,7 +1,7 @@
 'use client';
 
 import Link, { useLinkStatus } from 'next/link';
-import { Menu, X, PanelLeftClose, PanelLeftOpen, GraduationCap, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Menu, X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { NavigationIcon } from './NavigationIcon';
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSupportChat } from '@/components/chat/SupportChatProvider';
@@ -35,6 +35,19 @@ export const teacherNavigation: NavItem[] = [
   { label: 'Phúc khảo & giải trình', href: '/dashboard/reviews' },
 ];
 
+// Names match the student menu; nested routes keep their section's name.
+const studentPageNames: NavItem[] = [
+  { label: 'Lớp học phần', href: '/student/classes' }, { label: 'Lớp học trực tuyến', href: '/student/live-classes' },
+  { label: 'Lớp học trực tuyến', href: '/live-class' }, { label: 'Làm kiểm tra', href: '/student/exams' },
+  { label: 'Kết quả bài làm', href: '/student/attempts' }, { label: 'Lịch sử làm bài', href: '/student/history' },
+  { label: 'Điểm số / Kết quả', href: '/student/grades' }, { label: 'Sổ tay câu sai', href: '/student/notebook' },
+  { label: 'Phúc khảo & giải trình', href: '/student/reviews' }, { label: 'Hồ sơ sinh viên', href: '/student/profile' },
+  { label: 'Cài đặt', href: settingsRoute('student') }, { label: 'Trợ giúp', href: helpRoute('student') },
+  { label: 'Thông báo', href: '/notifications' },
+];
+const studentPageName = (pathname: string): string =>
+  studentPageNames.find(item => pathname === item.href || pathname.startsWith(`${item.href}/`))?.label ?? 'Trang chủ';
+
 type ShellUser = AvatarUser & { email: string; role: string };
 function NavigationPending() {
   const { pending } = useLinkStatus();
@@ -53,7 +66,7 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
     ? 'analytics'
     : !student && !/^\/dashboard\/question-banks\/[^/]+\/documents(\/|$)/.test(pathname) && /^\/dashboard\/(question-banks|oral-grading|exams\/[^/]+\/grade)(\/|$)/.test(pathname) ? 'productivity' : 'learning';
   const { count: chatUnread } = useSupportChat();
-  const area = student ? 'Khu vực sinh viên' : user.role === 'admin' ? 'Khu vực quản trị' : 'Khu vực giảng dạy';
+  const area = user.role === 'admin' ? 'Khu vực quản trị' : 'Khu vực giảng dạy';
   const items = user.role === 'admin' ? adminNavItems : navigation ?? teacherNavigation;
   const teacherSection = teacher ? [
     ...teacherNavigation,
@@ -70,7 +83,7 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
     {href:helpRoute('admin'),label:'Trợ giúp'},
     {href:'/notifications',label:'Thông báo'},
   ].find(item=>isAdminNavItemActive(item,pathname))?.label??'Tổng quan hệ thống' : '';
-  const currentSection = admin ? adminSection : teacherSection;
+  const currentSection = admin ? adminSection : teacher ? teacherSection : studentPageName(pathname);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [preferenceReady, setPreferenceReady] = useState(false);
@@ -154,11 +167,9 @@ export function WorkspaceShell({ children, user, navigation, contentClassName = 
         <button type="button" className="icon-button shell-menu-button" disabled={!preferenceReady} aria-label="Mở menu" aria-expanded={open} aria-controls="workspace-sidebar" onClick={() => setOpen(true)}>
           <Menu size={20} aria-hidden="true" />
         </button>
-        {contextHeader?<nav className={teacherStyles.context} aria-label="Vị trí hiện tại">
-          <Link className="topbar-title" href="/dashboard" prefetch={true}>{admin?<ShieldCheck size={23} aria-hidden="true"/>:<GraduationCap size={23} aria-hidden="true"/>}<span>{area}</span></Link>
-          <ArrowRight className={teacherStyles.contextArrow} size={17} aria-hidden="true"/>
+        <nav className={teacherStyles.context} aria-label="Vị trí hiện tại">
           <span className={teacherStyles.currentPage} aria-current="page" title={currentSection}>{currentSection}</span>
-        </nav>:<div className="topbar-title">{area}</div>}
+        </nav>
         <div className="header-actions"><ThemeToggle />{showNotifications && <NotificationBell />}<AccountMenu user={user} onLogout={() => { logout(); router.push('/login'); }} /></div>
       </header>}
       <main id="main-content" tabIndex={-1} className={`shell-content ${contentClassName}`}>{children}</main>

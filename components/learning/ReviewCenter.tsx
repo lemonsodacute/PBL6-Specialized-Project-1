@@ -31,7 +31,7 @@ function ReviewCard({ review, managed, refresh }: { review: Review; managed: boo
         {review.kind === 'GRADE' && decision === 'ACCEPTED' && <label>Điểm sau phúc khảo<Input required type="number" min={0} max={Number(review.max_points)} step="0.01" value={points} onChange={event => setPoints(event.target.value)} /></label>}
       </div>
       {review.object_event_type && decision === 'ACCEPTED' && <ObjectCorrectionSelect eventType={review.object_event_type} value={correction} onChange={setCorrection} disabled={busy} />}
-      <label>Phản hồi cho sinh viên<textarea className={styles.textarea} required minLength={5} maxLength={4000} value={response} onChange={event => setResponse(event.target.value)} placeholder="Giải thích kết luận và căn cứ xem xét…" /></label>
+      <label>Phản hồi cho sinh viên<textarea className={styles.textarea} required minLength={5} maxLength={4000} value={response} onChange={event => setResponse(event.target.value)} placeholder="Giải thích kết luận và căn cứ xem xét" /></label>
       {review.kind === 'PROCTOR' && <p className={styles.meta}>Chấp nhận giải trình sẽ hủy lỗi cho sinh viên. Chọn vật thể thực tế nếu cần ghi nhận nhãn sửa cho AI. Nếu cần mở lại bài thi, thực hiện trong màn hình giám sát.</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}<Button type="submit" loading={busy} disabled={response.trim().length < 5}>Lưu kết luận</Button>
     </form>}

@@ -67,7 +67,7 @@ for(const width of [1440,1024,768,390])for(const theme of ['light','dark']as con
   const heading=page.getByRole('heading',{level:1}), visual=page.locator('figure');await expect(heading).toHaveText(/Giám thị AI\s*không bao giờ\s*chớp mắt\./);
   await expect(page.getByRole('banner').getByRole('link',{name:'ProctoOwl — Trang chủ'})).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/AI PROCTO|AI Proctoring|Bảng giá|testimonial|10K|50M|Dùng thử miễn phí/);
-  await expect(page.locator('figure')).toContainText('Giao diện minh họa');
+  await expect(page.locator('figure')).toContainText('Giám sát kỳ thi');
   await expect(page.locator('figure')).toContainText('Không phải dữ liệu phiên thi thực tế');
   await expect(page.locator('figure')).toContainText('Giảng viên xem xét và đưa ra quyết định');
   await expect(visual.locator('[class*="previewGrid"] > div')).toHaveCount(8);

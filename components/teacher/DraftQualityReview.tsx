@@ -104,7 +104,7 @@ export function DraftQualityReview({ path, initial, disabled, onSaved, onSavingC
       <label>Lý do (tùy chọn)<Select disabled={busy} value={feedback.reason ?? ''} onChange={event => void persist({ reason: event.target.value || null, reason_note: null })}>
         <option value="">Không có</option>{Object.entries(reasons).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
       </Select></label>
-      {feedback.reason === 'other' && <label>Mô tả lý do<Textarea placeholder="Mô tả lý do…" maxLength={2000} rows={3} value={feedback.reason_note ?? ''}
+      {feedback.reason === 'other' && <label>Mô tả lý do<Textarea placeholder="Mô tả lý do" maxLength={2000} rows={3} value={feedback.reason_note ?? ''}
         onChange={event => updateNote(event.target.value)} onBlur={() => { if (note.current !== undefined) void persist({}); }} /></label>}
     </fieldset>
     <fieldset className="draft-quality-section draft-review-decision" disabled={disabled}>

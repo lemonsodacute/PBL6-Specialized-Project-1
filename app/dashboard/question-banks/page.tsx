@@ -46,7 +46,7 @@ export default function QuestionBanksPage() {
   return <div className={`workspace-page question-bank-page ${styles.page}`}>
     {notice && <p role="status" className={styles.notice}>{notice}</p>}
     {(error || loadError) && !action && <Card role="alert"><p>{error || loadError}</p><Button variant="warning" onClick={() => void load()}>Tải lại</Button></Card>}
-    <Card className={styles.toolbarCard}><CollectionToolbar actions={<Button aria-label="+ Tạo ngân hàng" disabled={saving} onClick={() => open('create')}><Plus size={19} aria-hidden="true" />Tạo ngân hàng</Button>} state={collection} searchLabel="Tìm ngân hàng câu hỏi" placeholder="Nhập tên hoặc mô tả ngân hàng..." sorts={commonSorts}/></Card>
+    <Card className={styles.toolbarCard}><CollectionToolbar actions={<Button aria-label="+ Tạo ngân hàng" disabled={saving} onClick={() => open('create')}><Plus size={19} aria-hidden="true" />Tạo ngân hàng</Button>} state={collection} searchLabel="Tìm ngân hàng câu hỏi" placeholder="Nhập tên hoặc mô tả ngân hàng" sorts={commonSorts}/></Card>
     <div className={styles.listHeading}><h1>Danh sách ngân hàng</h1>{!loading && !loadError && <p>{(total ?? banks.length).toLocaleString('vi-VN')} ngân hàng · {questionsCount.toLocaleString('vi-VN')} câu hỏi{partialList ? ' trên trang' : ''}</p>}</div>
     {loading ? <LoadingSkeleton rows={3} /> : !banks.length && !error && !loadError
       ? <EmptySearchState mascot state={collection}/>

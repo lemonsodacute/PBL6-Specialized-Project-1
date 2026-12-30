@@ -44,7 +44,7 @@ export default function LessonSummary({ recordingId, onSeek }: { recordingId: st
       }}>
         <label>Nguồn nội dung<Select value={source} onChange={event => setSource(event.target.value as typeof source)}><option value="recording">Âm thanh từ bản ghi</option><option value="transcript">Nhập bản chép lời</option></Select></label>
         {source === 'recording' && !detail.audio_available && <p className={styles.meta}>Máy chủ chưa có bộ xử lý âm thanh FFmpeg. Bạn có thể chọn “Nhập bản chép lời” để tạo tóm tắt.</p>}
-        {source === 'transcript' && <label>Bản chép lời<textarea className={styles.textarea} rows={8} required minLength={30} maxLength={200000} value={transcript} onChange={event => setTranscript(event.target.value)} placeholder="Dán bản chép lời thực tế. Nếu có mốc thời gian, dùng dạng [120s] nội dung…" /></label>}
+        {source === 'transcript' && <label>Bản chép lời<textarea className={styles.textarea} rows={8} required minLength={30} maxLength={200000} value={transcript} onChange={event => setTranscript(event.target.value)} placeholder="Dán bản chép lời thực tế. Nếu có mốc thời gian, dùng dạng [120s] nội dung" /></label>}
         {!detail.can_generate && <p className={styles.error}>Dịch vụ AI chưa được cấu hình trên máy chủ.</p>}
         {content && <p className={styles.meta}>Tạo lại sẽ thay nội dung hiện tại bằng bản nháp mới và cần duyệt lại trước khi chia sẻ.</p>}
         <Button type="submit" loading={busy} disabled={!detail.can_generate || source === 'recording' && !detail.audio_available || source === 'transcript' && transcript.trim().length < 30}>{content ? 'Tạo lại bản nháp' : 'Tạo tóm tắt'}</Button>

@@ -246,13 +246,13 @@ export function PublicHero({ children }: { children: ReactNode }) {
         <ProctoOwlArtwork idPrefix={uid} eyeOrigins={origins} pupils={pupils} />
       </svg>
       <div ref={preview} className={styles.monitorPreview}>
-        <div className={styles.previewTopbar}><span><MonitorCheck size={19} aria-hidden="true" />Giám sát kỳ thi</span><span className={styles.previewLabel}>Giao diện minh họa</span></div>
+        <div className={styles.previewTopbar}><span><MonitorCheck size={19} aria-hidden="true" />Giám sát kỳ thi</span></div>
         <div className={styles.previewBody}>
           <PreviewStudents />
           <div className={styles.previewReview}>
-            <div className={styles.previewEvent}><span className={styles.previewEventIcon}><ScanFace size={17} aria-hidden="true"/></span><h2>Thí sinh D</h2><span className={styles.previewExample}>Cần xem lại</span></div>
-            <p className={styles.previewScenario}>Phát hiện nhiều khuôn mặt trong khung hình.</p>
-            <div className={styles.previewReviewFooter}><span>Giảng viên xem lại sự kiện</span><a href="#tinh-nang">Tìm hiểu tính năng<ArrowRight size={13} aria-hidden="true"/></a></div>
+            <div className={styles.previewEvent}><span className={styles.previewEventIcon}><ScanFace size={17} aria-hidden="true"/></span><h2>Thí sinh D</h2></div>
+            <p className={styles.previewScenario}>Cảnh báo phát hiện gian lận trong khung hình</p>
+            <div className={styles.previewReviewFooter}><a href="#tinh-nang">Tìm hiểu tính năng<ArrowRight size={13} aria-hidden="true"/></a></div>
           </div>
         </div>
       </div>

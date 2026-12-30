@@ -19,13 +19,6 @@
   letter-spacing: -.02em;
 }
 
-.subtitle {
-  margin: -4px 0 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
 .stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -216,7 +209,6 @@
   box-shadow: none;
 }
 
-:global(html[data-theme='dark']) .page .subtitle,
 :global(html[data-theme='dark']) .tableCard :global(.ui-table tbody td) {
   font-size: 13px;
   line-height: 1.45;

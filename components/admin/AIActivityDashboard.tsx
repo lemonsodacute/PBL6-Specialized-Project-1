@@ -182,7 +182,7 @@ export default function AIActivityDashboard() {
             ? <DonutChart label="Kết quả tạo câu hỏi" totalLabel="Lượt xử lý" items={outcomes} />
             : <ChartEmpty detail="Chưa có lượt tạo câu hỏi trong khoảng đã chọn." />}
         </ChartCard>
-        <ChartCard title="Kết quả hỗ trợ" description="Phiên hỗ trợ và phản hồi trong kỳ" footer="Phiên đã phản hồi giải quyết và phiên chuyển quản trị viên có thể trùng nhau; không cộng các nhóm thành tổng.">
+        <ChartCard title="Kết quả hỗ trợ" description="Phiên hỗ trợ và phản hồi trong kỳ">
           <BarChart label="Kết quả hỗ trợ trong kỳ" items={supportOutcomes} />
         </ChartCard>
       </div>
@@ -252,10 +252,9 @@ export default function AIActivityDashboard() {
           {numberOf(s,'average_response_latency_ms') != null && <div><dt>Độ trễ phản hồi hỗ trợ trung bình</dt><dd>{count(numberOf(s,'average_response_latency_ms')!)} ms</dd></div>}
         </dl>
         <MetricBar label="Đọc dữ liệu có cấu trúc thành công" value={rateOf(q.structured_parse_success_rate)} tone="info" />
-        <p className={styles.note}>Phân tích ảnh chưa có nhãn đánh giá thực tế.</p>
       </>}{error && <dl className={styles.diagnostics}><div><dt>Yêu cầu dữ liệu / xuất tệp</dt><dd>{error.message}</dd></div>{error.status != null && <div><dt>HTTP</dt><dd>{error.status}</dd></div>}{error.code && <div><dt>Mã lỗi</dt><dd><code>{error.code}</code></dd></div>}</dl>}</div>
     </details>}
-    <p className={styles.footerNote}><Sparkles size={14} aria-hidden="true" />{demo ? 'Các số liệu mô phỏng được tách riêng khỏi lịch sử thật.' : 'Các tỷ lệ được tính trên số mẫu đã ghi nhận.'}</p>
+    {demo && <p className={styles.footerNote}><Sparkles size={14} aria-hidden="true" />Các số liệu mô phỏng được tách riêng khỏi lịch sử thật.</p>}
     </div>
   </div>;
 }

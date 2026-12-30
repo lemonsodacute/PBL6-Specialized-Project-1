@@ -109,7 +109,7 @@ export function ExamMonitoringReport({ examId, attemptId }: { examId: string; at
             <span>{studentId ? data.attempts[0]?.student.full_name : `${data.total_attempts} lượt làm bài`}</span>
           </div>
           <div className={styles.filters} role="search" aria-label="Lọc lượt thi">
-            <div className={styles.searchField}><Search size={17} aria-hidden="true"/><Input type="search" value={query} aria-label="Tìm theo tên hoặc MSSV" placeholder="Tìm theo tên hoặc MSSV..." onChange={e => setQuery(e.target.value)}/></div>
+            <div className={styles.searchField}><Search size={17} aria-hidden="true"/><Input type="search" value={query} aria-label="Tìm theo tên hoặc MSSV" placeholder="Tìm theo tên hoặc MSSV" onChange={e => setQuery(e.target.value)}/></div>
             <Select aria-label="Lọc cảnh báo" value={filter} onChange={e => { setFilter(e.target.value); setPage(1); }}><option value="all">Tất cả sinh viên</option><option value="with_alerts">Có cảnh báo</option><option value="unresolved">Chưa xử lý</option><option value="confirmed">Đã xác nhận</option><option value="dismissed">Đã bỏ qua</option></Select>
             <Select aria-label="Mức cảnh báo cao nhất" value={severity} onChange={e => { setSeverity(e.target.value); setPage(1); }}><option value="">Tất cả mức độ</option>{Object.entries(severityLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</Select>
             <Button className={styles.refresh} variant="outline" disabled={loading} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/>Làm mới</Button>

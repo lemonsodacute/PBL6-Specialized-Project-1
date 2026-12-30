@@ -71,11 +71,11 @@ function StandardOverview() {
       </div>
       <OverviewAnalytics key={user?.id} refreshKey={reload} />
       <div className="overview-grid">
-        <Card borderRole="exams"><div className="card-toolbar"><div><h2>Đề thi đang mở</h2><p>Truy cập nhanh đề đã xuất bản và đang diễn ra.</p></div><Link className="table-link" href="/dashboard/exams">Xem tất cả</Link></div>
+        <Card borderRole="exams"><div className="card-toolbar"><div><h2>Đề thi đang mở</h2></div><Link className="table-link" href="/dashboard/exams">Xem tất cả</Link></div>
           {openExams.length ? <div className="overview-list">{openExams.slice(0, 3).map(exam => <Link className="overview-list-row" key={exam.id} href={`/dashboard/exams/${exam.id}`}><span><strong>{exam.title}</strong><small>{exam.duration_minutes} phút</small></span><Badge tone="info">{exam.status === 'ongoing' ? 'Đang diễn ra' : 'Đã xuất bản'}</Badge></Link>)}</div>
             : <EmptyState mascot title="Chưa có đề thi đang mở">Các đề đã xuất bản hoặc đang diễn ra sẽ xuất hiện tại đây.</EmptyState>}
         </Card>
-        <Card borderRole={admin ? 'users' : 'warning'}><div className="card-toolbar"><div><h2>{admin ? 'Quản trị nhanh' : 'Giám sát bài thi'}</h2><p>{admin ? 'Truy cập các khu vực quản lý hệ thống.' : 'Theo dõi từng phòng thi và các cảnh báo đã ghi nhận.'}</p></div><Link className="ui-button ui-button-primary" href={admin ? '/dashboard/users' : '/dashboard/exams'}>{admin ? 'Quản lý người dùng' : 'Mở danh sách đề thi'}</Link></div>
+        <Card borderRole={admin ? 'users' : 'warning'}><div className="card-toolbar"><div><h2>{admin ? 'Quản trị nhanh' : 'Giám sát bài thi'}</h2>{admin && <p>Truy cập các khu vực quản lý hệ thống.</p>}</div><Link className="ui-button ui-button-primary" href={admin ? '/dashboard/users' : '/dashboard/exams'}>{admin ? 'Quản lý người dùng' : 'Mở danh sách đề thi'}</Link></div>
           <div className="activity-list">
             <Link className="activity-row" href={admin ? '/admin/classes' : '/dashboard/classes'}><span>Lớp học</span><ArrowRight size={18} aria-hidden="true" /></Link>
             <Link className="activity-row" href={admin ? '/dashboard/users' : '/dashboard/monitor'}><span>{admin ? 'Người dùng' : 'Mở giám sát'}</span><ArrowRight size={18} aria-hidden="true" /></Link>

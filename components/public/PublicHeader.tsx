@@ -12,8 +12,35 @@ const links = [
   { href: '#ho-tro', label: 'Hỗ trợ' },
 ];
 
+// A section becomes current once its top passes this share of the viewport.
+const READING_LINE = 0.4;
+
+/** The last menu section above the reading line; sections without a link keep the previous one. */
+function useCurrentSection() {
+  const [current, setCurrent] = useState(links[0].href);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+      const passed = links.filter(link => {
+        const section = document.querySelector(link.href);
+        return section && section.getBoundingClientRect().top <= innerHeight * READING_LINE;
+      });
+      setCurrent((atBottom ? links : passed).at(-1)?.href ?? links[0].href);
+    };
+    const schedule = () => { frame ||= requestAnimationFrame(update); };
+    schedule();
+    addEventListener('scroll', schedule, { passive: true });
+    addEventListener('resize', schedule);
+    return () => { cancelAnimationFrame(frame); removeEventListener('scroll', schedule); removeEventListener('resize', schedule); };
+  }, []);
+  return current;
+}
+
 export function PublicHeader() {
   const [open, setOpen] = useState(false);
+  const current = useCurrentSection();
   const header = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -41,7 +68,7 @@ export function PublicHeader() {
     <div className={`${styles.container} ${styles.headerInner}`}>
       <PublicBrand />
       <nav ref={navigation} id="public-navigation" aria-label="Điều hướng trang chủ" className={`${styles.navigation} ${open ? styles.navigationOpen : ''}`} onClick={() => setOpen(false)}>
-        {links.map(link => <a key={link.href} href={link.href} aria-current={link.href === '#trang-chu' ? 'page' : undefined}>{link.label}</a>)}
+        {links.map(link => <a key={link.href} href={link.href} aria-current={link.href === current ? 'location' : undefined}>{link.label}</a>)}
         <a className={`${styles.button} ${styles.primaryButton} ${styles.mobileRegister}`} href="/login?mode=register">Đăng ký</a>
       </nav>
       <div className={styles.headerActions}>

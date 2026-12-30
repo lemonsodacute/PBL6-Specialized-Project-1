@@ -299,7 +299,7 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
     {terminal && <div className={styles.supportActions}><p>{session.status === 'RESOLVED_BY_AI' ? 'Vấn đề đã được đánh dấu là đã giải quyết.' : 'Cuộc trò chuyện này đã kết thúc.'}</p>
       <Button size="sm" disabled={busy || loading} onClick={requestNew}>{session.status === 'RESOLVED_BY_AI' ? 'Bắt đầu câu hỏi mới' : 'Bắt đầu cuộc trò chuyện mới'}</Button></div>}
     {active && !blocked && <form className={styles.composer} onSubmit={e => { e.preventDefault(); if (draft.trim()) void act('message'); }}>
-      <div className={styles.composeRow}><textarea aria-label="Nhập vấn đề của bạn" placeholder="Hỏi bất cứ điều gì — học tập, code, giải bài hoặc hỗ trợ ProctoOwl..." rows={2} maxLength={2000}
+      <div className={styles.composeRow}><textarea aria-label="Nhập vấn đề của bạn" placeholder="Hỏi bất cứ điều gì — học tập, code, giải bài hoặc hỗ trợ ProctoOwl" rows={2} maxLength={2000}
         disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (draft.trim()) void act('message'); } }} />
         {busy && pendingUserText ? <Button type="button" variant="outline" onClick={stopStreaming} aria-label="Dừng tạo phản hồi"><Square size={14} aria-hidden="true" /> Dừng</Button>
           : <Button type="submit" loading={busy} disabled={!draft.trim()}>Gửi</Button>}</div>

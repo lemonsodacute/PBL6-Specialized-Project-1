@@ -53,6 +53,16 @@ def aggregate(rows: list[dict], single_exam: bool) -> dict:
             'average_risk_score': average(risks), 'risk_scored_attempts': len(risks),
             'attempt_count': len(rows)}
 
+def _report_exams(db: Session, exams) -> list[dict]:
+    assignments = db.execute(select(ExamAssignment.exam_id, Class.id, Class.name)
+                            .join(Class, Class.id == ExamAssignment.class_id)
+                            .where(ExamAssignment.exam_id.in_([exam.id for exam in exams]))).all() if exams else []
+    classes = {}
+    for eid, cid, name in assignments:
+        classes.setdefault(eid, []).append({'id': cid, 'name': name})
+    return [{'id': exam.id, 'title': exam.title, 'classes': classes.get(exam.id, [])} for exam in exams]
+
+
 def reports_overview(db: Session, user: User, exam_id: UUID | None = None,params=None,status=None,risk_min=None,has_risk=None) -> dict:
     # Match the existing exam-management permission: creator manages the exam;
     # assigned class/direct students and historical participants belong to that exam.
@@ -65,10 +75,13 @@ def reports_overview(db: Session, user: User, exam_id: UUID | None = None,params
     if params is not None and (params.page is not None or params.q or status or risk_min is not None or has_risk is not None):
         from app.services.report_collections import filtered_reports
         summary,rows,meta,trend=filtered_reports(db,user,exam_id,params,status,risk_min,has_risk)
-        exams=db.scalars(query.order_by(Exam.created_at.desc(),Exam.id).limit(20)).all()
+        exam_query = query.order_by(Exam.created_at.desc(), Exam.id)
+        if user.role == UserRole.admin:
+            exam_query = exam_query.limit(20)
+        exams = db.scalars(exam_query).all()
         if exam_id and not any(exam.id==exam_id for exam in exams):
             exams.append(_exam_for_user(exam_id,db,user))
-        return {'exams':[{'id':exam.id,'title':exam.title,'classes':[]} for exam in exams],
+        return {'exams':_report_exams(db, exams),
                 'exam_id':exam_id,'completed_statuses':list(TERMINAL),'summary':summary,'submission_trend':trend,'results':rows,'meta':meta}
     exams = db.scalars(query.order_by(Exam.created_at.desc(), Exam.id)).all()
     selected = [exam for exam in exams if exam_id is None or exam.id == exam_id]
@@ -87,16 +100,10 @@ def reports_overview(db: Session, user: User, exam_id: UUID | None = None,params
     exam_map = {exam.id: exam for exam in selected}
     rows = [{**saved_attempt(attempt, users.get(attempt.student_id), telemetry[attempt.id]),
              'exam_id': attempt.exam_id, 'exam_title': exam_map[attempt.exam_id].title} for attempt in attempts]
-    assignments = db.execute(select(ExamAssignment.exam_id, Class.id, Class.name)
-                            .join(Class, Class.id == ExamAssignment.class_id)
-                            .where(ExamAssignment.exam_id.in_([exam.id for exam in exams]))).all() if exams else []
-    classes = {}
-    for eid, cid, name in assignments:
-        classes.setdefault(eid, []).append({'id': cid, 'name': name})
     from app.services.report_collections import trend_from_timestamps
     trend = trend_from_timestamps(row['submitted_at'] for row in rows
                                   if row['status'] in TERMINAL)
-    return {'exams': [{'id': exam.id, 'title': exam.title, 'classes': classes.get(exam.id, [])} for exam in exams],
+    return {'exams': _report_exams(db, exams),
             'exam_id': exam_id, 'completed_statuses': list(TERMINAL),
             'summary': aggregate(rows, exam_id is not None), 'submission_trend': trend, 'results': rows}
 

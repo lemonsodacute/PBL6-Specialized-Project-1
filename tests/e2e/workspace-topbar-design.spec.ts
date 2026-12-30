@@ -4,7 +4,6 @@ import { fixtureUser } from './ui-fixtures';
 
 const roles = ['student', 'teacher', 'admin'] as const;
 const routes = { student: '/student/live-classes', teacher: '/dashboard/classes', admin: '/admin/settings' };
-const areas = { student: 'Khu vực sinh viên', teacher: 'Khu vực giảng dạy', admin: 'Khu vực quản trị' };
 
 async function setup(page: Page, role: typeof roles[number], notificationCount = 2) {
   await classPagesSession(page, role);
@@ -61,14 +60,14 @@ for (const role of roles) for (const theme of ['light', 'dark'] as const) {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(routes[role], { waitUntil: 'domcontentloaded' });
-    const bar = page.locator('header.topbar'), badge = bar.locator('.topbar-title');
+    const bar = page.locator('header.topbar');
     const bell = bar.getByRole('button', { name: 'Thông báo, 2 chưa đọc', exact: true });
     const account = bar.getByRole('button', { name: `Tài khoản của ${fixtureUser.full_name}`, exact: true });
     await expect(bell).toBeVisible({ timeout: 30000 });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(badge).toHaveText(areas[role]);
+    await expect(bar.getByText(/Khu vực/)).toHaveCount(0);
     await expect(bell.locator('.notification-count')).toHaveText('2');
-    for (const control of [badge, bell, account]) {
+    for (const control of [bell, account]) {
       await checkContrast(control);
     }
     if (theme === 'dark') {
@@ -85,12 +84,11 @@ for (const role of roles) for (const theme of ['light', 'dark'] as const) {
       const mobile = width < 640;
       await expect(bar).toHaveCSS('height', mobile ? '56px' : '58px');
       await expect(bar).toHaveCSS('border-radius', '18px');
-      const { barBox, bellBox, accountBox, menuBox, roleBox } = await bar.evaluate(el => ({
+      const { barBox, bellBox, accountBox, menuBox } = await bar.evaluate(el => ({
         barBox: el.getBoundingClientRect().toJSON(),
         bellBox: el.querySelector('.notification-bell')!.getBoundingClientRect().toJSON(),
         accountBox: el.querySelector('.topbar-user > button')!.getBoundingClientRect().toJSON(),
         menuBox: el.querySelector('.shell-menu-button')!.getBoundingClientRect().toJSON(),
-        roleBox: el.querySelector('.topbar-title')!.getBoundingClientRect().toJSON(),
       }));
       expect(barBox.left).toBeGreaterThanOrEqual(0);
       expect(barBox.right).toBeLessThanOrEqual(width);
@@ -104,12 +102,7 @@ for (const role of roles) for (const theme of ['light', 'dark'] as const) {
         expect(box.left).toBeGreaterThanOrEqual(barBox.left);
         expect(box.right).toBeLessThanOrEqual(barBox.right);
       }
-      if (mobile && role !== 'student') await expect(badge).toBeHidden();
-      else {
-        expect(roleBox.left).toBeGreaterThanOrEqual(barBox.left);
-        expect(roleBox.right + 8).toBeLessThanOrEqual(bellBox.left);
-        expect(roleBox.height).toBeLessThanOrEqual(barBox.height - 10);
-      }
+      expect(barBox.right - accountBox.right).toBeLessThanOrEqual(24);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (width === 1440 || width === 390) {
         await bar.screenshot({
@@ -205,3 +198,24 @@ for (const role of roles) for (const width of [1440, 390, 320]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+test('student topbar names the current page like the other roles', async ({ page }) => {
+  test.setTimeout(120000);
+  await setup(page, 'student');
+  const names = {
+    '/student': 'Trang chủ', '/student/classes': 'Lớp học phần', '/student/live-classes': 'Lớp học trực tuyến',
+    '/student/exams': 'Làm kiểm tra', '/student/history': 'Lịch sử làm bài', '/student/grades': 'Điểm số / Kết quả',
+    '/student/notebook': 'Sổ tay câu sai', '/student/reviews': 'Phúc khảo & giải trình', '/student/profile': 'Hồ sơ sinh viên',
+    '/student/settings': 'Cài đặt', '/student/help': 'Trợ giúp', '/notifications': 'Thông báo',
+  };
+  for (const [path, name] of Object.entries(names)) {
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    const current = page.getByRole('navigation', { name: 'Vị trí hiện tại', exact: true }).locator('[aria-current="page"]');
+    await expect(current).toHaveText(name, { timeout: 30000 });
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(current).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});

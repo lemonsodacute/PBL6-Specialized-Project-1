@@ -15,8 +15,15 @@ async function fillRegistration(page: Page) {
 test('registration exposes only supported fields and student role', async ({ page }) => {
   await uiSession(page, 'student', false); await registerForm(page);
   await expect(page.getByRole('radio', { name: 'Sinh viên' })).toBeChecked();
-  await expect(page.getByRole('radio')).toHaveCount(1);
-  await expect(page.getByText('Tài khoản giảng viên do quản trị viên cấp.')).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(2);
+  const teacher = page.getByRole('radio', { name: 'Giảng viên' });
+  await expect(teacher).toBeDisabled();
+  await page.getByText('Giảng viên', { exact: true }).click({ force: true });
+  await page.getByRole('radio', { name: 'Sinh viên' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(teacher).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Sinh viên' })).toBeChecked();
+  await expect(page.getByText('Hiện tại tài khoản giảng viên do quản trị viên cấp.')).toBeVisible();
   await expect(page.getByLabel(/Mã sinh viên|Mã giảng viên|Admin/)).toHaveCount(0);
   await fillRegistration(page);
   await page.getByRole('button', { name: 'Đăng ký', exact: true }).click();
@@ -129,7 +136,7 @@ test('forgot password does not claim an email was sent when no token is returned
 test('switching auth forms moves keyboard focus to the next useful field', async ({ page }) => {
   await uiSession(page, 'student', false); await registerForm(page);
   await expect(page.getByLabel('Họ và tên', { exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Quay lại đăng nhập' }).click();
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page.getByLabel('Email', { exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Quên mật khẩu?' }).click();
   await expect(page.getByLabel('Email', { exact: true })).toBeFocused();

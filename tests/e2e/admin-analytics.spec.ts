@@ -34,7 +34,7 @@ async function setup(page: Page) {
 
 test('score bins use only valid completed percentages and keep boundary values', () => {
   const data=reportData();
-  expect(scoreDistribution(data)).toEqual({observed:4,items:[{label:'0–<20%',value:1},{label:'20–<40%',value:1},{label:'40–<60%',value:0},{label:'60–<80%',value:0},{label:'80–100%',value:2}]});
+  expect(scoreDistribution(data)).toEqual({observed:4,items:[{label:'0 – <2',value:1},{label:'2 – <4',value:1},{label:'4 – <6',value:0},{label:'6 – <8',value:0},{label:'8 – 10',value:2}]});
   data.results[0].percentage=null; data.results[1].percentage=''; data.results[2].percentage='101'; data.results[3].status='in_progress';
   expect(scoreDistribution(data).observed).toBe(0);
 });
@@ -53,7 +53,7 @@ for (const width of [390,1024,1440]) for (const theme of ['light','dark'] as con
   await expect(page.getByRole('region',{name:'Phân bố người dùng'})).toContainText('26');
   await expect(page.getByRole('region',{name:'Cần xử lý'})).toContainText('Nguyễn An');
   await expect(page.getByRole('region',{name:'Hoạt động gần đây'})).toContainText('Tạo đề thi');
-  await expect(page.getByRole('region',{name:'Nhịp độ nộp bài'})).toContainText('4 bài làm trên trang 1 / 4 kết quả phù hợp');
+  await expect(page.getByRole('region',{name:'Nhịp độ nộp bài'})).not.toContainText('bài làm trên trang');
   expect(dashboard.requests.filter(url=>url.startsWith('/api/v1/users?'))).toHaveLength(3);
   expect(dashboard.requests.filter(url=>url.startsWith('/api/v1/exams?'))).toHaveLength(1);
   expect(state.requests).toHaveLength(1);
@@ -64,10 +64,10 @@ for (const width of [390,1024,1440]) for (const theme of ['light','dark'] as con
     if(path!=='/admin') await page.goto(path);
     if(path==='/dashboard/reports') {
       await expect(page.getByRole('heading',{level:1,name:'Báo cáo & thống kê',exact:true})).toBeVisible();
-      await expect(page.getByLabel('Thống kê báo cáo')).toContainText('50%');
-      await expect(page.getByRole('img',{name:'80–100%: 2 bài',exact:true})).toBeVisible();
-      await page.getByRole('img',{name:'80–100%: 2 bài',exact:true}).focus();
-      await expect(page.getByRole('region',{name:'Phân bố điểm'}).getByRole('status')).toContainText('80–100% · 2 bài');
+      await expect(page.getByLabel('Thống kê báo cáo')).toContainText('5 / 10');
+      await expect(page.getByRole('img',{name:'8 – 10: 2 bài',exact:true})).toBeVisible();
+      await page.getByRole('img',{name:'8 – 10: 2 bài',exact:true}).focus();
+      await expect(page.getByRole('region',{name:'Phân bố điểm'}).getByRole('status')).toContainText('8 – 10 · 2 bài');
       await expect(page.getByRole('region',{name:'Báo cáo bài thi',exact:true}).getByRole('table')).toBeVisible();
       const tableRegion=page.getByRole('region',{name:'Báo cáo bài thi',exact:true});
       const firstStudent=tableRegion.getByRole('row').nth(1);

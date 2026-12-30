@@ -18,8 +18,10 @@
   color: var(--student-exam-ink);
 }
 .page, .page * { min-width: 0; }
-.hero { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.eyebrow { margin: 0; font: 800 clamp(26px, 2.6vw, 32px)/1.2 var(--font-display); color: var(--student-exam-ink); }
+.hero { margin-bottom: -12px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.eyebrow svg { flex: none; box-sizing: border-box; padding: 10px; border-radius: 14px; background: var(--primary-soft); color: var(--primary); }
+@media (max-width: 480px) { .eyebrow svg { display: none; } }
+.eyebrow { display: flex; align-items: center; gap: 12px; margin: 0; font: 800 clamp(26px, 2.6vw, 32px)/1.2 var(--font-display); color: var(--student-exam-ink); }
 .page :global(.student-page-heading) { margin: 0; }
 .page :global(.student-page-heading h1) { margin: 0; font-size: clamp(32px, 3.5vw, 46px); line-height: 1.15; font-weight: 800; color: var(--student-exam-ink); }
 .description { margin: 8px 0 0; max-width: 54ch; font-size: 15px; color: var(--student-exam-muted); }

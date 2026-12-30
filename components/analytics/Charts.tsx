@@ -11,10 +11,10 @@ export const formatMetric = (value: number) => value.toLocaleString('vi-VN', { m
 const compact = (value: number) => value.toLocaleString('vi-VN', { notation: 'compact', maximumFractionDigits: 1 });
 const validValues = (items: ChartValue[]) => items.length > 0 && items.every(item => Number.isFinite(item.value) && item.value >= 0);
 
-export function ChartCard({ title, description, action, footer, children, className = '', borderRole }: { title: string; description: string; action?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string; borderRole?: BorderRole }) {
+export function ChartCard({ title, description, action, footer, children, className = '', borderRole }: { title: string; description?: string; action?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string; borderRole?: BorderRole }) {
   const titleId = useId();
   return <section className={`an-card ${className}`} aria-labelledby={titleId} {...borderProps(borderRole)}>
-    <header className="an-card-header"><div><h2 id={titleId}>{title}</h2><p>{description}</p></div>{action}</header>
+    <header className="an-card-header"><div><h2 id={titleId}>{title}</h2>{description && <p>{description}</p>}</div>{action}</header>
     <div className="an-card-body">{children}</div>
     {footer && <footer className="an-card-footer" data-chat-avoid>{footer}</footer>}
   </section>;

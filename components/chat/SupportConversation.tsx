@@ -195,7 +195,7 @@ export function SupportConversation({ conversation, onBack, headerAction, suppor
     {supportActions}
     {!closed && <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
       {sendError && <p className={styles.error} role="alert">{sendError} <button type="button" disabled={busy} onClick={() => void send()}>Thử lại</button></p>}
-      <div className={styles.composeRow}><textarea aria-label="Nhập tin nhắn" placeholder="Nhập tin nhắn..." value={draft} maxLength={4000} rows={2} disabled={busy}
+      <div className={styles.composeRow}><textarea aria-label="Nhập tin nhắn" placeholder="Nhập tin nhắn" value={draft} maxLength={4000} rows={2} disabled={busy}
         onChange={event => { setDraft(event.target.value); setSendError(''); }} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }} /><Button type="submit" loading={busy} disabled={!draft.trim() || busy}>Gửi</Button></div>

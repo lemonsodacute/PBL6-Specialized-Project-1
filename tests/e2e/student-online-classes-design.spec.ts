@@ -58,7 +58,7 @@ for (const [width, theme] of [[1440, 'light'], [1024, 'light'], [768, 'light'], 
     const detailColors = await detail.evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, ink: getComputedStyle(el).color }));
     expect(contrast(detailColors.bg, detailColors.ink)).toBeGreaterThanOrEqual(4.5);
     await page.mouse.move(0, 0);
-    const search = page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học...', exact: true });
+    const search = page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học', exact: true });
     const status = page.getByRole('combobox', { name: 'Trạng thái', exact: true });
     const sort = page.getByRole('combobox', { name: 'Sắp xếp', exact: true });
     const refresh = page.getByRole('button', { name: 'Làm mới', exact: true });
@@ -109,7 +109,7 @@ test('search/status/sort/refresh keep server params, stable accents and empty st
   await page.goto('/student/live-classes');
   await expect(cards(page)).toHaveCount(4);
   const iconColor = await page.locator('[data-student-online-session="live-ongoing"] [data-accent]').evaluate(el => getComputedStyle(el).backgroundColor);
-  await page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học...', exact: true }).fill('Web');
+  await page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học', exact: true }).fill('Web');
   await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('ongoing');
   await page.getByRole('combobox', { name: 'Sắp xếp', exact: true }).selectOption('oldest');
   await expect(cards(page)).toHaveCount(1);
@@ -121,7 +121,7 @@ test('search/status/sort/refresh keep server params, stable accents and empty st
   await expect(cards(page)).toHaveCount(1);
   await page.getByRole('button', { name: 'Xóa bộ lọc', exact: true }).first().click();
   await expect(cards(page)).toHaveCount(4);
-  await page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học...', exact: true }).fill('no-matching-session');
+  await page.getByRole('searchbox', { name: 'Tìm lớp hoặc buổi học', exact: true }).fill('no-matching-session');
   await expect(page.getByText('Không tìm thấy kết quả phù hợp.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Xóa bộ lọc', exact: true }).first().click();
   await expect(cards(page)).toHaveCount(4);
@@ -167,6 +167,5 @@ test('student navigation and card sizing stay consistent between live classes an
   await expect(course.locator('h3')).toHaveCSS('font-size', titleSize);
   await expect(page.locator('.sidebar a[aria-current="page"]')).toHaveCSS('background-color', 'rgb(255, 224, 138)');
   await expect(page.getByRole('button', { name: 'Mở tin nhắn hỗ trợ', exact: true })).toHaveCSS('width', '50px');
-  // The shared pastel topbar now stays consistent across Student routes.
-  await expect(page.locator('.topbar-title')).toHaveCSS('background-color', 'rgb(201, 241, 228)');
+  await expect(page.locator('header.topbar').getByText('Khu vực sinh viên')).toHaveCount(0);
 });

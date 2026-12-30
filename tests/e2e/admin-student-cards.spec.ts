@@ -42,7 +42,7 @@ async function setup(page: Page) {
 
 test('admin sees real metadata, readonly technical fields and history', async ({ page }) => {
   await setup(page); await page.goto('/admin/student-cards');
-  await expect(page.getByRole('searchbox',{name:'Tìm theo tên, MSSV hoặc email...'})).toBeVisible();
+  await expect(page.getByRole('searchbox',{name:'Tìm theo tên, MSSV hoặc email'})).toBeVisible();
   await expect(page.getByRole('link', { name: 'Xác thực thẻ sinh viên', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Xem', exact: true }).click();
   const dialog = page.getByRole('dialog').filter({hasNot:page.getByRole('heading',{name:'Thu hồi xác thực?',exact:true})});

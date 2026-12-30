@@ -52,7 +52,7 @@ export function BankSources({ bankId }: { bankId: string }) {
         <p role="alert">Chưa tải được dữ liệu. <Button variant="outline" onClick={() => void load()}>Thử lại</Button></p>
         : !rows.length ? <p>Chưa có câu hỏi kèm nguồn đã lưu trong ngân hàng này.</p> :
           <div className="document-fields">
-            <Input aria-label="Tìm câu hỏi hoặc tên tệp" placeholder="Tìm câu hỏi, tệp hoặc đoạn trích…" value={search} onChange={e => setSearch(e.target.value)} />
+            <Input aria-label="Tìm câu hỏi hoặc tên tệp" placeholder="Tìm câu hỏi, tệp hoặc đoạn trích" value={search} onChange={e => setSearch(e.target.value)} />
             <small role="status">{matches.length} / {rows.length} câu có nguồn. Nếu câu đã được sửa, hãy kiểm tra lại bản gốc.</small>
             {rows.some(row => row.source.file_sha256 && row.source.source_pages.length) && <label>
               Chọn lại PDF gốc để mở trang trên máy, không tải lên máy chủ
