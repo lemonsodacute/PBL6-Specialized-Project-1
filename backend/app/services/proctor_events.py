@@ -60,6 +60,32 @@ def model_config(provider):
     return config
 
 
+OBJECT_SIGNALS = frozenset({*REVIEWED_OBJECTS, 'person_in_background'})
+PAIRED_SIGNALS = OBJECT_SIGNALS | {'head_turned', 'gaze_away', 'face_not_detected'}
+# The browser and the server see one behaviour a few seconds apart.
+PAIR_WINDOW = timedelta(seconds=4)
+# While browser screening runs, it alone decides when a behaviour starts again.
+CONFIRM_WINDOW = timedelta(seconds=60)
+
+
+def client_receipts(event_id):
+    return select(ProctorEventReceipt.created_at).where(
+        ProctorEventReceipt.event_id == event_id, ProctorEventReceipt.provider == 'client_screening')
+
+
+def confirm_eyes_unclear(db, attempt_id, stamp):
+    """The server also saw hidden eyes. Mark the browser's alert, never add one."""
+    row = db.scalar(select(DetectionEvent).where(DetectionEvent.attempt_id == attempt_id,
+        DetectionEvent.provider == 'client_screening', DetectionEvent.event_type == 'eyes_unclear',
+        DetectionEvent.last_seen >= stamp - PAIR_WINDOW, DetectionEvent.first_seen <= stamp + PAIR_WINDOW)
+        .order_by(DetectionEvent.last_seen.desc()).limit(1).with_for_update())
+    if row:
+        row.provider = 'local_gaze'
+        row.last_seen = max(utc(row.last_seen), stamp)
+        db.flush()
+    return row
+
+
 def policy_for(event, mode):
     if mode == 'simulator':
         if not simulator_enabled() or event.provider != 'test_simulator' or event.source != 'TEST_SIMULATOR':
@@ -110,7 +136,7 @@ class IngestResult:
     notification_changed: bool = False
 
 
-def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id=None, update_health=True) -> IngestResult:
+def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id=None, update_health=True, screened=False) -> IngestResult:
     policy = policy_for(event, mode)
     now = datetime.now(timezone.utc)
     attempt, exam, student = active_attempt(db, event, now)
@@ -159,30 +185,38 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
             query = query.where(DetectionEvent.metadata_json['object_context'].as_string()
                                 == event.metadata.object_context)
     row = db.scalar(query)
+    counted_by_browser = False
     # The attempt is locked above. Pair only the same signal and direction,
     # regardless of which detector reached the server first.
-    if mode in ('screening', 'model') and not review_reason and event.event_type in (
-            'object_phone', 'head_turned', 'gaze_away', 'face_not_detected'):
+    if mode in ('screening', 'model') and not review_reason and event.event_type in PAIRED_SIGNALS:
         client = mode == 'screening'
-        provider = 'local_yolo' if event.event_type == 'object_phone' else 'local_gaze'
-        match = select(DetectionEvent).where(
+        provider = 'local_yolo' if event.event_type in OBJECT_SIGNALS else 'local_gaze'
+        same_signal = select(DetectionEvent).where(
             DetectionEvent.attempt_id == attempt.id, DetectionEvent.event_type == event.event_type,
-            DetectionEvent.provider == (provider if client else 'client_screening'),
             DetectionEvent.is_simulated.is_(False),
             DetectionEvent.metadata_json['review_reason'].as_string().is_(None),
-            DetectionEvent.last_seen >= first - timedelta(seconds=4),
-            DetectionEvent.first_seen <= last + timedelta(seconds=4))
+            DetectionEvent.first_seen <= last + PAIR_WINDOW).order_by(DetectionEvent.last_seen.desc())
         if event.event_type in ('head_turned', 'gaze_away'):
-            match = match.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
+            same_signal = same_signal.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
+        match = same_signal.where(DetectionEvent.provider == (provider if client else 'client_screening'),
+                                  DetectionEvent.last_seen >= first - PAIR_WINDOW)
         same_model_incident = (row and event.metadata.incident_id and
             (row.metadata_json or {}).get('incident_id') == str(event.metadata.incident_id))
-        paired = None if same_model_incident else db.scalar(match.order_by(
-            DetectionEvent.last_seen.desc()).limit(1).with_for_update())
+        paired = None if same_model_incident else db.scalar(match.limit(1).with_for_update())
+        if paired and client:
+            reported = db.scalar(client_receipts(paired.id).order_by(ProctorEventReceipt.created_at.desc()).limit(1))
+            # The browser saw the behaviour end and start again: a second offence.
+            again = reported is not None and utc(reported) < now - PAIR_WINDOW
+            if again and paired.status != 'NEW':
+                paired = None  # Never inherit a teacher's decision.
+            elif again:
+                paired.occurrence_count += 1
+                paired.last_seen = max(utc(paired.last_seen), last)
         if paired and client:
             db.add(ProctorEventReceipt(attempt_id=attempt.id, provider=event.provider,
                 external_id=event.external_id, event_id=paired.id, created_at=now))
             db.flush()
-            return IngestResult(paired, duplicate=True)
+            return IngestResult(paired, duplicate=not again)
         if paired:
             # Enrich the original alert in place, retaining its review and id.
             row = paired
@@ -190,6 +224,14 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
             row.message = event.message or EVENT_LABELS[event.event_type]
             row.metadata_json = event.metadata.model_dump(mode='json', exclude_none=True)
             row.evidence_json = event.evidence.model_dump(mode='json', exclude_none=True) if event.evidence else None
+        elif screened and not client and not same_model_incident:
+            # The server lost the object for a frame and found it again. The
+            # browser counts real repeats, so this only confirms its alert.
+            confirmed = db.scalar(same_signal.where(DetectionEvent.status != 'DISMISSED',
+                DetectionEvent.last_seen >= first - CONFIRM_WINDOW,
+                client_receipts(DetectionEvent.id).exists()).limit(1).with_for_update())
+            if confirmed:
+                row, counted_by_browser = confirmed, True
     created = row is None
     new_incident = created
     severity_increased = False
@@ -223,7 +265,7 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
         prior_incident = (row.metadata_json or {}).get('incident_id')
         # Confidence upgrades keep the same incident ID; a genuine reappearance
         # has a new ID. Do not count camera frames or priority upgrades as reoffenses.
-        new_incident = not incoming_incident or incoming_incident != prior_incident
+        new_incident = not counted_by_browser and (not incoming_incident or incoming_incident != prior_incident)
         observed_ms = int((last-first).total_seconds()*1000)
         if new_incident:
             row.occurrence_count += 1

@@ -210,6 +210,7 @@ function ConsoleBody({ examId, linkedAttemptId }: { examId: string; linkedAttemp
               {event.duration_ms > 0 && <span>{(event.duration_ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây</span>}
               {event.confidence !== null && <span>Độ tin cậy {Math.round(Number(event.confidence) * 100)}%</span>}
               {event.is_simulated && <strong>Mô phỏng</strong>}
+              {event.provider === 'client_screening' && event.status !== 'CONFIRMED' && <span title="Trình duyệt phát hiện, máy chủ chưa xác nhận lại">Cần xem lại</span>}
               {['BROWSER', 'TAB_SWITCH'].includes(event.source) && <span title="Tín hiệu do trình duyệt tự báo cáo, không phải kết luận của AI">Trình duyệt tự báo cáo</span>}
             </div>
             <div className={styles.eventActions}>

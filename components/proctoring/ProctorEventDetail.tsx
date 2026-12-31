@@ -30,6 +30,8 @@ function ReopenPanel({ lock, busy, onReopen }: { lock: AttemptLock; busy: boolea
 }
 
 function ReviewNotice({ event }: { event: ProctorEvent }) {
+  if (event.provider === 'client_screening' && !['CONFIRMED', 'DISMISSED'].includes(event.status))
+    return <p className={styles.muted}>Trình duyệt phát hiện, máy chủ chưa xác nhận lại. Cảnh báo này đã tính vào ngưỡng khóa bài, vui lòng xem lại.</p>;
   if (event.provider !== 'local_yolo' || !(event.event_type in suspectedObjects)
       || ['CONFIRMED', 'DISMISSED'].includes(event.status)) return null;
   const reason = event.metadata?.review_reason;

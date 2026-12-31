@@ -65,3 +65,13 @@ test('stalled video and eye-only glances cannot time a head turn', () => {
   assert.equal(check('detected', 'HEAD_RIGHT', 6700), undefined);
   assert.equal(check('detected', 'HEAD_RIGHT', 7100), undefined);
 });
+
+test('hidden eyes belong to a lowered or turned head, not to a second alert', () => {
+  for (const head of ['HEAD_DOWN', 'HEAD_LEFT', 'HEAD_RIGHT']) {
+    const eyes = createEyeReminder(), turn = createHeadTurnReminder(), alerts = [];
+    for (let t = 0; t <= 4000; t += 400) {
+      alerts.push(turn('eyes', head, t), eyes('eyes', undefined, t, head));
+    }
+    assert.deepEqual(alerts.filter(Boolean), [head]);
+  }
+});

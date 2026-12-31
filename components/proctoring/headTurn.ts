@@ -6,9 +6,11 @@ type EyeSignal = 'GAZE_LEFT' | 'GAZE_RIGHT' | 'GAZE_UP' | 'GAZE_DOWN' | 'EYES_UN
 export function createEyeReminder() {
   let current: EyeSignal | undefined;
   let first = 0, last = -Infinity, samples = 0, warned = false;
-  return (face: FacePreview['status'], eyes: string | undefined, now: number): EyeSignal | undefined => {
+  return (face: FacePreview['status'], eyes: string | undefined, now: number, head?: string): EyeSignal | undefined => {
     if (now <= last) return;
-    const signal = face === 'eyes' ? 'EYES_UNCLEAR' : face === 'detected' &&
+    // Hidden eyes are part of a turned or lowered head, which has its own alert.
+    const turned = head === 'HEAD_LEFT' || head === 'HEAD_RIGHT' || head === 'HEAD_DOWN';
+    const signal = face === 'eyes' ? (turned ? undefined : 'EYES_UNCLEAR') : face === 'detected' &&
       (eyes === 'GAZE_LEFT' || eyes === 'GAZE_RIGHT' || eyes === 'GAZE_UP' || eyes === 'GAZE_DOWN')
       ? eyes : undefined;
     if (signal !== current || now - last > 1400) {

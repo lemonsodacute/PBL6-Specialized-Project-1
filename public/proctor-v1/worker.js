@@ -3,11 +3,12 @@
 'use strict';
 const base = new URL('runtime/', self.location.href).href;
 let detector, landmarker, gate, screen, context, pixels, shouldInspect;
-let objectPending = false, reminders;
+let objectPending = false, reminders, confirm;
 async function initialize(config) {
-  screen = await import('./screen.mjs?v=8');
+  screen = await import('./screen.mjs?v=9');
   shouldInspect = screen.createObjectSchedule();
   reminders = screen.createReminders();
+  confirm = screen.createConfirmations();
   const loadObjects = async () => {
     importScripts(base + 'ort.wasm.min.js');
     self.ort.env.wasm.wasmPaths = base;
@@ -45,7 +46,7 @@ async function objects(bitmap, faceBox) {
   }
   const tensor = new self.ort.Tensor('float32',pixels,[1,3,640,640]);
   const {output0} = await detector.run({images:tensor});
-  try { return screen.detectObjects(output0.data,width,height,padX,padY,faceBox,reminders); }
+  try { return screen.detectObjects(output0.data,width,height,padX,padY,faceBox,reminders,confirm); }
   finally { output0.dispose(); tensor.dispose(); }
 }
 

@@ -1,14 +1,22 @@
 // Advisory only. Boxes use the original, unmirrored camera coordinates.
 const clamp = n => Math.max(0, Math.min(1, n));
 const area = ([a,b,c,d]) => (c-a)*(d-b);
-function overlaps(a, b) {
+function iou(a, b) {
   const intersection = Math.max(0, Math.min(a[2],b[2])-Math.max(a[0],b[0])) *
     Math.max(0, Math.min(a[3],b[3])-Math.max(a[1],b[1]));
-  return intersection > .45 * (area(a)+area(b)-intersection);
+  return intersection / (area(a)+area(b)-intersection);
+}
+const overlaps = (a, b) => iou(a,b) > .45;
+// Eyeglass hinges are frequent headphone proposals.
+function overlapsEyewear(bbox, faceBox) {
+  if (!faceBox) return false;
+  const [l,t,r,b]=faceBox;
+  const x=(bbox[0]+bbox[2])/2, y=(bbox[1]+bbox[3])/2;
+  return x>=l+.07*(r-l) && x<=r-.07*(r-l) && y>=t+.22*(b-t) && y<=t+.57*(b-t);
 }
 
 // YOLO26n lan4, [1, 4+6, 8400]: cx, cy, w, h, then class probabilities.
-export function detectObjects(data, width, height, padX, padY, faceBox, reminders) {
+export function detectObjects(data, width, height, padX, padY, faceBox, reminders, confirm) {
   const count = 8400;
   if (data.length !== 10 * count) throw Error('Incompatible detector');
   const candidates = [];
@@ -38,18 +46,16 @@ export function detectObjects(data, width, height, padX, padY, faceBox, reminder
     kept.some(b=>[1,2,3,4,5].includes(b.class_id));
   // Hide ambiguous eyewear in the live overlay only. The server still
   // receives the candidate for independent verification and human review.
-  const visible = kept.filter(({class_id, bbox}) => {
-    if (class_id !== 4 || !faceBox) return true;
-    const [l,t,r,b]=faceBox;
-    const x=(bbox[0]+bbox[2])/2, y=(bbox[1]+bbox[3])/2;
-    return !(x>=l+.07*(r-l) && x<=r-.07*(r-l) && y>=t+.22*(b-t) && y<=t+.57*(b-t));
-  });
+  const visible = kept.filter(({class_id, bbox}) => class_id !== 4 || !overlapsEyewear(bbox, faceBox));
+  // Decide before the live prompts below relabel or hide any box.
+  const confirmed = confirm?.(kept, faceBox, performance.now());
   const prompts = reminders?.(visible, performance.now());
   // The neutral display label is browser-only. Never send a guessed class.
   const boxes=visible.filter(b=>!b.hidden).map(({class_id,bbox,ambiguous})=>
     ({class_id:ambiguous ? 6 : class_id,bbox}));
   return {candidate, ...(prompts ? {reminders:prompts} : {}),
-    ...(visible.some(b=>b.phoneReminder) ? {phoneReminder:true} : {}), boxes};
+    ...(visible.some(b=>b.phoneReminder) ? {phoneReminder:true} : {}),
+    ...(confirmed?.length ? {objectReminders:confirmed} : {}), boxes};
 }
 
 function iris(points, a, b, center, top, bottom, width, height) {
@@ -175,6 +181,59 @@ export function createReminders() {
         now>hit.time && now-hit.time<=900 && overlaps(bbox,hit.bbox)))) prompts.add('headphone');
     previousHeadphones=headphones.map(({bbox})=>({bbox,time:now}));
     return [...prompts];
+  };
+}
+
+// Same limits as the server policy (backend/app/proctoring/local_policy.py).
+// Phones keep their own stricter rule in createReminders.
+const COUNTED_OBJECTS = {
+  1: {kind:'object_book', score:.25}, 3: {kind:'object_laptop', score:.40},
+  4: {kind:'object_headphone', score:.50}, 5: {kind:'object_smartwatch', score:.25},
+};
+const HOLD = {samples:3, maxGapMs:1800, objectMs:750, personMs:600};
+
+// Mirrors object_candidates() on the server: only an unambiguous item held or
+// worn by the student counts. Anything else is left for a teacher to review.
+function heldByStudent(box, boxes, faceBox) {
+  const {class_id:id, bbox, score}=box;
+  const others=(...ids)=>boxes.filter(b=>ids.includes(b.class_id));
+  if (box.ambiguous) return false;
+  if (id===1 && (others(2).some(b=>(b.score>=.25 || b.score>=.55*score) && iou(b.bbox,bbox)>=.45) ||
+      others(3).some(b=>iou(b.bbox,bbox)>=.35))) return false;
+  if (id===3 && others(1,2).some(b=>b.score>=.25 && iou(b.bbox,bbox)>=.35)) return false;
+  if (id===4 && overlapsEyewear(bbox, faceBox)) return false;
+  const people=others(0).filter(b=>b.score>=.50).map(b=>b.bbox);
+  const [x1,y1,x2,y2]=bbox, cx=(x1+x2)/2, cy=(y1+y2)/2;
+  const around=people.filter(([l,t,r,b])=>cx>l && cx<r && cy>t && cy<b);
+  if (!around.length) return id!==4 && people.some(([l,t,r,b])=>cy>=t+(b-t)/3 && cy<=b &&
+    Math.min(r,x2)-Math.max(l,x1)>=.15*(x2-x1) && y2-y1>=.15*(b-t) && x2-x1<=.65*(r-l));
+  if ((id===1 || id===3) && around.every(([,t,,b])=>cy<t+(b-t)/3))
+    return score>=.75 && around.some(([,t,,b])=>y2-y1>=.20*(b-t));
+  return true;
+}
+
+// Returns each kind once per continuous episode, when it is ready to count.
+export function createConfirmations() {
+  const episodes=new Map();
+  function observe(kind, bbox, holdMs, now) {
+    const prev=episodes.get(kind);
+    const same=prev && now-prev.last<=HOLD.maxGapMs && (!bbox || iou(bbox,prev.bbox)>=.2);
+    const episode=same ? {...prev,bbox,last:now,samples:prev.samples+1}
+      : {bbox,first:now,last:now,samples:1,reported:false};
+    const ready=!episode.reported && episode.samples>=HOLD.samples && now-episode.first>=holdMs;
+    episodes.set(kind,{...episode,reported:episode.reported || ready});
+    return ready;
+  }
+  return (boxes, faceBox, now) => {
+    const ready=[];
+    for (const [id,{kind,score}] of Object.entries(COUNTED_OBJECTS)) {
+      const best=boxes.filter(b=>b.class_id===Number(id) && b.score>=score && heldByStudent(b,boxes,faceBox))
+        .sort((a,b)=>b.score-a.score)[0];
+      if (best && observe(kind,best.bbox,HOLD.objectMs,now)) ready.push(kind);
+    }
+    if (boxes.filter(b=>b.class_id===0 && b.score>=.25).length>=2 &&
+        observe('person_in_background',null,HOLD.personMs,now)) ready.push('person_in_background');
+    return ready;
   };
 }
 

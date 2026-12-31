@@ -40,6 +40,11 @@ const labels: Record<string, string> = { ...eventLabels, devtools_open: 'Phím t
 type StudentWarning = { key: string; type: string; detail: string; local?: LocalReminder; occurredAt?: string; title?: string; eventId?: string; reported?: boolean };
 const localReminders = {
   object_phone: { type: 'object_phone', title: 'Điện thoại xuất hiện liên tục trong khung hình' },
+  object_book: { type: 'object_book', title: 'Sách xuất hiện liên tục trong khung hình' },
+  object_headphone: { type: 'object_headphone', title: 'Tai nghe xuất hiện liên tục trong khung hình' },
+  object_laptop: { type: 'object_laptop', title: 'Máy tính xách tay xuất hiện liên tục trong khung hình' },
+  object_smartwatch: { type: 'object_smartwatch', title: 'Đồng hồ thông minh xuất hiện liên tục trong khung hình' },
+  person_in_background: { type: 'person_in_background', title: 'Có thêm người trong khung hình' },
   face_not_detected: { type: 'face_not_detected', title: 'Camera không thấy khuôn mặt trong 2 giây' },
   HEAD_LEFT: { type: 'head_turned', title: 'Quay đầu sang trái' },
   HEAD_RIGHT: { type: 'head_turned', title: 'Quay đầu sang phải' },
@@ -51,6 +56,7 @@ const localReminders = {
   EYES_UNCLEAR: { type: 'eyes_unclear', title: 'Chưa thấy rõ mắt' },
 };
 export type LocalReminder = keyof typeof localReminders;
+export const isLocalReminder = (kind: string): kind is LocalReminder => Object.hasOwn(localReminders, kind);
 const reminderKeys = Object.keys(localReminders) as LocalReminder[];
 
 // Only a receipt for the same direction should replace a local reminder.

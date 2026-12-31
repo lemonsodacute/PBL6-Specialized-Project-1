@@ -388,12 +388,18 @@ def input_capabilities(attempt_id: UUID, db: Session = Depends(get_db), user: Us
 
 class ScreeningReminder(BaseModel):
     external_id: UUID
-    kind: Literal['object_phone', 'face_not_detected', 'HEAD_LEFT', 'HEAD_RIGHT', 'HEAD_DOWN',
+    kind: Literal['object_phone', 'object_book', 'object_headphone', 'object_laptop', 'object_smartwatch',
+                  'person_in_background', 'face_not_detected', 'HEAD_LEFT', 'HEAD_RIGHT', 'HEAD_DOWN',
                   'GAZE_LEFT', 'GAZE_RIGHT', 'GAZE_UP', 'GAZE_DOWN', 'EYES_UNCLEAR']
 
 
 SCREENING_SIGNALS = {
     'object_phone': ('object_phone', 'cell phone', 'Camera nghi có điện thoại'),
+    'object_book': ('object_book', 'book', 'Camera nghi có sách'),
+    'object_headphone': ('object_headphone', 'headphone', 'Camera nghi có tai nghe'),
+    'object_laptop': ('object_laptop', 'laptop', 'Camera nghi có máy tính xách tay'),
+    'object_smartwatch': ('object_smartwatch', 'smartwatch', 'Camera nghi có đồng hồ thông minh'),
+    'person_in_background': ('person_in_background', 'multiple_people', 'Có thêm người trong khung hình'),
     'face_not_detected': ('face_not_detected', 'KHONG_THAY_MAT', 'Không phát hiện khuôn mặt'),
     'HEAD_LEFT': ('head_turned', 'QUAY_SANG_TRAI', 'Quay đầu sang trái'),
     'HEAD_RIGHT': ('head_turned', 'QUAY_SANG_PHAI', 'Quay đầu sang phải'),
@@ -415,7 +421,7 @@ def record_reminder(attempt_id: UUID, body: ScreeningReminder,
     kind, label, title = SCREENING_SIGNALS[body.kind]
     event = NormalizedProctorEvent(external_id=body.external_id, provider='client_screening',
         exam_id=exam.id, attempt_id=attempt.id, student_id=user.id,
-        source='OBJECT' if kind == 'object_phone' else 'FACE', event_type=kind,
+        source='OBJECT' if kind in domain.OBJECT_SIGNALS else 'FACE', event_type=kind,
         occurred_at=datetime.now(timezone.utc), severity='low', message=title,
         metadata=SafeMetadata(label=label, incident_id=body.external_id))
     result = domain.ingest(db, event, mode='screening', actor_id=user.id, update_health=False)
@@ -447,7 +453,7 @@ def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User
                 'occurred_at': row.last_seen or row.occurred_at,
                 'occurrence_count': row.occurrence_count, **({'reported': True} if request_id else {}),
                 'type_occurrence_count': type_totals.get(row.event_type, row.occurrence_count),
-                **({'suspected': True} if row.provider == 'local_yolo'
+                **({'suspected': True} if row.provider in ('local_yolo', 'client_screening')
                    and row.event_type in REVIEWED_OBJECTS and row.status != 'CONFIRMED' else {}),
                 # The Student may see the direction of their own warning, but
                 # not model confidences, evidence frames or teacher review notes.
@@ -500,7 +506,7 @@ async def entry_frame(proof_id: UUID, frame: UploadFile = File(...), db: Session
 
 
 @router.post('/sessions/{attempt_id}/frame')
-async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user), preview: bool = Form(False)):
+async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user), preview: bool = Form(False), screened: bool = Form(False)):
     # An ephemeral correlation ID never contains an attempt/student identifier.
     try: trace=str(UUID(request.headers.get('x-proctor-trace','')))
     except ValueError: trace=str(uuid4())
@@ -525,6 +531,8 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
     observed_at = datetime.now(timezone.utc)
     events,states=await runtime.process_frame(context,MonitoringFrame(content,frame.content_type,observed_at,trace))
     overlay = runtime.camera_preview(attempt_id, observed_at, states) if preview is True else None
+    face = runtime.camera_preview(attempt_id, observed_at, states).get('face') or {}
+    eyes_hidden = face.get('status') == 'eyes'
     # Copy attempt-local references before leaving the inference task. For a
     # delayed rolling alert, a neutral frame now is not evidence of earlier gaze.
     gaze_frames = runtime.gaze_evidence(attempt_id, observed_at)
@@ -537,7 +545,7 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
             for event in events[:32]:
                 # A frame can emit events from several providers. Write health
                 # once below, after all event and notification changes.
-                result=domain.ingest(db,event,update_health=False)
+                result=domain.ingest(db,event,update_health=False,screened=screened is True)
                 diagnostic('event_persistence', trace=trace, event_type=event.event_type, created=result.created,
                     duplicate=result.duplicate, suppressed=result.suppressed)
                 if result.event and not result.duplicate:
@@ -551,6 +559,10 @@ async def camera_frame(attempt_id: UUID, request: Request, frame: UploadFile = F
                     proctor_evidence.attach(result.event, evidence_frames, created_files)
                     changes.append(realtime.change(db, result.event, 'proctor_event_created' if result.created else 'proctor_event_updated',
                         notification_changed=result.notification_changed))
+            hidden = domain.confirm_eyes_unclear(db, attempt_id, observed_at) if eyes_hidden else None
+            if hidden:
+                proctor_evidence.attach(hidden, [EvidenceFrame(content, observed_at, (), ())], created_files)
+                changes.append(realtime.change(db, hidden, 'proctor_event_updated'))
             # Acquire shared health rows in a consistent order across attempts.
             for provider,state,code in sorted(states, key=lambda state: state[0] or ''):
                 if provider and domain.touch_health(db,provider,state,code): changes.append(realtime.health_change(db,provider,exam))

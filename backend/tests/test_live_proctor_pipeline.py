@@ -796,6 +796,105 @@ class LiveProctorPipelineTests(TestCase):
         self.assertEqual(sum(row['occurrence_count'] for row in history), 3)
         self.assertTrue(all(row['attempt_number'] == self.fixture.progress.attempt_number for row in history))
 
+    def remind(self, kind):
+        response = self.client.post(self.base+'/reminders', headers=self.headers,
+            json={'kind': kind, 'external_id': str(uuid4())})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['data']
+
+    def screened_frame(self, ms):
+        self.stamp = self.start_stamp + timedelta(milliseconds=ms)
+        response = self.client.post(self.base+'/frame', headers=self.headers, data={'screened': 'true'},
+            files={'frame': ('camera.jpg', self.image, 'image/jpeg')})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def show_every_object(self):
+        self.phone_box = (.25, .10, .39, .37)
+        self.extra_objects = [
+            Detection(class_id=i, class_name=label, confidence=.81, bbox=box)
+            for i, label, box in [
+                (1, 'book', (.64, .47, .90, .83)), (3, 'laptop', (.18, .64, .54, .96)),
+                (4, 'headphone', (.15, .22, .19, .29)), (5, 'smartwatch', (.51, .44, .59, .53)),
+                (0, 'person', (.76, .12, .99, .97))]]
+
+    def test_browser_counts_every_object_at_once_and_server_only_confirms(self):
+        from app.services.proctor_lock import warning_count
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.show_every_object()
+        self.start()
+        self.start_stamp = self.stamp
+        kinds = ('object_phone', 'object_book', 'object_laptop', 'object_headphone',
+                 'object_smartwatch', 'person_in_background')
+        for count, kind in enumerate(kinds, 1):
+            self.assertEqual(self.remind(kind)['warning_count'], count)
+        for tick in range(300, 2700, 300):
+            self.screened_frame(tick)
+        rows = list(self.db.scalars(select(DetectionEvent)))
+        self.assertEqual({(r.event_type, r.provider) for r in rows}, {(kind, 'local_yolo') for kind in kinds})
+        self.assertTrue(all((r.evidence_json or {}).get('snapshots') for r in rows))
+        # One lost frame starts a new server incident. It is still one offence.
+        items, self.extra_objects = self.extra_objects, []
+        for tick in range(2700, 4500, 300):
+            self.screened_frame(tick)
+        self.extra_objects = items
+        for tick in range(4500, 7200, 300):
+            self.screened_frame(tick)
+        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 6)
+
+    def test_browser_alert_unseen_by_server_still_counts_and_locks(self):
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = 1
+        self.db.commit()
+        self.start()
+        self.start_stamp = self.stamp
+        for tick in range(0, 1500, 300):
+            self.screened_frame(tick)
+        self.assertTrue(self.remind('object_book')['locked'])
+        row = self.db.scalar(select(DetectionEvent))
+        self.assertEqual((row.provider, row.status), ('client_screening', 'NEW'))
+
+    def test_server_counts_what_the_browser_missed_and_repeats_after_fallback(self):
+        from app.services.proctor_lock import warning_count
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.show_every_object()
+        self.start()
+        self.start_stamp = self.stamp
+        for tick in range(0, 1500, 300):
+            self.screened_frame(tick)
+        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 5)
+        self.assertEqual(self.remind('object_book')['warning_count'], 5)
+        items, self.extra_objects = self.extra_objects, []
+        for tick in range(1500, 3300, 300):
+            self.frame(tick)
+        self.extra_objects = [items[0]]
+        for tick in range(3300, 5100, 300):
+            self.frame(tick)
+        self.assertEqual(warning_count(self.db, self.fixture.progress.id), 6)
+
+    def test_browser_reports_a_real_second_offence_and_hidden_eyes_are_confirmed(self):
+        from app.services.proctor_events import client_receipts, confirm_eyes_unclear
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.start()
+        self.start_stamp = self.stamp
+        self.remind('object_phone')
+        for tick in range(300, 1500, 300):
+            self.screened_frame(tick)
+        for receipt in self.db.scalars(select(ProctorEventReceipt).where(
+                ProctorEventReceipt.provider == 'client_screening')):
+            receipt.created_at -= timedelta(seconds=10)
+        self.db.commit()
+        self.assertEqual(self.remind('object_phone')['warning_count'], 2)
+        self.assertEqual(self.remind('EYES_UNCLEAR')['warning_count'], 3)
+        row = confirm_eyes_unclear(self.db, self.fixture.progress.id, self.stamp)
+        self.assertEqual((row.event_type, row.provider, row.occurrence_count), ('eyes_unclear', 'local_gaze', 1))
+        self.assertIsNone(confirm_eyes_unclear(self.db, self.fixture.progress.id, self.stamp))
+
     def test_six_visible_alerts_count_once_each(self):
         from app.services.proctor_lock import warning_count
         self.install_worker(phone=True, face=True, eye_features=True)

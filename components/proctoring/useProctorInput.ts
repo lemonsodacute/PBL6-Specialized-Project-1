@@ -4,7 +4,7 @@ import { useEffect, type RefObject } from 'react';
 import type { FacePreview } from './FaceFrame';
 import { createFaceAbsenceReminder } from './faceAbsence';
 import { createEyeReminder, createHeadTurnReminder } from './headTurn';
-import type { LocalReminder } from './StudentWarnings';
+import { isLocalReminder, type LocalReminder } from './StudentWarnings';
 import type { PreviewSink } from './CameraOverlay';
 import { getSessionToken, fetchWithSession } from '@/lib/api';
 import { ClientScreening, supportedProfile, type ClientProfile } from './clientScreening';
@@ -127,6 +127,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
         if (disposed || !blob) return;
         const form = new FormData(); form.append('frame', blob, 'camera.jpg');
         if (preview?.current) form.append('preview', 'true');
+        // The browser already counts what it sees. The server then only confirms.
+        if (localPreview) form.append('screened', 'true');
         const token = getSessionToken(); controller = new AbortController();
         const trace = diagnostics ? crypto.randomUUID() : undefined;
         diagnose('frame_send', { trace, width: canvas.width, height: canvas.height, bytes: blob.size });
@@ -211,7 +213,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
               if (checkAbsence(face.status, capturedAt)) onLocalWarning?.('face_not_detected');
               const turn = checkTurn(face.status, head, capturedAt);
               if (turn) onLocalWarning?.(turn);
-              const eyeSignal = checkEyes(face.status, eyes, capturedAt);
+              const eyeSignal = checkEyes(face.status, eyes, capturedAt, head);
               if (eyeSignal) onLocalWarning?.(eyeSignal);
             };
             const local = await screening.inspect(canvas, update => {
@@ -222,6 +224,7 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
             observeFace(local.preview.face, local.preview.head, local.preview.eyes);
             const collecting = screening.profile.gaze && !calibrated;
             if (local.preview.phoneReminder) onLocalWarning?.('object_phone');
+            for (const kind of local.preview.objectReminders ?? []) if (isLocalReminder(kind)) onLocalWarning?.(kind);
             onMode?.(collecting ? 'calibrating' : 'local');
             if (!collecting && !local.verify && !spotFrames) {
               // Reserve time for typing and scrolling on slower devices. A

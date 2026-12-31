@@ -1298,12 +1298,12 @@ test('downward head and eye reminders are independent and only matching receipts
   await expect(dialog).toContainText('Cúi đầu xuống');
   await expect(dialog).not.toContainText('Nhìn xuống dưới');
   await expect(dialog).toContainText('Nhìn xuống dưới');
-  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(3); // Head down, eyes hidden, then eyes down.
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(2); // Head down (with hidden eyes), then eyes down.
   saved=true;
   await expect(dialog).toContainText('Nhìn lên trên');
   await expect(dialog.getByText('Cúi đầu xuống',{exact:true})).toHaveCount(1);
   await expect(dialog.getByText('Nhìn xuống dưới',{exact:true})).toHaveCount(1);
-  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(2);
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(1);
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
   await page.waitForTimeout(2200);
   await expect(dialog).toHaveCount(0);
@@ -1393,6 +1393,36 @@ test('held phone shows local warning then replaces it with one recorded warning 
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
   await expect(dialog).toHaveCount(0);
   expect(state.violations).toEqual([]);
+});
+
+test('book, headphone, laptop, watch and extra person are each sent once by the browser', async ({page})=>{
+  await setup(page);
+  const kinds=['object_book','object_headphone','object_laptop','object_smartwatch','person_in_background'];
+  await page.route('**/proctor-v1/worker.js*',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:`let i=0;onmessage=({data})=>{data.bitmap?.close();postMessage(data.config?{ready:true}:{candidate:true,preview:{boxes:[],objectReminders:++i===3?${JSON.stringify([...kinds,'unknown_kind'])}:[]}})}`,
+  }));
+  await page.route('**/proctoring/sessions/attempt-ux/input-capabilities',route=>respond(route,{data:{
+    enabled:true,frame_interval_ms:250,client_screening:{version:1,objects:true,gaze:false},
+  }}));
+  const uploads: string[]=[];
+  await page.route('**/proctoring/sessions/attempt-ux/frame',route=>{
+    uploads.push(route.request().postData() ?? '');
+    return respond(route,{data:{processed:true}});
+  });
+  await page.route('**/proctoring/sessions/attempt-ux/warnings',route=>respond(route,{data:[]}));
+  const sent: string[]=[];
+  await page.route('**/proctoring/sessions/attempt-ux/reminders',route=>{
+    sent.push(route.request().postDataJSON().kind);
+    return respond(route,{data:{locked:false}});
+  });
+  await enter(page);
+  const dialog=page.getByRole('dialog',{name:'Cảnh báo giám sát'});
+  await expect(dialog).toContainText('Có thêm người trong khung hình');
+  await expect.poll(()=>[...sent].sort()).toEqual([...kinds].sort());
+  await page.waitForTimeout(1500);
+  expect(sent).toHaveLength(kinds.length);
+  await expect.poll(()=>uploads.some(body=>body.includes('name="screened"'))).toBe(true);
 });
 
 test('local object advice stays visible during slow server calibration without a penalty', async ({page})=>{

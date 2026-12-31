@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createReminders, createObjectSchedule, detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
+import { createReminders, createConfirmations, createObjectSchedule, detectObjects, createFaceGate, faceSample } from '../public/proctor-v1/screen.mjs';
 
 function scene(...items) {
   const data=new Float32Array(10*8400);
@@ -143,6 +143,44 @@ test('held phone triggers one local dialog per continuous episode, background bo
   assert.deepEqual([3800,4050,4300,4550].map(t=>frame(t)),[false,false,false,true]);
   for (const t of [6500,6750,7000,7250,7500]) assert.equal(frame(t,0),false);
   for (const t of [9500,9750,10000,10250]) assert.equal(frame(t,.745,.54),false);
+});
+
+const student={class_id:0,score:.9,bbox:[.24,.06,.80,1]};
+const near=(class_id,score,bbox=[.4,.55,.6,.85])=>({class_id,score,bbox});
+for (const [id,score,kind,bbox] of [[1,.25,'object_book'],[3,.40,'object_laptop'],
+  [4,.50,'object_headphone',[.2,.2,.3,.4]],[5,.25,'object_smartwatch']]) {
+  test(kind+' counts once after three frames and 750 ms, and again only after it was gone',()=>{
+    const check=createConfirmations();
+    const item=near(id,score,bbox && [.3,.2,.4,.4]);
+    const at=(t,...boxes)=>check([student,...boxes],null,t);
+    assert.deepEqual([0,300,749].map(t=>at(t,item)),[[],[],[]]);
+    assert.deepEqual(at(750,item),[kind]);
+    for (const t of [1100,2000,3500]) assert.deepEqual(at(t,item),[]);
+    at(4000);
+    assert.deepEqual([6000,6400,6800].map(t=>at(t,item)),[[],[],[kind]]);
+    const weak=createConfirmations();
+    for (const t of [0,400,800,1200]) assert.deepEqual(weak([student,{...item,score:score-.01}],null,t),[]);
+  });
+}
+test('background, ambiguous and eyewear objects never count in the browser',()=>{
+  const quiet=(boxes,face=null)=>{
+    const check=createConfirmations();
+    for (const t of [0,400,800,1200]) assert.deepEqual(check(boxes,face,t),[]);
+  };
+  quiet([student,near(1,.8,[0,.1,.15,.4])]);
+  quiet([near(1,.8)]);
+  quiet([student,near(1,.8),near(2,.5)]);
+  quiet([student,{...near(1,.8),ambiguous:true}]);
+  quiet([student,near(3,.8),near(1,.3)]);
+  quiet([student,near(4,.8,[.45,.3,.55,.36])],[.35,.15,.65,.65]);
+});
+test('a second person counts once after three frames and 600 ms',()=>{
+  const check=createConfirmations();
+  const other={class_id:0,score:.25,bbox:[.82,.1,.99,1]};
+  assert.deepEqual([0,300,599].map(t=>check([student,other],null,t)),[[],[],[]]);
+  assert.deepEqual(check([student,other],null,600),['person_in_background']);
+  assert.deepEqual(check([student,other],null,1200),[]);
+  assert.deepEqual(check([student],null,1500),[]);
 });
 
 test('downward eye movement follows the eye corners even if lids move too; blinks reset it',()=>{
