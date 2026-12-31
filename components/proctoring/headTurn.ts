@@ -1,6 +1,31 @@
 import type { FacePreview } from './FaceFrame';
 
 type HeadDirection = 'HEAD_LEFT' | 'HEAD_RIGHT' | 'HEAD_DOWN';
+type EyeSignal = 'GAZE_LEFT' | 'GAZE_RIGHT' | 'GAZE_UP' | 'GAZE_DOWN' | 'EYES_UNCLEAR';
+
+export function createEyeReminder() {
+  let current: EyeSignal | undefined;
+  let first = 0, last = -Infinity, samples = 0, warned = false;
+  return (face: FacePreview['status'], eyes: string | undefined, now: number): EyeSignal | undefined => {
+    if (now <= last) return;
+    const signal = face === 'eyes' ? 'EYES_UNCLEAR' : face === 'detected' &&
+      (eyes === 'GAZE_LEFT' || eyes === 'GAZE_RIGHT' || eyes === 'GAZE_UP' || eyes === 'GAZE_DOWN')
+      ? eyes : undefined;
+    if (signal !== current || now - last > 1400) {
+      first = now;
+      samples = 0;
+      warned = false;
+      current = signal;
+    }
+    last = now;
+    if (!signal || warned) return;
+    samples++;
+    if (samples < 3 || now - first < 1000) return;
+    warned = true;
+    return signal;
+  };
+}
+
 const holdMs = 2000;
 const maxGapMs = 1200;
 const eyeGapMs = 600;
@@ -40,32 +65,5 @@ export function createHeadTurnReminder() {
     if (samples < 4 || now - first < holdMs) return;
     reminded = true;
     return side;
-  };
-}
-
-// Keep eye time separate from head time. A brief blink may interrupt the
-// samples but only a fresh, open-eye observation can raise a reminder.
-export function createGazeDownReminder() {
-  let first = 0, last = -Infinity, count = 0, shown = false, blink = false;
-  return (face: FacePreview['status'], eyes: string | undefined, now: number) => {
-    if (now <= last) return false;
-    if (face === 'eyes' && now - last <= eyeGapMs) {
-      blink = true;
-      return false;
-    }
-    if (face !== 'detected' || eyes !== 'GAZE_DOWN') {
-      count = 0;
-      shown = blink = false;
-      return false;
-    }
-    if (shown) return false;
-    if (!count || now - last > (blink ? eyeGapMs : maxGapMs)) {
-      first = now;
-      count = 0;
-    }
-    blink = false;
-    last = now;
-    shown = ++count >= 4 && now - first >= holdMs;
-    return shown;
   };
 }

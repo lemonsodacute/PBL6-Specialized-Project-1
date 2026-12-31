@@ -15,22 +15,22 @@ class GazeWindowTests(TestCase):
             if result: self.alerts.append(result)
             self.t += .2
 
-    def glance(self, label='LIEC_SANG_TRAI', steps=8):
+    def glance(self, label='LIEC_SANG_TRAI', steps=5):
         self.feed((label,), steps)
         self.feed((), 4)  # 0.6s verified neutral return.
 
-    def test_three_short_same_direction_glances_get_medium_review_statistics(self):
-        for _ in range(3): self.glance()
+    def test_five_short_same_direction_glances_get_medium_review_statistics(self):
+        for _ in range(5): self.glance()
         self.assertEqual(len(self.alerts), 1)
         alert=self.alerts[0]
         self.assertEqual(alert['reason'], 'repeated_direction')
-        self.assertEqual(alert['glance_count'], 3)
-        self.assertAlmostEqual(alert['away_seconds'], 4.2)
+        self.assertEqual(alert['glance_count'], 5)
+        self.assertAlmostEqual(alert['away_seconds'], 4.0)
         self.assertEqual(alert['dominant_direction'], 'LIEC_SANG_TRAI')
         self.assertEqual(alert['dominant_share'], 1)
 
     def test_different_directions_use_total_limit_not_false_dominance(self):
-        for label in ('LIEC_SANG_TRAI','LIEC_SANG_PHAI','LIEC_LEN_TREN'):
+        for label in ('LIEC_SANG_TRAI','LIEC_SANG_PHAI','LIEC_LEN_TREN') * 2:
             self.glance(label)
         self.assertFalse(self.alerts)
         self.glance('LIEC_XUONG_DUOI')
@@ -70,10 +70,10 @@ class GazeWindowTests(TestCase):
         self.assertEqual(self.window.stats(1)['away_seconds'],0)
 
     def test_simultaneous_head_eye_not_double_counted(self):
-        self.feed(('LIEC_SANG_TRAI','QUAY_SANG_PHAI'),8)
+        self.feed(('LIEC_SANG_TRAI','QUAY_SANG_PHAI'),5)
         self.feed((),4)
         stats=self.window.stats(self.t)
-        self.assertAlmostEqual(stats['away_seconds'],1.4)
+        self.assertAlmostEqual(stats['away_seconds'],.8)
         self.assertAlmostEqual(stats['dominant_share'],.5)
 
     def test_long_continuous_episode_belongs_only_to_high_policy(self):
@@ -83,13 +83,13 @@ class GazeWindowTests(TestCase):
         self.assertEqual(self.window.stats(self.t)['away_seconds'],0)
 
     def test_window_clips_boundary_exactly_and_expires(self):
-        self.glance()  # Observed interval [0,1.4].
-        self.assertAlmostEqual(self.window.stats(30.7)['away_seconds'],.7)
-        self.assertEqual(self.window.stats(30.7)['glance_count'],0)
+        self.glance()  # Observed interval [0,0.8].
+        self.assertAlmostEqual(self.window.stats(30.1)['away_seconds'],.7)
+        self.assertEqual(self.window.stats(30.1)['glance_count'],0)
         self.assertEqual(self.window.stats(32)['away_seconds'],0)
 
     def test_neutral_does_not_repeat_alert_on_cooldown_without_new_evidence(self):
-        for _ in range(3): self.glance()
+        for _ in range(5): self.glance()
         self.feed((),100)
         self.assertEqual(len(self.alerts),1)
         self.glance()
@@ -98,7 +98,7 @@ class GazeWindowTests(TestCase):
     def test_invalid_frames_keep_only_previous_completed_history(self):
         self.glance()
         self.feed((),3,valid=False)
-        self.assertAlmostEqual(self.window.stats(self.t)['away_seconds'],1.4)
+        self.assertAlmostEqual(self.window.stats(self.t)['away_seconds'],.8)
         self.assertFalse(self.alerts)
 
     def test_endless_short_returns_cannot_postpone_total_time_warning(self):

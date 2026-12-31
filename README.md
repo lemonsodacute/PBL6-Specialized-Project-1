@@ -217,3 +217,13 @@ Private biometric data, uploads, local credentials và QA artifacts phải đư�
 ## YOLO26n Train 4
 
 Active object detection uses six classes and the Train 4 checkpoint. Supplied evaluation metrics are mAP50 = 95.07% and mAP50-95 = 70.00%. See [integration, testing and rollback](docs/yolo-train4-integration.md).
+
+### Thi bằng Safe Exam Browser trên Windows
+
+- Dùng cùng phiên bản backend mới trên mọi máy chủ phục vụ đề thi. Cấu hình từng đề nằm trong `extra_settings_json.require_seb`, không cần migration. Backend cũ không kiểm tra điều kiện này.
+- Khi demo trên cùng máy, dùng `http://localhost:3000`. Khi thi từ máy khác, đặt `SEB_WEB_ORIGIN` ở backend thành địa chỉ HTTPS của web, không kèm đường dẫn. Cấu hình CORS và địa chỉ API cho đúng môi trường. Nếu có reverse proxy, URL đầy đủ mà backend nhận phải khớp URL yêu cầu của SEB, gồm giao thức, tên miền, cổng và chuỗi truy vấn.
+- Giảng viên tạo đề mới, chọn **Yêu cầu Safe Exam Browser (SEB)** rồi lưu và giao đề. Không đổi điều kiện này khi đề đã có lượt thi.
+- Sinh viên cài [SEB](https://safeexambrowser.org/download_en.html), chọn đề, tải và mở tệp .seb. Đăng nhập lại trong SEB bằng tài khoản sinh viên. Hoàn thành kiểm tra thiết bị và xác thực trước khi bắt đầu. Khi tiếp tục bài cũ, thời gian vẫn chạy.
+- Nộp bài, chờ kết quả xác nhận rồi thoát SEB bằng nút thoát trên thanh công cụ. Cấu hình cho phép thoát thủ công để xử lý sự cố. Thoát SEB không tự nộp bài. Mở lại đúng tệp để tiếp tục nếu còn thời gian.
+- Trước buổi thi, thử trên máy sinh viên với camera, micro và tiến trình AI cổng 8765. Kiểm tra đăng nhập, lưu đáp án, đóng và mở lại, nộp bài và thoát. Nếu không vào được, dùng tệp mới nhất và kiểm tra địa chỉ web, API, proxy và header SEB.
+- Hệ thống kiểm tra [Config Key](https://safeexambrowser.org/developer/seb-config-key.html) theo URL. Đây là kiểm tra cấu hình, không chứng thực tuyệt đối thiết bị hay ứng dụng. Cấu hình giới hạn điều hướng chính tới web ProctoOwl, cho phép tải tài nguyên và gọi API. Các thao tác bị SEB chặn trước khi tới trang web có thể không tạo cảnh báo.

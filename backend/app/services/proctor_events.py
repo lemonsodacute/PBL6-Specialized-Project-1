@@ -68,6 +68,8 @@ def policy_for(event, mode):
             fail(422, 'UNSUPPORTED_EVENT', 'Unsupported simulator event.')
         # Explicit transport-test policy, never used by a production adapter.
         return EventPolicy(minimum_duration_ms=0, maximum_gap_ms=1000, cooldown_ms=5000, severity=event.severity)
+    if mode == 'screening' and event.provider == 'client_screening':
+        return EventPolicy(minimum_duration_ms=0, maximum_gap_ms=1000, cooldown_ms=0, severity=event.severity)
     if mode == 'browser':
         if event.provider != 'browser_signals' or event.source not in {'BROWSER', 'TAB_SWITCH'}:
             fail(422, 'INVALID_SOURCE', 'Invalid browser signal origin.')
@@ -157,6 +159,37 @@ def ingest(db: Session, event: NormalizedProctorEvent, *, mode='model', actor_id
             query = query.where(DetectionEvent.metadata_json['object_context'].as_string()
                                 == event.metadata.object_context)
     row = db.scalar(query)
+    # The attempt is locked above. Pair only the same signal and direction,
+    # regardless of which detector reached the server first.
+    if mode in ('screening', 'model') and not review_reason and event.event_type in (
+            'object_phone', 'head_turned', 'gaze_away', 'face_not_detected'):
+        client = mode == 'screening'
+        provider = 'local_yolo' if event.event_type == 'object_phone' else 'local_gaze'
+        match = select(DetectionEvent).where(
+            DetectionEvent.attempt_id == attempt.id, DetectionEvent.event_type == event.event_type,
+            DetectionEvent.provider == (provider if client else 'client_screening'),
+            DetectionEvent.is_simulated.is_(False),
+            DetectionEvent.metadata_json['review_reason'].as_string().is_(None),
+            DetectionEvent.last_seen >= first - timedelta(seconds=4),
+            DetectionEvent.first_seen <= last + timedelta(seconds=4))
+        if event.event_type in ('head_turned', 'gaze_away'):
+            match = match.where(DetectionEvent.metadata_json['label'].as_string() == event.metadata.label)
+        same_model_incident = (row and event.metadata.incident_id and
+            (row.metadata_json or {}).get('incident_id') == str(event.metadata.incident_id))
+        paired = None if same_model_incident else db.scalar(match.order_by(
+            DetectionEvent.last_seen.desc()).limit(1).with_for_update())
+        if paired and client:
+            db.add(ProctorEventReceipt(attempt_id=attempt.id, provider=event.provider,
+                external_id=event.external_id, event_id=paired.id, created_at=now))
+            db.flush()
+            return IngestResult(paired, duplicate=True)
+        if paired:
+            # Enrich the original alert in place, retaining its review and id.
+            row = paired
+            row.provider = event.provider
+            row.message = event.message or EVENT_LABELS[event.event_type]
+            row.metadata_json = event.metadata.model_dump(mode='json', exclude_none=True)
+            row.evidence_json = event.evidence.model_dump(mode='json', exclude_none=True) if event.evidence else None
     created = row is None
     new_incident = created
     severity_increased = False

@@ -118,7 +118,7 @@ class LocalPolicyTests(TestCase):
         config = ModelConfig.model_validate(local_models()['local_yolo'])
         self.assertEqual(config.label_map['headphone'], 'object_headphone')
         for label, kind in (('cell phone', 'object_phone'), ('book', 'object_book'),
-                            ('smartwatch', 'object_prohibited'), ('headphone', 'object_headphone'),
+                            ('smartwatch', 'object_smartwatch'), ('laptop', 'object_laptop'), ('headphone', 'object_headphone'),
                             ('multiple_people', 'person_in_background')):
             policy = config.policies[kind]
             self.assertEqual(policy.severity_for(.30), SeverityLevel.medium, label)
@@ -135,7 +135,7 @@ class LocalPolicyTests(TestCase):
             self.assertEqual(policy_for(SimpleNamespace(**{**base,'confidence':.88}, severity=SeverityLevel.high), 'model').severity,
                              SeverityLevel.medium)
 
-    def test_gaze_requires_two_continuous_seconds_and_resets_on_neutral(self):
+    def test_head_and_eye_durations_reset_on_neutral(self):
         config = ModelConfig.model_validate(local_models()['local_gaze'])
         self.assertEqual(set(config.label_map.values()), {'face_not_detected', 'gaze_away', 'head_turned', 'gaze_repeated'})
         self.assertEqual(config.policies['face_not_detected'].severity, SeverityLevel.low)
@@ -150,9 +150,9 @@ class LocalPolicyTests(TestCase):
             self.assertFalse(tick(ms, 'QUAY_SANG_TRAI'))
         self.assertEqual(tick(2000, 'QUAY_SANG_TRAI')[0].severity, SeverityLevel.high)
         tick(2100, 'BINH_THUONG')
-        for ms in range(2200, 4000, 100):
+        for ms in range(2200, 3200, 100):
             self.assertFalse(tick(ms, 'LIEC_SANG_PHAI'))
-        self.assertEqual(tick(4200, 'LIEC_SANG_PHAI')[0].event_type, 'gaze_away')
+        self.assertEqual(tick(3200, 'LIEC_SANG_PHAI')[0].event_type, 'gaze_away')
 
 
 class GazeCalibrationLogTests(IsolatedAsyncioTestCase):

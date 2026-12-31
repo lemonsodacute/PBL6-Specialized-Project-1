@@ -3,7 +3,7 @@ import { apiOrigin } from '@/lib/api-origin';
 import { useEffect, type RefObject } from 'react';
 import type { FacePreview } from './FaceFrame';
 import { createFaceAbsenceReminder } from './faceAbsence';
-import { createGazeDownReminder, createHeadTurnReminder } from './headTurn';
+import { createEyeReminder, createHeadTurnReminder } from './headTurn';
 import type { LocalReminder } from './StudentWarnings';
 import type { PreviewSink } from './CameraOverlay';
 import { getSessionToken, fetchWithSession } from '@/lib/api';
@@ -40,8 +40,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     let lastProgress = '';
     let localCooldown = 0, retryUploadAt = 0;
     let checkAbsence = createFaceAbsenceReminder();
+    let checkEyes = createEyeReminder();
     let checkTurn = createHeadTurnReminder();
-    let checkDown = createGazeDownReminder();
     let lastVideoTime = -1;
     // Frames the server asked for at random, whatever local screening says.
     let spotFrames = 0;
@@ -69,8 +69,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
     const stopScreening = () => {
       screening?.close(); screening = undefined;
       checkAbsence = createFaceAbsenceReminder();
+      checkEyes = createEyeReminder();
       checkTurn = createHeadTurnReminder();
-      checkDown = createGazeDownReminder();
       lastVideoTime = -1;
     };
     const fallback = () => {
@@ -211,7 +211,8 @@ export function useProctorInput(attemptId: string | undefined, enabled: boolean,
               if (checkAbsence(face.status, capturedAt)) onLocalWarning?.('face_not_detected');
               const turn = checkTurn(face.status, head, capturedAt);
               if (turn) onLocalWarning?.(turn);
-              if (checkDown(face.status, eyes, capturedAt)) onLocalWarning?.('GAZE_DOWN');
+              const eyeSignal = checkEyes(face.status, eyes, capturedAt);
+              if (eyeSignal) onLocalWarning?.(eyeSignal);
             };
             const local = await screening.inspect(canvas, update => {
               observeFace(update.face, update.head, update.eyes);

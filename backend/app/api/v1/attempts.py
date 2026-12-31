@@ -2,7 +2,8 @@ import random
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from app.services import seb
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from app.services.collections import search, ordered, page_query
@@ -307,7 +308,7 @@ def list_my_attempts(
 
 @router.post('')
 @router.post('/start', include_in_schema=False)
-def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     if user.role != UserRole.student:
         raise _error('FORBIDDEN', 'Only students can start an attempt', 403)
     # The row lock makes two simultaneous F5/start requests serialize on PostgreSQL.
@@ -316,6 +317,7 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
         raise _not_found('Exam not found')
     if not _assigned(db, exam.id, user.id):
         raise _error('FORBIDDEN', 'You are not assigned to this exam', 403)
+    seb.enforce(request, exam)
     require_supported_exam(db, exam.id)
     now = datetime.now(timezone.utc)
     require_entry_window(exam, now)
@@ -389,19 +391,21 @@ def start(payload: AttemptStart, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.get('/{attempt_id}')
-def get_attempt(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_attempt(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     attempt = _assert_viewable(db.get(ExamAttempt, attempt_id), user, db)
     _finalize_if_expired(db, attempt)
     if user.role == UserRole.student and attempt.status == AttemptStatus.in_progress:
+        seb.enforce(request, db.get(Exam, attempt.exam_id))
         require_supported_exam(db, attempt.exam_id)
     return ok(_serialize_attempt(db, attempt, user))
 
 
 @router.get('/{attempt_id}/questions')
-def get_attempt_questions(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_attempt_questions(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     attempt = _assert_viewable(db.get(ExamAttempt, attempt_id), user, db)
     _finalize_if_expired(db, attempt)
     if user.role == UserRole.student and attempt.status == AttemptStatus.in_progress:
+        seb.enforce(request, db.get(Exam, attempt.exam_id))
         require_supported_exam(db, attempt.exam_id)
     return ok([
         _serialize_question(question, link, attempt, user.role == UserRole.student)
@@ -442,8 +446,9 @@ def _writable_attempt(attempt_id: UUID, db: Session, user: User) -> ExamAttempt:
 
 @router.put('/{attempt_id}/answers')
 @router.post('/{attempt_id}/answers', include_in_schema=False)
-def save_answer(attempt_id: UUID, payload: AnswerSave, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def save_answer(attempt_id: UUID, payload: AnswerSave, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     attempt = _writable_attempt(attempt_id, db, user)
+    seb.enforce(request, db.get(Exam, attempt.exam_id))
     if not db.scalar(select(ExamQuestion.id).where(ExamQuestion.exam_id == attempt.exam_id, ExamQuestion.question_id == payload.question_id)):
         raise _error('INVALID_QUESTION', 'Question does not belong to this exam', 422)
     question = db.get(Question, payload.question_id)
@@ -464,7 +469,7 @@ def save_answer(attempt_id: UUID, payload: AnswerSave, db: Session = Depends(get
 
 
 @router.post('/{attempt_id}/submit')
-def submit(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def submit(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     attempt = db.scalar(select(ExamAttempt).where(ExamAttempt.id == attempt_id).with_for_update())
     if not attempt or attempt.student_id != user.id:
         raise _not_found()
@@ -472,6 +477,7 @@ def submit(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends
         return ok(_serialize_attempt(db, attempt, user))
     if attempt.status != AttemptStatus.in_progress:
         return ok(_serialize_attempt(db, attempt, user))
+    seb.enforce(request, db.get(Exam, attempt.exam_id))
     grade_attempt(db, attempt)
     attempt.status = AttemptStatus.submitted
     attempt.submitted_at = datetime.now(timezone.utc)

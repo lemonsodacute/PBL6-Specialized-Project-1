@@ -71,7 +71,8 @@ class GazeWindow:
                 self.current.intervals.append((t-gap, t, common))
             self.neutral_since = None
             self.direction_since = {label: self.direction_since.get(label, t) for label in directions}
-            if any(t-start >= CONTINUOUS_SECONDS-1e-9 for start in self.direction_since.values()):
+            if any(t-start >= (1.0 if label.startswith('LIEC_') else CONTINUOUS_SECONDS)-1e-9
+                   for label, start in self.direction_since.items()):
                 self.current.sustained = True
                 self.current.intervals.clear()  # HIGH policy owns this long episode.
             # Bound memory even on malformed/high-rate callers.

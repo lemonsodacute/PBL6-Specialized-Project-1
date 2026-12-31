@@ -337,6 +337,7 @@ export const api = {
     verifyIdentityProfile: (id: string, version: number) => apiFetch<unknown>(`/users/${id}/identity-profile/verify`, { method: 'POST', body: { identity_profile_version: version } }),
   },
   exams: {
+    sebCapabilities: () => apiFetch<{data: {enabled: boolean; origin: string}}>('/exams/seb/capabilities').then(response => response.data),
     list: (params: ListParams = {}) => apiFetch<unknown[]>('/exams?' + new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => [key, String(value)]))),
     get: (id: string) => apiFetch<unknown>(`/exams/${id}`),
     create: (body: unknown) => apiFetch<unknown>('/exams', { method: 'POST', body }),

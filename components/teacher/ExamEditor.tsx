@@ -13,17 +13,17 @@ type ClassItem = { id: string; name: string };
 export type ManagedExam = {
   id: string; title: string; description: string | null; status: string; start_time: string; end_time: string;
   duration_minutes: number; questions_count: number; classes: ClassItem[]; require_camera: boolean; require_mic?: boolean;
-  require_fullscreen?: boolean; shuffle_questions?: boolean; shuffle_options?: boolean; allow_review?: boolean;
+  require_seb?: boolean; require_fullscreen?: boolean; shuffle_questions?: boolean; shuffle_options?: boolean; allow_review?: boolean;
   max_attempts?: number; questions?: SelectionQuestion[];
   violation_auto_lock_threshold?: number | null;
   attempt_count?: number; completed_attempt_count?: number;
   created_by?: string; deletion_request?: { status: 'PENDING' | 'CANCELLED' | 'REJECTED' | 'EXECUTED'; reason?: string; requested_at?: string; handled_at?: string } | null;
 };
 type Form = { title: string; description: string; start_time: string; end_time: string; duration_minutes: string;
-  max_attempts: string; require_camera: boolean; require_mic: boolean; require_fullscreen: boolean;
+  max_attempts: string; require_camera: boolean; require_mic: boolean; require_seb: boolean; require_fullscreen: boolean;
   shuffle_questions: boolean; shuffle_options: boolean; allow_review: boolean; violation_auto_lock_threshold: string };
 const initial: Form = { title: '', description: '', start_time: '', end_time: '', duration_minutes: '60', max_attempts: '1',
-  require_camera: true, require_mic: true, require_fullscreen: true, shuffle_questions: false, shuffle_options: false, allow_review: true, violation_auto_lock_threshold: '' };
+  require_camera: true, require_mic: true, require_seb: false, require_fullscreen: true, shuffle_questions: false, shuffle_options: false, allow_review: true, violation_auto_lock_threshold: '' };
 function inputDate(value: string) { const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); }
 
 export function ExamEditor({ examId, initialSelection, onSaved, onCancel, onSavingChange, confirmSave = false }: {
@@ -68,7 +68,7 @@ export function ExamEditor({ examId, initialSelection, onSaved, onCancel, onSavi
         setExam(detail);
         if (detail) {
           setForm({ title: detail.title, description: detail.description ?? '', start_time: inputDate(detail.start_time), end_time: inputDate(detail.end_time), duration_minutes: String(detail.duration_minutes), max_attempts: String(detail.max_attempts ?? 1),
-            require_camera: detail.require_camera, require_mic: !!detail.require_mic, require_fullscreen: detail.require_fullscreen !== false, shuffle_questions: !!detail.shuffle_questions, shuffle_options: !!detail.shuffle_options, allow_review: detail.allow_review !== false, violation_auto_lock_threshold: detail.violation_auto_lock_threshold == null ? '' : String(detail.violation_auto_lock_threshold) });
+            require_camera: detail.require_camera, require_mic: !!detail.require_mic, require_seb: !!detail.require_seb, require_fullscreen: detail.require_fullscreen !== false, shuffle_questions: !!detail.shuffle_questions, shuffle_options: !!detail.shuffle_options, allow_review: detail.allow_review !== false, violation_auto_lock_threshold: detail.violation_auto_lock_threshold == null ? '' : String(detail.violation_auto_lock_threshold) });
           setSelected(normalizeQuestions(detail.questions ?? [])); setClassIds((detail.classes ?? []).map(item => item.id));
         } else if (defaultsResult?.exam_defaults) {
           const defaults = defaultsResult.exam_defaults;
@@ -112,11 +112,25 @@ export function ExamEditor({ examId, initialSelection, onSaved, onCancel, onSavi
     if (publish && !classIds.length) return setError('Cần giao đề cho ít nhất một lớp khi xuất bản.');
     working.current = true; setSavingAction(publish ? 'publish' : 'save'); onSavingChange?.(true); setError('');
     try {
+      if (form.require_seb) {
+        const support = await api.exams.sebCapabilities().catch(() => null);
+        if (!support?.enabled) {
+          setError('Chưa xác nhận được hỗ trợ SEB từ máy chủ. Đề chưa được lưu.');
+          return;
+        }
+        if (support.origin !== window.location.origin) {
+          setError(`Cấu hình SEB dùng địa chỉ ${support.origin}. Hãy mở đúng địa chỉ hoặc kiểm tra SEB_WEB_ORIGIN.`);
+          return;
+        }
+      }
       const body = { ...form, title: form.title.trim(), description: form.description.trim() || null,
         start_time: start.toISOString(), end_time: end.toISOString(), duration_minutes: Number(form.duration_minutes), max_attempts: Number(form.max_attempts), violation_auto_lock_threshold: form.violation_auto_lock_threshold === '' ? null : Number(form.violation_auto_lock_threshold), status: exam?.status ?? 'draft' };
       const id = examId ?? createdId.current;
       let saved = unwrap<ManagedExam>(id ? await api.exams.update(id, body) : await api.exams.create(body));
       if (!examId) createdId.current = saved.id;
+      if (form.require_seb && !saved.require_seb) {
+        throw new Error('Máy chủ chưa xác nhận cấu hình SEB. Vui lòng kiểm tra trước khi xuất bản.');
+      }
       if (!readOnly) await api.exams.replaceQuestions(saved.id, selected.map(q => q.id));
       const existing = unwrap<{ id: string; class_id: string }[]>(await api.examAssignments.list({ examId: saved.id }));
       for (const item of existing) if (!classIds.includes(item.class_id)) await api.examAssignments.delete(item.id);
@@ -157,7 +171,7 @@ export function ExamEditor({ examId, initialSelection, onSaved, onCancel, onSavi
     </div></section>
     <section className="exam-editor-section" aria-labelledby="exam-configuration"><h3 id="exam-configuration">3. Giao cho lớp & cấu hình thi</h3><div className="exam-form-grid"><div><div className="field-label">Giao cho lớp</div><div className="check-grid">{classes.map(item => <label key={item.id}><input type="checkbox" className="ui-checkbox" disabled={saving} checked={classIds.includes(item.id)} onChange={e => setClassIds(current => e.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))} />{item.name}</label>)}</div></div>
       <label>Ngưỡng tự động khóa bài<Input type="number" min="0" value={form.violation_auto_lock_threshold} disabled={saving} onChange={e => update({ violation_auto_lock_threshold: e.target.value })} /><small>Tính cảnh báo AI và vi phạm trình duyệt ngay khi ghi nhận. Đủ số lần sẽ khóa; giáo viên có thể bỏ qua cảnh báo sai và mở lại bài. Để trống để tắt; 0 hoặc 1 khóa từ cảnh báo đầu tiên.</small></label>
-      <div className="check-grid">{([['require_camera', 'Yêu cầu Camera'], ['require_mic', 'Yêu cầu Microphone'], ['require_fullscreen', 'Bắt buộc toàn màn hình'], ['shuffle_questions', 'Xáo trộn câu hỏi'], ['shuffle_options', 'Xáo trộn đáp án'], ['allow_review', 'Cho xem lại bài']] as const).map(([key, label]) => <label key={key}><input type="checkbox" className="ui-checkbox" checked={form[key]} disabled={saving} onChange={e => update({ [key]: e.target.checked })} />{label}</label>)}</div>
+      <div className="check-grid">{([['require_camera', 'Yêu cầu Camera'], ['require_mic', 'Yêu cầu Microphone'], ['require_fullscreen', 'Bắt buộc toàn màn hình'], ['require_seb', 'Yêu cầu Safe Exam Browser (SEB)'], ['shuffle_questions', 'Xáo trộn câu hỏi'], ['shuffle_options', 'Xáo trộn đáp án'], ['allow_review', 'Cho xem lại bài']] as const).map(([key, label]) => <label key={key}><input type="checkbox" className="ui-checkbox" checked={form[key]} disabled={saving} onChange={e => update({ [key]: e.target.checked })} />{label}</label>)}</div>
     </div></section>
     <section ref={reviewSection} className="exam-editor-section" aria-labelledby="exam-review"><h3 id="exam-review">4. Kiểm tra và lưu</h3><p><strong>{form.title || 'Chưa nhập tên đề'}</strong> · {selected.length} câu · {form.duration_minutes} phút</p><p>Lớp được giao: {classes.filter(item => classIds.includes(item.id)).map(item => item.name).join(', ') || 'Chưa giao lớp'}</p><Badge>{exam?.status === 'published' ? 'Đã xuất bản' : 'Chưa lưu thay đổi'}</Badge><p>Danh sách xem trước chỉ được lưu khi bạn chọn thao tác dưới đây.</p></section>
     <div ref={saveActions} className="modal-actions"><Button variant="outline" disabled={saving} onClick={onCancel}>Huỷ</Button><Button data-exam-save variant="secondary" loading={savingAction === 'save'} disabled={saving || bankLoading || selectorBusy || !!saveResult} onClick={() => void save(false)}>{savingAction === 'save' ? 'Đang lưu...' : exam?.status && exam.status !== 'draft' ? 'Lưu thay đổi' : 'Lưu nháp'}</Button>{(!exam || exam.status === 'draft') && <Button variant="success" loading={savingAction === 'publish'} disabled={saving || bankLoading || selectorBusy} onClick={() => void save(true)}>{savingAction === 'publish' ? 'Đang lưu...' : 'Xuất bản'}</Button>}</div>

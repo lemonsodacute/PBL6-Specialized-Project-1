@@ -264,15 +264,32 @@ test('neutral gaze calibration status is visible in production and recovers with
   await expect(banner).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('calibration-mobile.png'), fullPage: true });
   status = 'READY';
-  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  await expect(banner).toHaveCount(0);
   status = 'UNAVAILABLE';
   await expect(banner).toContainText('tạm thời gián đoạn');
   status = 'READY';
-  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  await expect(banner).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.reload();
-  await expect(banner).toContainText('Đã hiệu chuẩn hướng nhìn thành công');
+  await expect(banner).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('calibration-desktop.png'), fullPage: true });
+});
+
+test('shared warning count includes browser alerts and reconciles with the lock count', async ({page}) => {
+  const state = await setup(page, false);
+  let count = 2;
+  await page.route('**/proctoring/sessions/attempt-ux/warnings', route =>
+    respond(route,{data:[],meta:{warning_count:count}}));
+  await page.goto(attemptPath);
+  const counter = page.locator('.attempt-timer span').filter({hasText:'Số lần vi phạm'});
+  await expect(counter.locator('strong')).toHaveText('2');
+  count = 3;
+  await page.evaluate(() => document.dispatchEvent(new Event('copy')));
+  await expect(counter.locator('strong')).toHaveText('3');
+  await expect(page.getByRole('dialog')).toContainText('Tổng số cảnh báo: 3');
+  await expect.poll(() => state.violations.length).toBe(1);
+  count = 2;
+  await expect(counter.locator('strong')).toHaveText('2');
 });
 
 test('repeated AI incident reopens warning with count, but acknowledgements survive reload', async ({ page }) => {
@@ -286,7 +303,7 @@ test('repeated AI incident reopens warning with count, but acknowledgements surv
   await page.goto(attemptPath);
   const dialog = page.getByRole('dialog', { name: 'Cảnh báo giám sát' });
   await expect(dialog).toContainText('Phát hiện điện thoại');
-  await expect(dialog).toContainText('Số lần ghi nhận: 1');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 1');
   await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await expect(dialog).toHaveCount(0);
   // Continuous frames are deduplicated by the server: the same count is silent.
@@ -296,7 +313,7 @@ test('repeated AI incident reopens warning with count, but acknowledgements surv
   // Phone removed, then brought back -> backend increments this record's count.
   count = 2;
   await expect(dialog).toContainText('Phát hiện điện thoại');
-  await expect(dialog).toContainText('Số lần ghi nhận: 2');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 2');
   await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
@@ -304,7 +321,7 @@ test('repeated AI incident reopens warning with count, but acknowledgements surv
   await expect(dialog).toHaveCount(0);
 
   count = 3;
-  await expect(dialog).toContainText('Số lần ghi nhận: 3');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 3');
   await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await expect(dialog).toHaveCount(0);
 });
@@ -323,9 +340,13 @@ test('phone detection and exact gaze/head directions coexist in the Student warn
   // A gaze warning must never hide a simultaneously detected phone.
   await expect(dialog).toContainText('Phát hiện điện thoại');
   await expect(dialog).toContainText('Liếc mắt sang trái');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 2');
   await expect(dialog).toContainText('Vui lòng cất điện thoại khỏi khu vực làm bài.');
   await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => document.dispatchEvent(new Event('copy')));
+  await expect(dialog).toContainText('Tổng số cảnh báo: 3');
+  await dialog.getByRole('button', { name: 'Đã hiểu, tiếp tục làm bài' }).click();
   for (const [id, event_type, direction_label] of [
     ['gaze-right', 'gaze_away', 'Liếc mắt sang phải'],
     ['gaze-up', 'gaze_away', 'Nhìn lên trên'],
@@ -366,6 +387,55 @@ test('different recorded gaze directions remain visible and acknowledged history
   await expect(dialog).not.toContainText('Liếc mắt sang trái');
 });
 
+test('SEB resume redirects to the configuration for the matching exam', async ({page}) => {
+  await setup(page, false);
+  await page.route('**/api/v1/attempts/attempt-ux', route => respond(route, {error: {
+    code: 'SEB_REQUIRED', message: 'SEB', details: {exam_id: 'exam-ux'},
+  }}, 403));
+  await page.goto(attemptPath);
+  await expect(page).toHaveURL(/student\/exams\/exam-ux\/verify$/);
+});
+
+test('SEB gate precedes camera and timer and allows verified entry', async ({page}) => {
+  const state = await setup(page, false);
+  let verified = false;
+  await page.route('**/api/v1/exams/exam-ux', route => respond(route, {data: {
+    id: 'exam-ux', title: 'Đề SEB', require_seb: true, seb_verified: verified,
+    seb_config: 'YWJj', require_camera: false, require_mic: false, duration_minutes: 30,
+  }}));
+  await page.goto('/student/exams/exam-ux/verify');
+  const download = page.getByRole('link', {name: /Tải cấu hình/});
+  await expect(download).toHaveAttribute('download', 'ProctoOwl-exam-ux.seb');
+  await expect(download).toHaveCSS('color', 'rgb(255, 255, 255)');
+  expect(state.starts).toHaveLength(0);
+  expect(state.entryChecks).toBe(0);
+  verified = true;
+  await page.reload();
+  await expect(page.locator('.verify-grid')).toBeVisible();
+  await expect(download).toHaveCount(0);
+  expect(state.starts).toHaveLength(0);
+});
+
+test('exam restrictions block clipboard actions and hide questions until focus returns', async ({ page }) => {
+  const state = await setup(page, false);
+  await page.goto(attemptPath);
+  const question = page.getByRole('heading', { name: 'Câu hỏi 1' });
+  await expect(question).toBeVisible();
+  for (const action of ['copy','cut','paste','dragstart','drop','contextmenu','F12']) {
+    const blocked = await page.evaluate(name => {
+      const event = name === 'F12' ? new KeyboardEvent('keydown', {key:name, cancelable:true})
+        : new Event(name, {cancelable:true});
+      return !document.dispatchEvent(event);
+    }, action);
+    expect(blocked).toBe(true);
+  }
+  await expect.poll(() => state.violations).toContain('devtools_open');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(question).toBeHidden();
+  await expect.poll(() => state.violations).toContain('window_blur');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(question).toBeVisible();
+});
 test('Student warnings: browser violations appear immediately and report delivery failures honestly', async ({ page }) => {
   test.setTimeout(90000);
   const state = await setup(page, false);
@@ -556,7 +626,7 @@ test('device session: refresh restores completed setup without another pre-exam 
   await page.locator('.answer-option').first().click();
   await expect.poll(() => state.answers.length).toBe(1);
   await page.waitForTimeout(1100);
-  const before = await page.locator('.attempt-timer strong').textContent();
+  const before = await page.locator('.attempt-timer strong').last().textContent();
   const requests = await page.evaluate(() => window.examMediaAudit.requests.length);
   await page.reload();
   await expect(page.getByRole('region', { name: 'Thiết bị giám sát', exact: true })).toBeVisible({ timeout: 10000 });
@@ -566,14 +636,14 @@ test('device session: refresh restores completed setup without another pre-exam 
   expect(state.entryChecks).toBe(2);
   expect(state.starts.every(start => start.resume_attempt_id === attemptId)).toBe(true);
   const seconds = (text: string) => text.split(':').reduce((minutes, value) => minutes * 60 + Number(value), 0);
-  expect(seconds((await page.locator('.attempt-timer strong').textContent())!)).toBeLessThanOrEqual(seconds(before!));
+  expect(seconds((await page.locator('.attempt-timer strong').last().textContent())!)).toBeLessThanOrEqual(seconds(before!));
 });
 
 test('device session: navigation, answer saving, status fetches and settings never reopen pre-exam setup', async ({ page }) => {
   test.setTimeout(90000);
   const state = await setup(page); await enter(page);
   const tracks = await page.evaluate(() => window.examMediaAudit.tracks.map(track => track.id));
-  const before = await page.locator('.attempt-timer strong').textContent();
+  const before = await page.locator('.attempt-timer strong').last().textContent();
   await page.locator('.answer-option').first().click();
   await expect.poll(() => state.answers.length).toBe(1);
   await page.getByRole('button', { name: 'Câu tiếp theo', exact: true }).click();
@@ -591,7 +661,7 @@ test('device session: navigation, answer saving, status fetches and settings nev
   expect(await page.evaluate(() => window.examMediaAudit.tracks.every(track => track.readyState === 'live'))).toBe(true);
   expect(await page.evaluate(() => window.examMediaAudit.requests.length)).toBe(2);
   expect(state.entryChecks).toBe(1);
-  expect(await page.locator('.attempt-timer strong').textContent()).not.toBe('00:00');
+  expect(await page.locator('.attempt-timer strong').last().textContent()).not.toBe('00:00');
   expect(before).not.toBe('00:00');
 });
 
@@ -1039,7 +1109,7 @@ for (const scenario of ['quiet','blue-obstruction','missing-face','fallback'] as
     if (scenario==='fallback') {
       await expect(page.getByText('Máy chủ đang phân tích ảnh camera định kỳ.')).toBeVisible({timeout:28000});
     } else {
-      await expect(page.getByText(/AI đang chạy trên máy bạn/)).toBeVisible({timeout:28000});
+      await expect(page.getByText(/AI đang chạy trên máy bạn/)).toHaveCount(0);
     }
     if (scenario==='quiet') {
       // Require successful local inferences, not just the absence of requests.
@@ -1092,7 +1162,7 @@ test('client screening: a random server check gets frames even when nothing look
     return respond(route, { data: { processed: true } });
   });
   await enter(page);
-  await expect(page.getByText(/AI đang chạy trên máy bạn/)).toBeVisible({ timeout: 28000 });
+  await expect(page.getByText(/AI đang chạy trên máy bạn/)).toHaveCount(0);
   await expect.poll(() => uploads, { timeout: 12000 }).toBe(3);
   // The burst ends by itself; the browser then goes back to local screening.
   await page.waitForTimeout(3000);
@@ -1183,10 +1253,10 @@ test('sustained left and right head turns warn locally and merge only the matchi
   const dialog = page.getByRole('dialog',{name:'Cảnh báo giám sát'});
   await expect(dialog).toContainText('Quay đầu sang trái');
   await expect(dialog).toContainText('Chưa có xác nhận từ máy chủ');
-  await expect(dialog).not.toContainText('Số lần ghi nhận');
   await expect(dialog).toContainText('Quay đầu sang phải');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 2');
   saved = true;
-  await expect(dialog).toContainText('Số lần ghi nhận: 1');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 2');
   await expect(dialog.getByText('Quay đầu sang trái',{exact:true})).toHaveCount(1);
   await expect(dialog.getByText('Quay đầu sang phải',{exact:true})).toHaveCount(1);
   await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(1);
@@ -1228,12 +1298,12 @@ test('downward head and eye reminders are independent and only matching receipts
   await expect(dialog).toContainText('Cúi đầu xuống');
   await expect(dialog).not.toContainText('Nhìn xuống dưới');
   await expect(dialog).toContainText('Nhìn xuống dưới');
-  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(2);
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(3); // Head down, eyes hidden, then eyes down.
   saved=true;
   await expect(dialog).toContainText('Nhìn lên trên');
   await expect(dialog.getByText('Cúi đầu xuống',{exact:true})).toHaveCount(1);
   await expect(dialog.getByText('Nhìn xuống dưới',{exact:true})).toHaveCount(1);
-  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(1);
+  await expect(dialog.getByText(/Chưa có xác nhận từ máy chủ/)).toHaveCount(2);
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
   await page.waitForTimeout(2200);
   await expect(dialog).toHaveCount(0);
@@ -1276,7 +1346,7 @@ test('face absence shows a local warning in 2-3s while server verification is pe
   try {
     await enter(page);
     await expect(dialog).toContainText('Camera không thấy khuôn mặt trong 2 giây', {timeout:30000});
-    await expect(dialog).not.toContainText('Số lần ghi nhận');
+    await expect(dialog).toContainText('Tổng số cảnh báo: 1');
     const elapsed = await page.evaluate(() => Math.round(
       performance.measure('absence-delay','first-missing','local-reminder').duration));
     console.log('Face loss to local warning (ms)', elapsed);
@@ -1288,7 +1358,7 @@ test('face absence shows a local warning in 2-3s while server verification is pe
   } finally { release(); }
   await expect(dialog).toContainText('Không phát hiện khuôn mặt');
   await expect(dialog).not.toContainText('Chưa có xác nhận từ máy chủ');
-  await expect(dialog).toContainText('Số lần ghi nhận: 1');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 1');
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();
   await page.waitForTimeout(2400);
   await expect(dialog).toHaveCount(0);
@@ -1312,9 +1382,12 @@ test('held phone shows local warning then replaces it with one recorded warning 
   await enter(page);
   const dialog=page.getByRole('dialog',{name:'Cảnh báo giám sát'});
   await expect(dialog).toContainText('Chưa có xác nhận từ máy chủ');
-  await expect(dialog).not.toContainText('Số lần ghi nhận');
+  await expect(dialog).toContainText('Tổng số cảnh báo: 1');
+  await expect(dialog.getByRole('button',{name:'Báo giám sát sai'})).toBeDisabled();
   saved=true;
   await expect(dialog).toContainText('Đã ghi nhận hình ảnh nghi có điện thoại');
+  await expect(dialog.getByRole('button',{name:'Báo giám sát sai'})).toBeEnabled();
+  await expect(dialog.getByText(/Tổng số cảnh báo: 1/)).toHaveCount(1);
   await expect(dialog).not.toContainText('Chưa có xác nhận từ máy chủ');
   await expect(dialog).toContainText('Đã tính vào số cảnh báo của bài thi');
   await dialog.getByRole('button',{name:'Đã hiểu, tiếp tục làm bài'}).click();

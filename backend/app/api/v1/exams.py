@@ -3,7 +3,8 @@ from uuid import UUID
 from app.schemas.collections import CollectionParams
 from app.services.collections import search, ordered, page_query
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from app.services import seb
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
@@ -73,6 +74,7 @@ def _exam_summary(db: Session, exam: Exam, user: User, summary=None) -> dict:
         'shuffle_questions': exam.shuffle_questions, 'shuffle_options': exam.shuffle_options,
         'allow_review': exam.allow_review, 'max_attempts': exam.max_attempts,
         'passing_score': exam.passing_score, 'require_camera': exam.require_camera, 'require_mic': exam.require_mic,
+        'require_seb': seb.required(exam),
         'require_fullscreen': exam.require_fullscreen,
         'violation_auto_lock_threshold': exam.violation_auto_lock_threshold,
         'questions_count': question_count,
@@ -227,8 +229,13 @@ def list_exams(
     return ok([_exam_summary(db, exam, user, summary) for exam in exams], total=total, page=None if actionable_only else page, limit=None if actionable_only else limit)
 
 
+@router.get('/seb/capabilities')
+def seb_capabilities(user: User = Depends(roles(UserRole.teacher, UserRole.admin))):
+    return ok({'enabled': True, 'origin': seb.web_origin()})
+
+
 @router.get('/{exam_id}')
-def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user), request: Request = None):
     exam = db.get(Exam, exam_id)
     if not exam or exam.deleted_at is not None:
         raise _not_found('Exam not found')
@@ -239,6 +246,10 @@ def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(
     data = _exam_summary(db, exam, user)
     if user.role == UserRole.student:
         now = datetime.now(timezone.utc)
+        if seb.required(exam):
+            data['seb_verified'] = seb.verified(request, exam)
+            if not data['seb_verified']:
+                data['seb_config'] = seb.download(exam)
         data['server_time'] = now
         data['entry_blocked_reason'] = entry_window_message(exam, now)
         if exam.status == ExamStatus.closed and not data['entry_blocked_reason'] and not any(
@@ -269,6 +280,7 @@ def get_exam(exam_id: UUID, db: Session = Depends(get_db), user: User = Depends(
 @router.post('')
 def create_exam(payload: ExamCreateContent, db: Session = Depends(get_db), user: User = Depends(roles(UserRole.admin, UserRole.teacher))):
     values = payload.model_dump()
+    seb.apply_setting(values)
     defaults = exam_defaults(db, user)
     for source, target in (('exam_duration_minutes', 'duration_minutes'), ('exam_require_camera', 'require_camera'), ('exam_require_mic', 'require_mic')):
         if target not in payload.model_fields_set:
@@ -319,6 +331,7 @@ def update_exam(exam_id: UUID, payload: ExamUpdateContent, db: Session = Depends
                     'details': None})
             values['extra_settings_json'] = {**(proposed_settings or {}),
                                             '_admin_deletion_request': existing_request}
+    seb.apply_setting(values, exam)
     if db.scalar(select(ExamAttempt.id).where(ExamAttempt.exam_id == exam.id).limit(1)):
         # Existing submissions, grading and proctoring logs are immutable.
         # Only a *larger* retake allowance or a later deadline is safe to edit.

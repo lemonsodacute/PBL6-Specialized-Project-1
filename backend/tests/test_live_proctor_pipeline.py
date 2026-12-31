@@ -123,9 +123,9 @@ class LiveProctorPipelineTests(TestCase):
         with self.client.websocket_connect('/api/v1/proctoring/ws') as socket:
             socket.send_json({'type':'auth','token':create_access_token(str(self.fixture.teacher.id),'teacher')})
             self.assertEqual(socket.receive_json()['type'],'ready')
-            for _ in range(3):
+            for _ in range(6):
                 self.eye_h=-.6
-                for _ in range(8):
+                for _ in range(5):
                     self.assertEqual(self.frame(ms).status_code,200); ms+=200
                 self.eye_h=0
                 for _ in range(6):
@@ -139,7 +139,7 @@ class LiveProctorPipelineTests(TestCase):
         self.assertEqual({r.event_type for r in rows},{'object_phone','object_book','gaze_repeated'})
         pattern=next(r for r in rows if r.event_type=='gaze_repeated')
         self.assertEqual(pattern.severity.value,'medium')
-        self.assertEqual(pattern.metadata_json['gaze_window']['glance_count'],3)
+        self.assertEqual(pattern.metadata_json['gaze_window']['glance_count'],6)
         self.assertEqual(pattern.metadata_json['gaze_window']['reason'],'repeated_direction')
         self.assertIn('liếc mắt sang trái',pattern.message)
         samples = pattern.evidence_json['snapshots']
@@ -722,11 +722,104 @@ class LiveProctorPipelineTests(TestCase):
         rows = list(self.db.scalars(select(DetectionEvent)))
         self.assertEqual({row.message for row in rows}, {'Nhìn xuống dưới', 'Ngẩng đầu lên'})
         for row in rows:
-            self.assertGreaterEqual(row.duration_ms, 2000)
+            self.assertGreaterEqual(row.duration_ms, 1000 if row.event_type == 'gaze_away' else 2000)
             self.assertEqual(row.occurrence_count, 1)
         feed = self.client.get(f'/api/v1/proctoring/exams/{self.fixture.exam.id}/events',
                               headers=self.fixture.headers(self.fixture.teacher)).json()['data']
         self.assertEqual({r['message'] for r in feed}, {row.message for row in rows})
+
+    def test_object_thresholds_by_type(self):
+        from app.services.proctor_lock import warning_count
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.start()
+        for offset, confidence in [(0, .249), (1800, .25), (3600, .40)]:
+            self.extra_objects = [
+                Detection(class_id=i, class_name=label, confidence=confidence, bbox=box)
+                for i, label, box in [
+                    (1, 'book', (.16, .42, .33, .64)),
+                    (2, 'cell phone', (.35, .45, .44, .64)),
+                    (3, 'laptop', (.18, .68, .56, .96)),
+                    (4, 'headphone', (.15, .22, .19, .29)),
+                    (5, 'smartwatch', (.51, .44, .59, .53)),
+                ]]
+            for tick in range(offset, offset + 1500, 300):
+                self.assertEqual(self.frame(tick).status_code, 200)
+            warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+            expected = {'object_phone', 'object_book', 'object_smartwatch'} if offset else set()
+            if confidence >= .40:
+                expected.add('object_laptop')
+            self.assertTrue(all(w['type_occurrence_count'] == 1 for w in warnings))
+            self.assertEqual({w['event_type'] for w in warnings}, expected)
+        self.assertEqual(warning_count(self.db, self.db.scalar(select(DetectionEvent.attempt_id))), 4)
+
+    def test_eye_reminders_count_once_per_id(self):
+        self.install_worker(phone=False, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.start()
+        for count, kind in enumerate(('GAZE_LEFT', 'GAZE_RIGHT', 'GAZE_UP', 'GAZE_DOWN', 'EYES_UNCLEAR', 'HEAD_DOWN'), 1):
+            body = {'kind': kind, 'external_id': str(uuid4())}
+            for _ in range(2):
+                response = self.client.post(self.base+'/reminders', headers=self.headers, json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()['data']['warning_count'], count)
+
+    def test_screening_retry_model_and_mixed_threshold(self):
+        from app.models.entities import ExamProctor
+        ExamProctor.__table__.create(self.db.bind)
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = 3
+        self.db.commit()
+        self.start()
+        def remind(kind, key):
+            response = self.client.post(self.base+'/reminders', headers=self.headers,
+                json={'kind': kind, 'external_id': str(key)})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()['data']
+        key = uuid4()
+        first = remind('object_phone', key)
+        self.assertEqual(first['warning_count'], 1)
+        self.assertEqual(first, remind('object_phone', key))
+        for ms in range(0, 1500, 300):
+            self.assertEqual(self.frame(ms).status_code, 200)
+        result = self.client.get(self.base+'/warnings', headers=self.headers).json()
+        self.assertEqual(result['meta']['warning_count'], 1)
+        self.assertEqual([item['id'] for item in result['data']], [first['event_id']])
+        self.assertEqual(remind('object_phone', uuid4())['warning_count'], 1)
+        self.assertEqual(remind('HEAD_LEFT', uuid4())['warning_count'], 2)
+        response = self.client.post(f'/api/v1/attempts/{self.fixture.progress.id}/violations',
+            headers=self.headers, json={'type':'copy', 'severity':'high'})
+        self.assertTrue(response.json()['data']['locked'])
+        history = self.client.get('/api/v1/learning/alerts', headers=self.headers).json()['data']
+        self.assertEqual(sum(row['occurrence_count'] for row in history), 3)
+        self.assertTrue(all(row['attempt_number'] == self.fixture.progress.attempt_number for row in history))
+
+    def test_six_visible_alerts_count_once_each(self):
+        from app.services.proctor_lock import warning_count
+        self.install_worker(phone=True, face=True, eye_features=True)
+        self.fixture.exam.violation_auto_lock_threshold = None
+        self.db.commit()
+        self.phone_box = (.25, .10, .39, .37)
+        self.extra_objects = [
+            Detection(class_id=i, class_name=label, confidence=.81, bbox=box)
+            for i, label, box in [
+                (1, 'book', (.64, .47, .90, .83)),
+                (3, 'laptop', (.18, .64, .54, .96)),
+                (4, 'headphone', (.15, .22, .19, .29)),
+                (5, 'smartwatch', (.51, .44, .59, .53)),
+                (0, 'person', (.76, .12, .99, .97)),
+            ]]
+        self.start()
+        for tick in range(0, 2400, 300):
+            self.assertEqual(self.frame(tick).status_code, 200)
+        warnings = self.client.get(self.base+'/warnings', headers=self.headers).json()['data']
+        self.assertEqual({r['event_type'] for r in warnings}, {
+            'object_phone', 'object_book', 'object_laptop', 'object_headphone',
+            'object_smartwatch', 'person_in_background'})
+        self.assertEqual(len(warnings), 6)
+        self.assertEqual(warning_count(self.db, self.db.scalar(select(DetectionEvent.attempt_id))), 6)
 
     def test_network_latency_two_people_phone_and_book_get_separate_reminders(self):
         self.install_worker(phone=True, face=True, eye_features=True)

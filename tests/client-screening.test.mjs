@@ -11,15 +11,16 @@ function scene(...items) {
   return detectObjects(data,640,480,0,80);
 }
 
-test('one person and laptop are quiet, duplicate person boxes are suppressed',()=>{
+test('laptop triggers verification while a duplicate person alone does not',()=>{
   const result=scene([0,100],[0,103],[3,400]);
-  assert.equal(result.candidate,false);
+  assert.equal(result.candidate,true);
+  assert.equal(scene([0,100],[0,103]).candidate,false);
   assert.equal(result.boxes.length,2);
   assert.deepEqual(result.boxes[0].bbox,[60/640,180/480,140/640,300/480]);
 });
 test('two distinct people, phone, book, headphones, watch need verification',()=>{
   assert.ok(scene([0,110],[0,405]).candidate);
-  for (const id of [1,2,4,5]) assert.ok(scene([id,224]).candidate);
+  for (const id of [1,2,3,4,5]) assert.ok(scene([id,224]).candidate);
   assert.equal(scene([2,224,.1]).candidate,false);
 });
 test('wrong model shape fails instead of silently passing',()=>{

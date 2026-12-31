@@ -5,7 +5,8 @@ import logging
 from typing import Annotated
 import hashlib
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
+from app.services import seb
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -196,19 +197,20 @@ async def legacy_unavailable(user: User = Depends(roles(UserRole.student))):
 
 
 @router.post('/exams/{exam_id}/verify')
-async def verify(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None):
-    return await _verify(exam_id, image, consent, db, user, extra=extra)
+async def verify(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None, request: Request = None):
+    return await _verify(exam_id, image, consent, db, user, request=request, extra=extra)
 
 
 @router.post('/exams/{exam_id}/verify-entry')
-async def verify_entry(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None):
-    return await _verify(exam_id, image, consent, db, user, final_entry=True, extra=extra)
+async def verify_entry(exam_id: UUID, image: UploadFile = File(...), consent: bool = Form(...), db: Session = Depends(get_db), user: User = Depends(roles(UserRole.student)), extra: Annotated[list[UploadFile] | None, File()] = None, request: Request = None):
+    return await _verify(exam_id, image, consent, db, user, request=request, final_entry=True, extra=extra)
 
 
-async def _verify(exam_id, image, consent, db, user, *, final_entry=False, extra=None):
+async def _verify(exam_id, image, consent, db, user, *, request=None, final_entry=False, extra=None):
     if not consent:
         raise face_error('CONSENT_REQUIRED', 'Vui lòng đồng ý xác minh khuôn mặt cho bài thi này.')
     exam = _require_exam(db, exam_id, user)
+    seb.enforce(request, exam)
     require_entry_window(exam, datetime.now(timezone.utc))
     user_id = user.id
     current = lock_user(db, user_id)

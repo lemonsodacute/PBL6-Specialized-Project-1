@@ -227,7 +227,7 @@ class GazeRegressions(TestCase):
         self.calibrate()
         events=[]
         for _ in range(5):
-            events.extend(self.run_frames(reading(eye_h=-.6),6)[0])
+            events.extend(self.run_frames(reading(eye_h=-.6),3)[0])
             events.extend(self.run_frames(reading(),2)[0])
         events.extend(self.run_frames(reading(),6)[0])
         self.assertTrue(all(e.severity.value != 'high' for e in events))
@@ -266,8 +266,7 @@ class GazeRegressions(TestCase):
 
     def test_simultaneous_head_and_eye_directions_have_separate_timers(self):
         self.calibrate()
-        self.run_frames(reading(yaw=24),7)
-        events,_=self.run_frames(reading(yaw=24,eye_h=-.6),8)
+        events,_=self.run_frames(reading(yaw=24),15)
         self.assertEqual([e.metadata.label for e in events],['QUAY_SANG_PHAI'])
         events,_=self.run_frames(reading(yaw=24,eye_h=-.6),8)
         self.assertEqual([e.metadata.label for e in events],['LIEC_SANG_TRAI'])

@@ -80,7 +80,7 @@ class RealWorkerHTTPTests(TestCase):
     def test_smartwatch_montage_persists_watch_and_face_absence(self):
         # Visual review found that Train 3's phone boxes enclosed smartwatches.
         self.verify_delivery(MODELS / 'yolo26_results/yolo26n_eval_conf025/val_batch0_labels.jpg',
-                             {'object_prohibited', 'face_not_detected'})
+                             {'object_smartwatch', 'face_not_detected'})
 
     @skipUnless(os.environ.get('PROCTOR_PHONE_SAMPLES'), 'Explicit public phone photo fixtures required')
     def test_real_closeup_phone_reaches_database_teacher_and_student(self):

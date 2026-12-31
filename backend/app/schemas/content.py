@@ -21,7 +21,7 @@ class ContentInput(BaseModel):
         required = {'QuestionUpdate': ('content', 'type', 'question_bank_id', 'default_points', 'is_active'),
                     'QuestionBankUpdate': ('name',), 'ClassUpdate': ('name',),
                     'ExamUpdateContent': ('title', 'start_time', 'end_time', 'duration_minutes', 'status', 'max_attempts',
-                                          'shuffle_questions', 'shuffle_options', 'allow_review', 'require_camera', 'require_mic', 'require_fullscreen')}
+                                          'shuffle_questions', 'shuffle_options', 'allow_review', 'require_camera', 'require_mic', 'require_fullscreen', 'require_seb')}
         if isinstance(value, dict) and any(field in value and value[field] is None for field in required.get(cls.__name__, ())):
             raise ValueError('Required fields cannot be null.')
         return value
@@ -125,6 +125,7 @@ class ExamCreateContent(ContentInput):
     passing_score: Decimal | None = Field(default=None, ge=0)
     require_camera: bool = False
     require_mic: bool = False
+    require_seb: bool = False
     require_fullscreen: bool = True
     violation_auto_lock_threshold: int | None = Field(default=None, ge=0)
     status: ExamStatus = ExamStatus.draft
@@ -149,6 +150,7 @@ class ExamUpdateContent(ContentInput):
     passing_score: Decimal | None = Field(default=None, ge=0)
     require_camera: bool | None = None
     require_mic: bool | None = None
+    require_seb: bool | None = None
     require_fullscreen: bool | None = None
     violation_auto_lock_threshold: int | None = Field(default=None, ge=0)
     status: ExamStatus | None = None

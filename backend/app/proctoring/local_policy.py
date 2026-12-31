@@ -1,9 +1,5 @@
-"""Review-only severity policy for actual isolated-worker observations.
-
-The worker returns detections and gaze states, NOT a severity label.
-These are provisional PBL6 demonstration thresholds, not clinically or
-empirically calibrated cheating assessments. A HIGH event requires human review
-and does not change exam grades or automatically terminate an attempt.
+"""Local observations become student alerts only after temporal confirmation.
+Uncertain object contexts remain available for teacher review.
 """
 
 
@@ -35,13 +31,24 @@ def box_iou(a, b):
     return intersection / union if union else 0
 
 
-OBJECT_MIN_CONFIDENCE = .50
+PERSON_CONTEXT_CONFIDENCE = .50
+OBJECT_MIN_CONFIDENCE = {
+    'object_phone': .25, 'object_book': .25, 'object_laptop': .40,
+    'object_smartwatch': .25, 'object_headphone': .50,
+}
 OBJECT_WARNING_CONFIDENCE = .75
 
 
 # Items that share one policy: one held by or worn by the student prompts them
 # and counts toward the lock at once. A teacher can dismiss a wrong detection.
-REVIEWED_OBJECTS = {'object_phone': 'điện thoại', 'object_book': 'sách', 'object_headphone': 'tai nghe'}
+OBJECT_LABELS = {
+    'cell phone': 'object_phone', 'book': 'object_book', 'headphone': 'object_headphone',
+    'smartwatch': 'object_smartwatch', 'laptop': 'object_laptop',
+}
+REVIEWED_OBJECTS = {
+    'object_phone': 'điện thoại', 'object_book': 'sách', 'object_headphone': 'tai nghe',
+    'object_smartwatch': 'đồng hồ thông minh', 'object_laptop': 'máy tính xách tay',
+}
 
 
 def overlaps_eyewear(box, face):
@@ -75,10 +82,8 @@ def local_models():
     # Verification uses a single upload in flight. Network + remote DB latency
     # may exceed the capture interval; never infer continuity from a single pair.
     object_policies = {
-        **{kind: _policy(duration=750, gap=1800, severity='medium', confidence=OBJECT_MIN_CONFIDENCE,
+        **{kind: _policy(duration=750, gap=1800, severity='medium', confidence=OBJECT_MIN_CONFIDENCE[kind],
                          elevated_at=OBJECT_WARNING_CONFIDENCE, elevated='high') for kind in REVIEWED_OBJECTS},
-        'object_prohibited': _policy(duration=450, gap=900, severity='medium',
-                                     confidence=.25, elevated_at=.70, elevated='high'),
         # The worker labels this only after detecting at least TWO people.
         'person_in_background': _policy(duration=600, gap=1800, severity='medium',
                                         confidence=.25, elevated_at=.70, elevated='high'),
@@ -94,15 +99,14 @@ def local_models():
         'face_not_detected': _policy(duration=2000, gap=1200, severity='low'),
         # Match the third-training demo: 2 continuous seconds before HIGH.
         # Gaze angles require local validation; these are review signals only.
-        'gaze_away': _policy(duration=2000, gap=1400, severity='high'),
+        'gaze_away': _policy(duration=1000, gap=1400, severity='high'),
         'head_turned': _policy(duration=2000, gap=1400, severity='high'),
     }
     return {
         'local_yolo': dict(enabled=True, source='OBJECT', label='Giám sát vật thể',
             frame_interval_ms=250,
             label_map={
-                'cell phone': 'object_phone', 'book': 'object_book',
-                'smartwatch': 'object_prohibited', 'headphone': 'object_headphone',
+                **OBJECT_LABELS,
                 'multiple_people': 'person_in_background',
             }, policies=object_policies),
         # Blendshape inference adds CPU work. 200ms gaze sampling avoids

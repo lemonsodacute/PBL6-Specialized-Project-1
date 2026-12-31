@@ -162,8 +162,9 @@ class ModelConfig(BaseModel):
 EVENT_LABELS = {
     'gaze_repeated': 'Nhìn lệch lặp lại trong 30 giây',
     'multiple_faces': 'Nhiều khuôn mặt', 'face_not_detected': 'Không phát hiện khuôn mặt',
-    'gaze_away': 'Nhìn ra ngoài', 'head_turned': 'Quay đầu', 'person_left_frame': 'Rời khung hình',
+    'eyes_unclear': 'Chưa thấy rõ mắt', 'gaze_away': 'Nhìn ra ngoài', 'head_turned': 'Quay đầu', 'person_left_frame': 'Rời khung hình',
     'object_book': 'Phát hiện sách', 'person_in_background': 'Có thêm người trong khung hình',
+    'object_smartwatch': 'Phát hiện đồng hồ thông minh', 'object_laptop': 'Phát hiện máy tính xách tay',
     'object_prohibited': 'Vật dụng cần xem xét',
     'object_phone': 'Phát hiện điện thoại', 'object_headphone': 'Phát hiện tai nghe', 'audio_voice_detected': 'Âm thanh cần xem xét',
     'tab_switched': 'Chuyển thẻ trình duyệt', 'browser_signal': 'Tín hiệu từ trình duyệt',

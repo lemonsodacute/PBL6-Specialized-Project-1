@@ -9,6 +9,7 @@ export const objectCorrections = {
 } as const;
 export type ObjectCorrection = keyof typeof objectCorrections;
 export const suspectedObjects: Record<string, string> = {
+  object_smartwatch: 'Camera nghi có đồng hồ thông minh', object_laptop: 'Camera nghi có máy tính xách tay',
   object_phone: 'Camera nghi có điện thoại', object_book: 'Camera nghi có sách', object_headphone: 'Camera nghi có tai nghe',
 };
 export function canCorrectObject(event: ProctorEvent) {
@@ -54,8 +55,8 @@ export type ProctorChange = { type: string; data?: { id?: string; exam_id?: stri
 
 export const severityLabels: Record<ProctorSeverity, string> = { info: 'Thông tin', low: 'Thấp', medium: 'Trung bình', high: 'Cao', critical: 'Nghiêm trọng' };
 export const statusLabels: Record<ProctorStatus, string> = { NEW: 'Chưa xem', REVIEWED: 'Đã xem', DISMISSED: 'Đã bỏ qua', CONFIRMED: 'Đã xác nhận' };
-export const eventLabels: Record<string, string> = { gaze_repeated: 'Nhìn lệch lặp lại trong 30 giây', person_in_background: 'Có thêm người trong khung hình', object_prohibited: 'Vật dụng cần xem xét', object_book: 'Phát hiện sách', multiple_faces: 'Nhiều khuôn mặt', face_not_detected: 'Không phát hiện khuôn mặt', gaze_away: 'Nhìn ra ngoài', head_turned: 'Quay đầu', person_left_frame: 'Rời khung hình', object_phone: 'Phát hiện điện thoại',
-  object_headphone: 'Phát hiện tai nghe', tab_switch: 'Chuyển thẻ trình duyệt', right_click: 'Nhấp chuột phải', devtools_open: 'Mở công cụ phát triển', multi_monitor: 'Nhiều màn hình', other: 'Tín hiệu khác', tab_switched: 'Chuyển thẻ trình duyệt', audio_voice_detected: 'Âm thanh cần xem xét', browser_signal: 'Tín hiệu trình duyệt', window_blur: 'Cửa sổ mất tiêu điểm', copy: 'Sao chép', paste: 'Dán nội dung', fullscreen_exit: 'Thoát toàn màn hình', network_offline: 'Mất kết nối mạng', network_online: 'Kết nối mạng trở lại' };
+export const eventLabels: Record<string, string> = { eyes_unclear: 'Chưa thấy rõ mắt', gaze_repeated: 'Nhìn lệch lặp lại trong 30 giây', person_in_background: 'Có thêm người trong khung hình', object_prohibited: 'Vật dụng cần xem xét', object_book: 'Phát hiện sách', multiple_faces: 'Nhiều khuôn mặt', face_not_detected: 'Không phát hiện khuôn mặt', gaze_away: 'Nhìn ra ngoài', head_turned: 'Quay đầu', person_left_frame: 'Rời khung hình', object_phone: 'Phát hiện điện thoại',
+  object_headphone: 'Phát hiện tai nghe', object_smartwatch: 'Phát hiện đồng hồ thông minh', object_laptop: 'Phát hiện máy tính xách tay', tab_switch: 'Chuyển thẻ trình duyệt', right_click: 'Nhấp chuột phải', devtools_open: 'Mở công cụ phát triển', multi_monitor: 'Nhiều màn hình', other: 'Tín hiệu khác', tab_switched: 'Chuyển thẻ trình duyệt', audio_voice_detected: 'Âm thanh cần xem xét', browser_signal: 'Tín hiệu trình duyệt', window_blur: 'Cửa sổ mất tiêu điểm', copy: 'Sao chép', paste: 'Dán nội dung', fullscreen_exit: 'Thoát toàn màn hình', network_offline: 'Mất kết nối mạng', network_online: 'Kết nối mạng trở lại' };
 export function eventLabel(event: ProctorEvent) {
   if (event.provider === 'local_gaze' && ['gaze_away', 'head_turned', 'gaze_repeated'].includes(event.event_type) && event.message) return event.message;
   if (canCorrectObject(event)) {

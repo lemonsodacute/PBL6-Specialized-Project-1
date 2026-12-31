@@ -42,8 +42,8 @@ function MicrophoneMeter({stream}: {stream: MediaStream | null}) {
   return <div><div className="mic-meter-label"><span>Âm lượng microphone</span><span>{level}%</span></div><div className="mic-meter" role="meter" aria-label="Âm lượng microphone" aria-valuemin={0} aria-valuemax={100} aria-valuenow={level}><i style={{ width: `${level}%` }} /></div><p className="field-helper">Phòng yên tĩnh có thể hiển thị 0%. Bạn vẫn có thể vào thi khi microphone đã sẵn sàng.</p></div>;
 }
 
-export function ExamDeviceSetup({ neutral = null, open, settings = false, media, requireVideo, requireAudio, onEnter, onClose, verifying = false, entryError = '' }: {
-  neutral?: GazeCalibrationProgress | null; open: boolean; settings?: boolean; media: ExamMedia; requireVideo: boolean; requireAudio: boolean; onEnter: () => void; onClose: () => void; verifying?: boolean; entryError?: string;
+export function ExamDeviceSetup({ neutral = null, open, settings = false, autoCheck = false, media, requireVideo, requireAudio, onEnter, onClose, verifying = false, entryError = '' }: {
+  neutral?: GazeCalibrationProgress | null; open: boolean; settings?: boolean; autoCheck?: boolean; media: ExamMedia; requireVideo: boolean; requireAudio: boolean; onEnter: () => void; onClose: () => void; verifying?: boolean; entryError?: string;
 }) {
   const [ratio, setRatio] = useState(16 / 9);
   const hint = faceHint(neutral?.face);
@@ -72,7 +72,7 @@ export function ExamDeviceSetup({ neutral = null, open, settings = false, media,
         </svg>}</div>}
       {open && requireAudio && <MicrophoneMeter stream={media.stream} />}
       {entryError && <p className="form-error" role="alert">{entryError}</p>}
-      <div className="modal-actions">{settings && <Button variant="outline" onClick={onClose}>Đóng</Button>}<Button variant="outline" disabled={media.busy || verifying} onClick={() => void media.acquire()}>{media.busy ? 'Đang kiểm tra...' : started ? 'Thử lại' : 'Tiếp tục'}</Button><Button variant="success" disabled={!media.ready || media.busy || verifying} onClick={onEnter}>{neutral ? 'Đang lấy mốc nhìn thẳng…' : verifying ? 'Đang xác minh danh tính...' : settings ? 'Áp dụng' : entryError ? 'Thử xác minh lại' : 'Vào phòng thi'}</Button></div>
+      <div className="modal-actions">{settings && <Button variant="outline" onClick={onClose}>Đóng</Button>}{(!autoCheck || (started && !media.ready && !media.busy)) && <Button variant="outline" disabled={media.busy || verifying} onClick={() => void media.acquire()}>{media.busy ? 'Đang kiểm tra...' : started ? 'Thử lại' : 'Tiếp tục'}</Button>}<Button variant="success" disabled={!media.ready || media.busy || verifying} onClick={onEnter}>{neutral ? 'Đang lấy mốc nhìn thẳng…' : verifying ? 'Đang xác minh danh tính...' : settings ? 'Áp dụng' : entryError ? 'Thử xác minh lại' : 'Vào phòng thi'}</Button></div>
     </div>
   </Modal>;
 }

@@ -17,7 +17,7 @@ import { identityError } from '@/lib/identity';
 import type { CardStatus } from '@/lib/student-card';
 import { formatCalendarDateTime } from '@/lib/calendar-date';
 
-type ExamSettings = { entry_blocked_reason?: string | null; server_time?: string; title: string; require_camera: boolean; require_mic?: boolean; start_time?: string; end_time?: string; duration_minutes?: number };
+type ExamSettings = { require_seb?: boolean; seb_verified?: boolean; seb_config?: string; entry_blocked_reason?: string | null; server_time?: string; title: string; require_camera: boolean; require_mic?: boolean; start_time?: string; end_time?: string; duration_minutes?: number };
 const steps = ['Thiết bị', 'Xác minh khuôn mặt', 'Vào bài thi'];
 
 export default function VerifyExamPage() {
@@ -50,7 +50,7 @@ export default function VerifyExamPage() {
     try {
       const response = await api.exams.get(examId);
       const settings = ((response as { data?: ExamSettings }).data ?? response) as ExamSettings;
-      const status = settings.require_camera && !settings.entry_blocked_reason ? await api.studentCard.status() : null;
+      const status = (!settings.require_seb || settings.seb_verified) && settings.require_camera && !settings.entry_blocked_reason ? await api.studentCard.status() : null;
       setExam(settings);
       setIdentity(status);
     } catch (cause) { setError(identityError(cause)); }
@@ -147,6 +147,16 @@ export default function VerifyExamPage() {
     }
   }
 
+  function beginExam() {
+    if (!exam || busy || media.busy || working.current) return;
+    if (!exam.require_camera && !exam.require_mic) {
+      void startAttempt();
+      return;
+    }
+    setDevicesOpen(true);
+    void media.acquire();
+  }
+
   async function startAttempt() {
     if (!exam || (exam.require_camera && !verified) || working.current) return;
     if ((exam.require_camera || exam.require_mic) && !media.ready) return;
@@ -195,6 +205,23 @@ export default function VerifyExamPage() {
       <p><Link href="/student/exams">Quay lại danh sách đề thi</Link></p>
     </Card>
   </div>;
+  if (exam.require_seb && !exam.seb_verified) {
+    const config = exam.seb_config;
+    return <div className="workspace-page verify-page">
+      <PageHeader mode="context" context="Phòng thi an toàn" title={exam.title} />
+      <Card className="verify-card">
+        <h2>Đề thi yêu cầu Safe Exam Browser</h2>
+        <p>Tải cấu hình của đề, mở tệp .seb rồi đăng nhập lại bằng tài khoản sinh viên trong SEB.</p>
+        <p>Nếu bạn đã bắt đầu làm bài, thời gian vẫn tiếp tục chạy.</p>
+        {config ? <a className="ui-button ui-button-primary" download={`ProctoOwl-${examId}.seb`}
+          href={`data:application/seb;base64,${config}`}>Tải cấu hình mở phòng thi (.seb)</a>
+          : <p role="alert">Chưa tải được cấu hình thi. Vui lòng liên hệ giảng viên.</p>}
+        <p><a href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noopener noreferrer">Tải Safe Exam Browser</a></p>
+        <p>Nếu đang dùng SEB, hãy đóng phiên cũ và mở lại tệp mới nhất của đúng đề thi.</p>
+        <Link href="/student/exams">Quay lại danh sách đề thi</Link>
+      </Card>
+    </div>;
+  }
   const profileLink = '/student/profile';
   const identityReady = identity?.identity_profile_status === 'VERIFIED' && identity.has_reference;
 
@@ -214,7 +241,7 @@ export default function VerifyExamPage() {
         <div className="identity-actions"><Button variant="outline" disabled={busy || camera.state === 'opening'} onClick={() => void camera.open(Boolean(exam.require_mic))}>{camera.state === 'on' ? 'Mở lại camera' : 'Mở camera'}</Button><Button variant={image ? 'warning' : 'primary'} disabled={busy || !camera.ready || camera.state !== 'on'} onClick={() => void capture()}>{image ? 'Chụp lại' : media.withGlasses ? 'Chụp 3 ảnh' : 'Chụp ảnh'}</Button></div>
         {image && <div className="identity-trial-preview"><div style={{display:'flex',gap:8}}>{frames.map((frame,i) => <div key={i} style={{minWidth:0}}><CapturedImage image={frame} alt={media.withGlasses ? 'Ảnh xác minh ' + (i+1) : 'Ảnh khuôn mặt để xác minh trước bài thi'} /></div>)}</div><p>Ảnh sẽ được đối chiếu với ảnh định danh từ thẻ sinh viên đã xác nhận.</p></div>}
         <label className="identity-consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)} /><span>Tôi đồng ý sử dụng {media.withGlasses ? '3 ảnh này' : 'ảnh này'} để xác minh khuôn mặt cho bài thi.</span></label><Button variant="success" disabled={busy || !image || !consent} onClick={() => void verify()}>{busy ? 'Đang xử lý…' : 'Xác minh khuôn mặt'}</Button><Link href={profileLink}>Cập nhật ảnh định danh trong Hồ sơ</Link></>}
-      {step === 2 && <><div className="identity-complete-icon" aria-hidden="true"><Check className="inline-icon" aria-hidden="true" /></div><h2>{verified ? 'Xác minh danh tính thành công' : 'Sẵn sàng vào bài'}</h2><p>Hoàn tất xác nhận thiết bị trước khi vào bài. {exam.require_camera ? 'Camera sẽ chụp ảnh mới để xác minh lại ngay khi bạn vào phòng thi. ' : ''}Thời gian làm bài chỉ bắt đầu sau khi các kiểm tra bắt buộc thành công.</p><Button variant="success" disabled={busy || (exam.require_camera && !verified)} onClick={() => { if (exam.require_camera || exam.require_mic) setDevicesOpen(true); else void startAttempt(); }}>{busy ? 'Đang xác minh danh tính...' : 'Bắt đầu làm bài'}</Button></>}
+      {step === 2 && <><div className="identity-complete-icon" aria-hidden="true"><Check className="inline-icon" aria-hidden="true" /></div><h2>{verified ? 'Xác minh danh tính thành công' : 'Sẵn sàng vào bài'}</h2><p>Hoàn tất xác nhận thiết bị trước khi vào bài. {exam.require_camera ? 'Camera sẽ chụp ảnh mới để xác minh lại ngay khi bạn vào phòng thi. ' : ''}Thời gian làm bài chỉ bắt đầu sau khi các kiểm tra bắt buộc thành công.</p><Button variant="success" disabled={busy || (exam.require_camera && !verified)} onClick={beginExam}>{busy ? 'Đang xác minh danh tính...' : 'Bắt đầu làm bài'}</Button></>}
       {!devicesOpen && (error || camera.error) && <div className="identity-message error" role="alert">{error || camera.error}</div>}
     </Card><Card className="verify-guide">
       <h2>Hướng dẫn chuẩn bị</h2>
@@ -225,6 +252,6 @@ export default function VerifyExamPage() {
       </ol> : <p>Bài thi này không yêu cầu xác minh khuôn mặt. Hoàn tất bước kiểm tra thiết bị để tiếp tục.</p>}
       {exam.require_mic && <p>Bài thi yêu cầu microphone. Hãy cấp quyền khi trình duyệt hỏi.</p>}
       <p>Bạn chỉ vào bài thi sau khi hoàn tất các bước được yêu cầu.</p>
-    </Card></div><ExamDeviceSetup neutral={neutral} open={devicesOpen} media={media} requireVideo={exam.require_camera} requireAudio={Boolean(exam.require_mic)} verifying={busy} entryError={error} onEnter={() => void startAttempt()} onClose={() => setDevicesOpen(false)} /><p className="identity-return"><Link href="/student/exams"><ArrowLeft className="inline-icon" aria-hidden="true" /> Quay lại danh sách đề thi</Link></p>
+    </Card></div><ExamDeviceSetup autoCheck neutral={neutral} open={devicesOpen} media={media} requireVideo={exam.require_camera} requireAudio={Boolean(exam.require_mic)} verifying={busy} entryError={error} onEnter={() => void startAttempt()} onClose={() => { media.stopStream(); setDevicesOpen(false); }} /><p className="identity-return"><Link href="/student/exams"><ArrowLeft className="inline-icon" aria-hidden="true" /> Quay lại danh sách đề thi</Link></p>
   </div>;
 }

@@ -74,6 +74,11 @@ export default function LoginForm({ initialMode }: { initialMode?: string }) {
   };
   const signIn = (user: User, accessToken?: string) => {
     login(user, accessToken);
+    const sebExam = new URLSearchParams(window.location.search).get('sebExam');
+    if (user.role === 'student' && sebExam && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sebExam)) {
+      router.replace(`/student/exams/${sebExam}/verify`);
+      return;
+    }
     router.push(user.role === 'student' ? '/student' : user.role === 'admin' ? '/admin' : '/dashboard');
   };
   const validate = () => {

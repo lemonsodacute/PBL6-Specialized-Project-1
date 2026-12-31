@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.entities import (AttemptStatus, DetectionEvent, ExamAttempt, ExamAssignment, ClassEnrollment,
     ProctorModelHealth, ProctoringSession, ProctorGazeBaseline, Exam, ExamStatus, AuditLog, ReviewRequest, User, UserRole)
-from app.proctoring.contracts import ModelConfig, NormalizedProctorEvent, ReviewEvent
+from app.proctoring.contracts import SafeMetadata, ModelConfig, NormalizedProctorEvent, ReviewEvent
 from app.services import proctor_events as domain, proctor_realtime as realtime
 from app.proctoring.adapters import configured_models, runtime, AdapterContext, MonitoringFrame
 from app.proctoring.diagnostics import diagnostic
@@ -386,6 +386,46 @@ def input_capabilities(attempt_id: UUID, db: Session = Depends(get_db), user: Us
     return ok(result)
 
 
+class ScreeningReminder(BaseModel):
+    external_id: UUID
+    kind: Literal['object_phone', 'face_not_detected', 'HEAD_LEFT', 'HEAD_RIGHT', 'HEAD_DOWN',
+                  'GAZE_LEFT', 'GAZE_RIGHT', 'GAZE_UP', 'GAZE_DOWN', 'EYES_UNCLEAR']
+
+
+SCREENING_SIGNALS = {
+    'object_phone': ('object_phone', 'cell phone', 'Camera nghi có điện thoại'),
+    'face_not_detected': ('face_not_detected', 'KHONG_THAY_MAT', 'Không phát hiện khuôn mặt'),
+    'HEAD_LEFT': ('head_turned', 'QUAY_SANG_TRAI', 'Quay đầu sang trái'),
+    'HEAD_RIGHT': ('head_turned', 'QUAY_SANG_PHAI', 'Quay đầu sang phải'),
+    'HEAD_DOWN': ('head_turned', 'CUI_XUONG_BAN', 'Cúi đầu xuống'),
+    'GAZE_LEFT': ('gaze_away', 'LIEC_SANG_TRAI', 'Liếc mắt sang trái'),
+    'GAZE_RIGHT': ('gaze_away', 'LIEC_SANG_PHAI', 'Liếc mắt sang phải'),
+    'GAZE_UP': ('gaze_away', 'LIEC_LEN_TREN', 'Nhìn lên trên'),
+    'GAZE_DOWN': ('gaze_away', 'LIEC_XUONG_DUOI', 'Nhìn xuống dưới'),
+    'EYES_UNCLEAR': ('eyes_unclear', 'EYES_UNCLEAR', 'Chưa thấy rõ mắt'),
+}
+
+
+@router.post('/sessions/{attempt_id}/reminders')
+def record_reminder(attempt_id: UUID, body: ScreeningReminder,
+                    db: Session = Depends(get_db), user: User = Depends(current_user)):
+    attempt, exam = student_attempt(db, attempt_id, user)
+    if not exam.require_camera:
+        domain.fail(409, 'CAMERA_DISABLED', 'Camera monitoring is disabled.')
+    kind, label, title = SCREENING_SIGNALS[body.kind]
+    event = NormalizedProctorEvent(external_id=body.external_id, provider='client_screening',
+        exam_id=exam.id, attempt_id=attempt.id, student_id=user.id,
+        source='OBJECT' if kind == 'object_phone' else 'FACE', event_type=kind,
+        occurred_at=datetime.now(timezone.utc), severity='low', message=title,
+        metadata=SafeMetadata(label=label, incident_id=body.external_id))
+    result = domain.ingest(db, event, mode='screening', actor_id=user.id, update_health=False)
+    locked = proctor_lock.enforce(db, attempt.id)
+    data = {'locked': locked, 'event_id': result.event.id,
+            'warning_count': proctor_lock.warning_count(db, attempt.id)}
+    db.commit()
+    return ok(data)
+
+
 @router.get('/sessions/{attempt_id}/warnings')
 def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Owner-only feedback; evidence, confidence and teacher review notes stay private."""
@@ -403,7 +443,7 @@ def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User
             DetectionEvent.attempt_id == attempt_id, DetectionEvent.is_simulated.is_(False),
             DetectionEvent.provider != 'browser_signals', proctor_lock.active_student_alert())
         .group_by(DetectionEvent.event_type))}
-    return ok([{'id': str(row.id), 'event_type': row.event_type,
+    response = ok([{'id': str(row.id), 'event_type': row.event_type,
                 'occurred_at': row.last_seen or row.occurred_at,
                 'occurrence_count': row.occurrence_count, **({'reported': True} if request_id else {}),
                 'type_occurrence_count': type_totals.get(row.event_type, row.occurrence_count),
@@ -412,9 +452,13 @@ def student_warnings(attempt_id: UUID, db: Session = Depends(get_db), user: User
                 # The Student may see the direction of their own warning, but
                 # not model confidences, evidence frames or teacher review notes.
                 **({'direction_label': row.message}
-                   if row.provider == 'local_gaze' and row.event_type in ('gaze_away', 'head_turned', 'gaze_repeated')
+                   if row.provider in ('local_gaze', 'client_screening') and row.event_type in ('gaze_away', 'head_turned', 'gaze_repeated')
                    and row.message else {})}
                for row, request_id in rows])
+    # Totals include types whose most recent incident is outside the last 20 rows.
+    response['meta']['type_totals'] = type_totals
+    response['meta']['warning_count'] = proctor_lock.warning_count(db, attempt_id)
+    return response
 
 
 async def _read_camera_frame(frame: UploadFile):

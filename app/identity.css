@@ -44,7 +44,7 @@
 .identity-delete-confirm { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--color-mist-border); }
 .identity-delete-confirm .identity-actions { margin-top: 12px; }
 .identity-return { margin: 18px 0; font-size: 13px; }
-.identity-return a, .identity-message a, .verify-card > a { color: var(--student-primary, var(--info)); text-decoration: underline; text-underline-offset: 3px; }
+.identity-return a, .identity-message a, .verify-card > a:not(.ui-button) { color: var(--student-primary, var(--info)); text-decoration: underline; text-underline-offset: 3px; }
 .verify-steps { padding: 0; list-style: none; }
 .verify-steps li { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--color-slate-veil); font-size: 12px; white-space: nowrap; }
 .verify-steps li.active { background: var(--primary-soft); color: var(--student-primary, var(--primary)); }

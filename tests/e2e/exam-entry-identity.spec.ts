@@ -121,7 +121,7 @@ async function reachFinalDevices(page: Page) {
   await expect(page.getByRole('heading', { name: 'Xác minh danh tính thành công', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Bắt đầu làm bài', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cài đặt thiết bị trước khi thi', exact: true });
-  await dialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Tiếp tục', exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Camera đã sẵn sàng', { exact: true })).toBeVisible();
   return dialog;
 }
@@ -286,7 +286,7 @@ test('eyeglasses opt-in uses fresh three-frame captures in both verification ste
   await page.getByRole('button',{name:'Bắt đầu làm bài',exact:true}).click();
   const modal=page.getByRole('dialog',{name:'Cài đặt thiết bị trước khi thi',exact:true});
   await expect(modal.getByRole('checkbox',{name:/Tôi đeo kính/})).toBeChecked();
-  await modal.getByRole('button',{name:'Tiếp tục',exact:true}).click();
+  await expect(modal.getByRole('button',{name:'Tiếp tục',exact:true})).toHaveCount(0);
   await modal.getByRole('button',{name:'Vào phòng thi'}).click();
   await expect.poll(()=>state.starts.length).toBe(1);
   await expect(page.locator('[data-glasses-capture]')).toHaveCount(0);

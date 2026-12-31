@@ -86,8 +86,6 @@ function RealStudentAttemptPage() {
   const [entryState, setEntryState] = useState<{ attemptId: string; phase: 'pending' | 'required' | 'complete' }>({ attemptId: id, phase: 'pending' });
   const gateOpen = entryState.attemptId === id && entryState.phase === 'required';
   const entryComplete = entryState.attemptId === id && entryState.phase === 'complete';
-  const studentWarnings = useStudentWarnings(id, attempt?.status === 'in_progress' && !finished && entryComplete);
-  const { recordBrowser, delivery: warningDelivery } = studentWarnings;
   const [entryBusy, setEntryBusy] = useState(false);
   const [entryNeutral, setEntryNeutral] = useState<GazeCalibrationProgress | null>(null);
   const [entryError, setEntryError] = useState('');
@@ -95,7 +93,6 @@ function RealStudentAttemptPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [fullscreenBlocked, setFullscreenBlocked] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const cameraPreview: PreviewSink = useRef(null);
   const [screeningMode, setScreeningMode] = useState<ScreeningMode>(null);
   const [gazeCalibrationEnabled, setGazeCalibrationEnabled] = useState(false);
@@ -146,6 +143,8 @@ function RealStudentAttemptPage() {
   }, [id, media.stopStream, router, stopRecording]);
 
   const onProctorLocked = useCallback(() => finishAttempt('terminated'), [finishAttempt]);
+  const studentWarnings = useStudentWarnings(id, attempt?.status === 'in_progress' && !finished && entryComplete, onProctorLocked);
+  const { recordBrowser, delivery: warningDelivery } = studentWarnings;
   useProctorInput(attempt?.id, attempt?.status === 'in_progress' && !finished && entryComplete && media.ready && requireVideo, monitorVideoRef, setCalibrationMode, receiveCalibrationSample, setGazeCalibrationProgress, onProctorLocked, cameraPreview, setScreeningMode, studentWarnings.refreshWarnings, studentWarnings.remindLocally);
 
   useEffect(() => {
@@ -192,7 +191,16 @@ function RealStudentAttemptPage() {
       } else {
         setFullscreenBlocked(false);
       }
-    }).catch(cause => { if (active) { stopEntryMedia(); setError(friendlyError(cause, 'Không tải được bài làm.')); } }).finally(() => { if (active) setLoading(false); });
+    }).catch(cause => {
+      if (!active) return;
+      stopEntryMedia();
+      if (cause instanceof ApiError && cause.code === 'SEB_REQUIRED') {
+        const examId = (cause.details as {error?: {details?: {exam_id?: string}}} | null)?.error?.details?.exam_id;
+        router.replace(examId ? `/student/exams/${encodeURIComponent(examId)}/verify` : '/student/exams');
+        return;
+      }
+      setError(friendlyError(cause, 'Không tải được bài làm.'));
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [id, router, finishAttempt, entryMediaConfirmed, stopEntryMedia, confirmDeviceEntry, hasRequiredTracks]);
 
@@ -376,18 +384,51 @@ function RealStudentAttemptPage() {
     }).catch(() => { if (mounted.current && !submittedRef.current) warningDelivery(warningId, 'failed'); });
   }, [attempt?.id, attempt?.status, entryComplete, finishAttempt, recordBrowser, warningDelivery]);
 
+  const [away, setAway] = useState(false);
   useEffect(() => {
-    if (!attempt || attempt.status !== 'in_progress' || finished) return;
-    const onVisibility = () => { if (document.visibilityState === 'hidden') sendViolation('tab_switch'); };
-    const onBlur = () => sendViolation('window_blur'), onCopy = () => sendViolation('copy'), onPaste = () => sendViolation('paste');
-    const onContext = (event: MouseEvent) => { if (!submittedRef.current) { event.preventDefault(); sendViolation('right_click'); } };
-    document.addEventListener('visibilitychange', onVisibility); window.addEventListener('blur', onBlur);
-    document.addEventListener('copy', onCopy); document.addEventListener('paste', onPaste); document.addEventListener('contextmenu', onContext);
-    const cleanup = () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('blur', onBlur); document.removeEventListener('copy', onCopy); document.removeEventListener('paste', onPaste); document.removeEventListener('contextmenu', onContext); };
+    if (!entryComplete || attempt?.status !== 'in_progress' || finished) return;
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    const syncFocus = () => setAway(document.hidden || !document.hasFocus());
+    syncFocus();
+    document.addEventListener('visibilitychange', () => {
+      syncFocus();
+      if (document.hidden) sendViolation('tab_switch');
+    }, options);
+    window.addEventListener('blur', () => {
+      setAway(true);
+      sendViolation('window_blur');
+    }, { signal: controller.signal });
+    window.addEventListener('focus', syncFocus, { signal: controller.signal });
+
+    const block = (event: Event, type: ViolationType) => {
+      if (submittedRef.current) return;
+      event.preventDefault();
+      sendViolation(type);
+    };
+    for (const name of ['copy', 'cut', 'dragstart']) {
+      document.addEventListener(name, event => block(event, 'copy'), options);
+    }
+    for (const name of ['paste', 'drop']) {
+      document.addEventListener(name, event => block(event, 'paste'), options);
+    }
+    document.addEventListener('contextmenu', event => block(event, 'right_click'), options);
+    document.addEventListener('keydown', event => {
+      if (submittedRef.current || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      const inspect = key === 'f12' ||
+        ((event.ctrlKey && event.shiftKey || event.metaKey && event.altKey) && ['i','j','c'].includes(key));
+      const navigate = (event.ctrlKey || event.metaKey) && ['t','n','l','tab'].includes(key)
+        || event.altKey && key === 'tab';
+      if (!inspect && !navigate) return;
+      event.preventDefault();
+      // Navigation is recorded by blur/visibilitychange only if the window actually changes.
+      if (inspect && !event.repeat) sendViolation('devtools_open');
+    }, options);
+    const cleanup = () => controller.abort();
     resources.current.add(cleanup);
     return () => { cleanup(); resources.current.delete(cleanup); };
-  }, [attempt?.id, attempt?.status, finished, sendViolation]);
-
+  }, [attempt?.id, attempt?.status, entryComplete, finished, sendViolation]);
   // For exams without a device gate too, prompt for fullscreen on first entry.
   useEffect(() => {
     if (!exam?.require_fullscreen || !entryComplete || attempt?.status !== 'in_progress' || finished) return;
@@ -402,7 +443,7 @@ function RealStudentAttemptPage() {
     const onFullscreen = () => {
       if (submittedRef.current) return;
       const doc = document as Document & { webkitFullscreenElement?: Element };
-      const full = !!(document.fullscreenElement || doc.webkitFullscreenElement); setIsFullscreen(full);
+      const full = !!(document.fullscreenElement || doc.webkitFullscreenElement);
       if (full) {
         fullscreenHasEntered.current = true;
         setFullscreenBlocked(false);
@@ -421,7 +462,7 @@ function RealStudentAttemptPage() {
   }, [exam?.require_fullscreen, attempt?.id, attempt?.status, finished, entryComplete, sendViolation]);
 
   function saveAnswer(questionId: string, value: JsonValue) {
-    if (!attempt || attempt.status !== 'in_progress' || submittedRef.current || submitInFlight.current || fullscreenBlocked || !entryComplete) return;
+    if (!attempt || attempt.status !== 'in_progress' || submittedRef.current || submitInFlight.current || away || fullscreenBlocked || !entryComplete) return;
     setAnswers(current => ({ ...current, [questionId]: value }));
     unsaved.current.set(questionId, { value });
     void flushAnswer(questionId);
@@ -462,7 +503,7 @@ function RealStudentAttemptPage() {
     if (submittedRef.current) return;
     const doc = document as Document & { webkitFullscreenElement?: Element };
     if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-      exitFullscreen();
+      if (!exam?.require_fullscreen) exitFullscreen();
       return;
     }
     setFullscreenError('');
@@ -502,23 +543,23 @@ function RealStudentAttemptPage() {
       : <Card role="status"><p>Đang khôi phục thiết bị cho lượt thi...</p><LoadingSkeleton rows={3} /></Card>}
   </div>;
   const currentQuestion = attempt.questions[currentIndex];
-  const locked = attempt.status !== 'in_progress' || submitting;
+  const concealed = away || fullscreenBlocked || !entryComplete;
+  const locked = concealed || attempt.status !== 'in_progress' || submitting;
   const answeredCount = Object.values(answers).filter(isAnswered).length;
   return <div className="attempt-page">
     {entryComplete && media.ready && <StudentCallResponder attemptId={attempt.id} />}
     <video ref={attachMonitor} autoPlay muted playsInline className="proctor-stream-hidden" aria-hidden="true" />
     <header className="attempt-header" data-camera-avoid><div><h1>{exam.title}</h1></div>
-      <div className="attempt-header-actions"><div className="attempt-timer"><span><small>Thời gian còn lại</small><strong>{formatTime(secondsLeft)}</strong></span></div>
-        <Button variant="outline" disabled={locked} onClick={toggleFullscreen} aria-label="Toàn màn hình">⛶</Button>
+      <div className="attempt-header-actions"><div className="attempt-timer"><span aria-live="polite"><small>Số lần vi phạm</small><strong>{studentWarnings.total}</strong></span><span><small>Thời gian còn lại</small><strong>{formatTime(secondsLeft)}</strong></span></div>
+        <Button variant="outline" disabled={locked || exam.require_fullscreen} onClick={toggleFullscreen} aria-label="Toàn màn hình">⛶</Button>
         {(requireVideo || requireAudio) && <Button variant="outline" disabled={locked} onClick={() => setSettingsOpen(true)} aria-label="Cài đặt thiết bị"><Settings className="inline-icon" aria-hidden="true" /></Button>}
         <Button variant="success" disabled={locked} onClick={() => setConfirmOpen(true)}>{submitting ? 'Đang nộp...' : 'Nộp bài'}</Button>
       </div>
     </header>
     {entryComplete && <StudentWarnings state={studentWarnings} visible={!settingsOpen && !confirmOpen && !fullscreenBlocked} />}
-    {entryComplete && !finished && requireVideo && <GazeCalibrationStatus progress={gazeCalibrationProgress} />}
-    {entryComplete && !finished && requireVideo && screeningMode && <p role="status" className="camera-processing-mode">
-      {{local: 'AI đang chạy trên máy bạn. Chỉ gửi ảnh để kiểm tra khi có dấu hiệu bất thường.',
-        legacy: 'Máy chủ đang phân tích ảnh camera định kỳ. Hệ thống ghi lại buổi thi.',
+    {entryComplete && !finished && requireVideo && gazeCalibrationProgress?.status !== 'READY' && <GazeCalibrationStatus progress={gazeCalibrationProgress} />}
+    {entryComplete && !finished && requireVideo && screeningMode && screeningMode !== 'local' && <p role="status" className="camera-processing-mode">
+      {{legacy: 'Máy chủ đang phân tích ảnh camera định kỳ. Hệ thống ghi lại buổi thi.',
         server: 'Máy chủ đang phân tích ảnh camera định kỳ.',
         loading: 'Đang tải mô hình giám sát trên thiết bị…',
         calibrating: 'Máy chủ đang nhận ảnh để hiệu chuẩn hướng nhìn.',
@@ -527,7 +568,8 @@ function RealStudentAttemptPage() {
     {media.lostMessage && <div className="device-loss-banner" role="alert">{media.lostMessage}<Button variant="outline" onClick={() => setSettingsOpen(true)}>Kiểm tra thiết bị</Button></div>}
     {saveWarning && !submitError && <div className="device-loss-banner" role="alert">{saveWarning} <Button variant="warning" disabled={saving} onClick={() => void flushPending()}>Thử lưu lại</Button></div>}
     {error && <div className="device-loss-banner" role="alert">{error}{submitError && <Button variant="warning" disabled={submitting} onClick={() => void submitAttempt()}>Thử lại</Button>}</div>}
-    <div className="attempt-layout"><aside className="question-sidebar"><p>{answeredCount}/{attempt.questions.length} câu đã làm</p><div className="question-index-list">{attempt.questions.map((item, index) => <button key={item.id} disabled={locked} className={index === currentIndex ? 'active' : ''} onClick={() => setCurrentIndex(index)}><span>{index + 1}</span>{isAnswered(answers[item.id]) && <i><Check className="inline-icon" aria-hidden="true" /></i>}</button>)}</div></aside>
+    {away && !fullscreenBlocked && <p role="status" className="device-loss-banner">Quay lại cửa sổ thi để tiếp tục. Thời gian làm bài vẫn được tính.</p>}
+    <div className="attempt-layout" inert={concealed} style={concealed ? { display: 'none' } : undefined}><aside className="question-sidebar"><p>{answeredCount}/{attempt.questions.length} câu đã làm</p><div className="question-index-list">{attempt.questions.map((item, index) => <button key={item.id} disabled={locked} className={index === currentIndex ? 'active' : ''} onClick={() => setCurrentIndex(index)}><span>{index + 1}</span>{isAnswered(answers[item.id]) && <i><Check className="inline-icon" aria-hidden="true" /></i>}</button>)}</div></aside>
       <main className="question-main"><div className="question-main-top"><Badge>{typeLabel(currentQuestion?.type)}</Badge><span>Câu {currentIndex + 1} / {attempt.questions.length}</span>{saving && <span className="save-status">Đang lưu...</span>}{!saving && !saveWarning && savedAt && <span className="save-status saved">Đã lưu lúc {savedAt}</span>}</div>{currentQuestion && <QuestionAnswer attemptId={attempt.id} question={currentQuestion} value={answers[currentQuestion.id]} disabled={locked || fullscreenBlocked || gateOpen} onChange={value => saveAnswer(currentQuestion.id, value)} />}</main>
     </div>
     <div className="attempt-footer" data-camera-avoid><Button variant="outline" disabled={locked || currentIndex === 0} onClick={() => setCurrentIndex(value => value - 1)}><ArrowLeft className="inline-icon" aria-hidden="true" /> Câu trước</Button><span>Thời gian còn lại {formatTime(secondsLeft)}</span><Button variant="outline" disabled={locked || currentIndex >= attempt.questions.length - 1} onClick={() => setCurrentIndex(value => value + 1)}>Câu tiếp theo <ArrowRight className="inline-icon" aria-hidden="true" /></Button></div>

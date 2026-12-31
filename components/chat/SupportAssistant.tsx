@@ -292,7 +292,7 @@ export function SupportAssistant({ headerAction, initialConversationId, onInitia
           {session.provider_configured && ['ESCALATE', 'UNAVAILABLE'].includes(session.phase) && <Button size="sm" disabled={busy} onClick={() => void act('escalate')}>Liên hệ System Admin</Button>}
         </div>}
       </>}
-      {busy && !streamingText && <div className={styles.typingStatus} role="status"><span className={styles.typingDots} aria-hidden="true"><i /><i /><i /></span><span>Gemini đang suy nghĩ...</span></div>}
+      {busy && !streamingText && <div className={styles.typingStatus} role="status"><span className={styles.typingDots} aria-hidden="true"><i /><i /><i /></span><span>Owl AI đang suy nghĩ...</span></div>}
       {error && <div className={styles.error} role="alert">{error}{!blocked && <button type="button" disabled={busy || loading || (retry.current?.action === 'message' && !draft.trim())} onClick={() => { if (retry.current?.action === 'message') void act('message'); else if (retry.current) void act(retry.current.action, retry.current.text ?? retry.current.value); else void start(); }}>Thử lại</button>}</div>}
     </div>
     {away && <button type="button" className={styles.older} onClick={jumpDown}>↓ Xem phần mới</button>}

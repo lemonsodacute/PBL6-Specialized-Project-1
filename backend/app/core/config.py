@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     PROCTOR_EVIDENCE_ROOT: Path = Path(__file__).resolve().parents[2] / 'private' / 'proctor-evidence'
     PROCTOR_EVIDENCE_RETENTION_DAYS: int = Field(default=30, ge=1, le=3650)
     COOKIE_SECURE: bool | None = None
+    SEB_WEB_ORIGIN: str = 'http://localhost:3000'
     CORS_ORIGINS: list[str] = ['http://localhost:3000', 'http://127.0.0.1:3000']
     EMAIL_PROVIDER: str = 'console'  # console (nothing is sent) or smtp
     SMTP_HOST: str = ''

@@ -33,9 +33,9 @@ export function detectObjects(data, width, height, padX, padY, faceBox, reminder
     kept.push(box);
     if (kept.length===32) break;
   }
-  // A single person and their laptop are allowed by the server policy.
+  // Send every supported object for server-side context and timing checks.
   const candidate = kept.filter(b=>b.class_id===0).length > 1 ||
-    kept.some(b=>[1,2,4,5].includes(b.class_id));
+    kept.some(b=>[1,2,3,4,5].includes(b.class_id));
   // Hide ambiguous eyewear in the live overlay only. The server still
   // receives the candidate for independent verification and human review.
   const visible = kept.filter(({class_id, bbox}) => {
@@ -163,7 +163,7 @@ export function createReminders() {
         box.hidden=true;
         continue;
       }
-      if (score>=.66 || (score>=.40 && prev?.score>=.40)) {
+      if (score>=.66 || (score>=.30 && prev?.score>=.30)) {
         prompts.add(box.ambiguous ? 'handheld' : id===1 ? 'book' : 'phone');
       }
     }

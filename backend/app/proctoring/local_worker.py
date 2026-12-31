@@ -9,7 +9,8 @@ from app.proctoring.adapters import RawPrediction
 from app.proctoring.contracts import EvidenceSummary, SafeMetadata
 from app.proctoring.diagnostics import diagnostic
 from app.proctoring.gaze_window import GazeWindow
-from app.proctoring.local_policy import (OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
+from app.proctoring.local_policy import (OBJECT_LABELS, OBJECT_MIN_CONFIDENCE, OBJECT_WARNING_CONFIDENCE,
+    PERSON_CONTEXT_CONFIDENCE,
     box_area, box_iou, overlaps_eyewear, touches_frame)
 from app.proctoring.evidence_buffer import GazeEvidenceBuffer
 from proctor_worker.protocol import KEY_FILE, URL, Result
@@ -66,24 +67,31 @@ def beside_torso(box, person):
             and x2 - x1 <= .65 * (right - left))
 
 
-REVIEWED_LABELS = ('cell phone', 'book', 'headphone')
+REVIEWED_LABELS = tuple(OBJECT_LABELS)
 
 
 def object_candidates(groups, label, face=None):
-    people = [p.bbox for p in groups['person'] if p.confidence >= OBJECT_MIN_CONFIDENCE]
+    people = [p.bbox for p in groups['person'] if p.confidence >= PERSON_CONTEXT_CONFIDENCE]
     # Only phones and books are commonly mistaken for each other.
     rival = {'cell phone': 'book', 'book': 'cell phone'}.get(label)
     candidates = []
     for box in groups[label]:
-        if box.confidence < OBJECT_MIN_CONFIDENCE or not box_area(box.bbox):
+        if box.confidence < OBJECT_MIN_CONFIDENCE[OBJECT_LABELS[label]] or not box_area(box.bbox):
             continue
-        conflicts = [b for b in groups.get(rival, ()) if (b.confidence >= OBJECT_MIN_CONFIDENCE
+        conflicts = [b for b in groups.get(rival, ()) if (b.confidence >= OBJECT_MIN_CONFIDENCE[OBJECT_LABELS[rival]]
                         or b.confidence >= max(.30, .55 * box.confidence))
                      and box_iou(b.bbox, box.bbox) >= .45]
         # One region with competing labels produces at most one review suggestion.
         if any((b.confidence, b.class_id) > (box.confidence, box.class_id) for b in conflicts):
             continue
-        if (conflicts or any(box_iou(b.bbox, box.bbox) >= .35 for b in groups['laptop'])
+        # One disputed region should not also create an independent laptop alert.
+        if label == 'laptop' and any(
+                b.confidence >= OBJECT_MIN_CONFIDENCE[OBJECT_LABELS[other]] and box_iou(b.bbox, box.bbox) >= .35
+                for other in ('cell phone', 'book') for b in groups.get(other, ())):
+            continue
+        overlaps_laptop = label in ('book', 'cell phone') and any(
+            box_iou(b.bbox, box.bbox) >= .35 for b in groups.get('laptop', ()))
+        if (conflicts or overlaps_laptop
                 or (label == 'headphone' and overlaps_eyewear(box.bbox, face))):
             context = 'ambiguous'
         elif not people:
@@ -93,12 +101,14 @@ def object_candidates(groups, label, face=None):
             cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
             matches = [(t,b) for l,t,r,b in people if l < cx < r and t < cy < b]
             if not matches:
-                context = 'foreground' if (label == 'cell phone'
+                context = 'foreground' if (label in ('cell phone', 'book', 'laptop', 'smartwatch')
                     and any(beside_torso(box.bbox, p) for p in people)) else 'background'
-            elif label != 'headphone' and all(cy < t + (b-t) / 3 for t,b in matches):
-                # A hand resting on the face can resemble a handset.
-                # Headphones are worn there, so this does not apply to them.
-                context = 'ambiguous'
+            elif label in ('cell phone', 'book', 'laptop') and all(cy < t + (b-t) / 3 for t,b in matches):
+                # Keep small face-level proposals for review, but don't discard
+                # a clearly visible item held up in front of the camera.
+                clear_item = box.confidence >= OBJECT_WARNING_CONFIDENCE and any(
+                    y2 - y1 >= .20 * (b - t) for t, b in matches)
+                context = 'foreground' if clear_item else 'ambiguous'
             else:
                 context = 'foreground'
         complete = not touches_frame(box.bbox)
@@ -187,7 +197,7 @@ class LocalWorkerAdapter:
             status=observation.status if observation else 'MISSING',
             **({'face_detected':observation.face_detected} if self.module == 'gaze' and observation else
                {'detections':dict((label,sum(box.class_name == label for box in observation.detections))
-                    for label in ('cell phone','person','book','smartwatch'))} if observation else {}))
+                    for label in (*REVIEWED_LABELS, 'person'))} if observation else {}))
         if observation is None or observation.status != 'OK':
             raise RuntimeError('Module unavailable')
         return observation
@@ -230,7 +240,7 @@ class LocalWorkerAdapter:
             groups[box.class_name].append(box)
         candidates = []
         preview = [b for b in observation.detections if b.class_name not in REVIEWED_LABELS]
-        for label in ('cell phone', 'book', 'smartwatch', 'headphone', 'person'):
+        for label in (*REVIEWED_LABELS, 'person'):
             boxes = sorted(groups[label], key=lambda box: box.confidence, reverse=True)
             metadata = SafeMetadata()
             if label in REVIEWED_LABELS:
@@ -240,8 +250,11 @@ class LocalWorkerAdapter:
                 (clear, *_), best, context = max(ranked, key=lambda item: item[0])
                 boxes = [best]
                 metadata = SafeMetadata(object_context=context, label=label, model_version='yolo26n_lan4_6cls')
-                if clear:
+                if clear or label in ('laptop', 'smartwatch'):
                     preview.append(best)
+            elif label == 'person' and boxes:
+                # Ignore near-identical proposals for the same person.
+                boxes = [boxes[0], *(b for b in boxes[1:] if box_iou(boxes[0].bbox, b.bbox) < .85)]
             needed = 2 if label == 'person' else 1
             if len(boxes) < needed:
                 continue

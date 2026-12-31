@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGazeDownReminder, createHeadTurnReminder } from '../components/proctoring/headTurn.ts';
+import { createHeadTurnReminder, createEyeReminder } from '../components/proctoring/headTurn.ts';
+
+for (const kind of ['GAZE_LEFT', 'GAZE_RIGHT', 'GAZE_UP', 'GAZE_DOWN', 'EYES_UNCLEAR']) {
+  test(kind + ' requires three frames and 1s, then warns once', () => {
+    const check = createEyeReminder();
+    const sample = t => kind === 'EYES_UNCLEAR' ? check('eyes', undefined, t) : check('detected', kind, t);
+    for (const t of [0, 500, 999]) assert.equal(sample(t), undefined);
+    assert.equal(sample(1000), kind);
+    for (const t of [1800, 2500, 3100]) assert.equal(sample(t), undefined);
+    check('detected', 'GAZE_CENTER', 3200);
+    assert.equal(sample(3300), undefined);
+    assert.equal(sample(4050), undefined);
+    assert.equal(sample(4300), kind);
+  });
+}
+
+test('a blink, missing face, direction change and gaps break the eye timer', () => {
+  const check = createEyeReminder();
+  for (const [t, face, eyes] of [[0,'detected','GAZE_LEFT'],[700,'detected','GAZE_LEFT'],
+    [800,'eyes'],[950,'detected','GAZE_LEFT'],[1600,'detected','GAZE_RIGHT'],
+    [2300,'missing'],[3200,'eyes'],[4000,'eyes'],[5600,'eyes']]) {
+    assert.equal(check(face, eyes, t), undefined);
+  }
+});
 
 for (const side of ['HEAD_LEFT', 'HEAD_RIGHT', 'HEAD_DOWN']) {
   test(side + ' needs two seconds of one direction and reminds once until return', () => {
@@ -41,32 +64,4 @@ test('stalled video and eye-only glances cannot time a head turn', () => {
   check('eyes', undefined, 6200);
   assert.equal(check('detected', 'HEAD_RIGHT', 6700), undefined);
   assert.equal(check('detected', 'HEAD_RIGHT', 7100), undefined);
-});
-
-test('eye-only down needs its own two-second window, and a fresh sample after blinking', () => {
-  const eyes = createGazeDownReminder();
-  const head = createHeadTurnReminder();
-  for (const t of [0, 400, 1000, 1500, 1850]) {
-    assert.equal(head('detected', 'HEAD_NEUTRAL', t), undefined);
-    assert.equal(eyes('detected', 'GAZE_DOWN', t), false);
-  }
-  assert.equal(eyes('eyes', undefined, 2000), false);
-  assert.equal(eyes('detected', 'GAZE_DOWN', 2200), true);
-  for (const t of [2450, 2750, 3000]) assert.equal(eyes('detected', 'GAZE_DOWN', t), false);
-  eyes('detected', 'GAZE_CENTER', 3400);
-  for (const t of [3600, 4000, 4700, 5200]) assert.equal(eyes('detected', 'GAZE_DOWN', t), false);
-  assert.equal(eyes('detected', 'GAZE_DOWN', 5600), true);
-});
-
-test('a glance, a stale frame, a long blink or unreliable eyes cannot sustain a down warning', () => {
-  for (const [status, direction] of [['missing'], ['eyes'], ['multiple_faces'], ['out_of_frame'],
-    ['detected','GAZE_LEFT'], ['detected','GAZE_UP'], ['detected','GAZE_CENTER']]) {
-    const check = createGazeDownReminder();
-    for (const t of [0, 500, 1050, 1700]) assert.equal(check('detected', 'GAZE_DOWN', t), false);
-    assert.equal(check(status, direction, 2040), false);
-    for (const t of [2400, 2400, 3000, 3700, 4150]) assert.equal(check('detected', 'GAZE_DOWN', t), false);
-    assert.equal(check('detected', 'GAZE_DOWN', 4400), true);
-  }
-  const check = createGazeDownReminder();
-  for (const t of [0, 300, 300, 300, 1700, 2100, 2650]) assert.equal(check('detected', 'GAZE_DOWN', t), false);
 });

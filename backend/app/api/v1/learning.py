@@ -284,7 +284,7 @@ def decide(review_id: UUID, body: DecisionInput, background: BackgroundTasks, db
 @router.get('/alerts')
 def my_alerts(attempt_id: UUID | None = None, page: int = Query(1, ge=1), limit: int = Query(20, ge=1, le=50),
               db: Session = Depends(get_db), user: User = Depends(student)):
-    query = (select(DetectionEvent, Exam.title, ReviewRequest.id).join(ExamAttempt, ExamAttempt.id == DetectionEvent.attempt_id)
+    query = (select(DetectionEvent, Exam.title, ReviewRequest.id, ExamAttempt.attempt_number).join(ExamAttempt, ExamAttempt.id == DetectionEvent.attempt_id)
         .join(Exam, Exam.id == ExamAttempt.exam_id).outerjoin(ReviewRequest, ReviewRequest.event_id == DetectionEvent.id)
         .where(ExamAttempt.student_id == user.id, Exam.deleted_at.is_(None), DetectionEvent.is_simulated.is_(False),
                student_visible_alert() | ((DetectionEvent.status == 'DISMISSED') & (
@@ -293,5 +293,6 @@ def my_alerts(attempt_id: UUID | None = None, page: int = Query(1, ge=1), limit:
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.execute(query.order_by(DetectionEvent.occurred_at.desc(), DetectionEvent.id).offset((page-1)*limit).limit(limit))
     return ok([{'id': row.id, 'attempt_id': row.attempt_id, 'exam_title': title, 'message': row.message,
+                'attempt_number': number, 'occurrence_count': row.occurrence_count,
                 'event_type': row.event_type, 'occurred_at': row.occurred_at, 'status': row.status,
-                'review_note': row.review_note, 'request_id': request_id} for row, title, request_id in rows], total=total, page=page, limit=limit)
+                'review_note': row.review_note, 'request_id': request_id} for row, title, request_id, number in rows], total=total, page=page, limit=limit)
